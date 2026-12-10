@@ -608,7 +608,7 @@ func stepEditable(st map[string]any) map[string]any {
 	return out
 }
 
-// touches reports whether steps (then/else branches included) create, update or find model.
+// touches reports whether steps (then/else branches, do and on_fail included) create, update or find model.
 func touches(steps []any, model string, vars map[string]string) bool {
 	for _, sv := range steps {
 		st := meta.AsMap(sv)
@@ -627,7 +627,8 @@ func touches(steps []any, model string, vars map[string]string) bool {
 				return true
 			}
 		}
-		if touches(meta.AsList(st["then"]), model, vars) || touches(meta.AsList(st["else"]), model, vars) || touches(meta.AsList(st["do"]), model, vars) {
+		if touches(meta.AsList(st["then"]), model, vars) || touches(meta.AsList(st["else"]), model, vars) || touches(meta.AsList(st["do"]), model, vars) ||
+			touches(meta.AsList(st["on_fail"]), model, vars) {
 			return true
 		}
 	}

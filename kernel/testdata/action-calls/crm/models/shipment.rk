@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# Contract 0139 tests: a courier shipment as rangka-apps shipping keeps it. "Cek ongkir" asks Biteship for rates and
+# writes them into rates; the person picks a courier and service; "Pesan kurir" books it and writes the order back.
+name: shipment
+label: {id: Pengiriman kurir}
+naming: KRM-{#####}
+permissions:
+  - {role: sales_manager, read: true, create: true, write: true}
+fields:
+  - {name: destination_postal_code, type: data, label: {id: Kode pos tujuan}, required: true}
+  - {name: parcel_weight, type: int, label: {id: Berat paket (gram)}, required: true}
+  - {name: package_value, type: currency, label: {id: Nilai kiriman}}
+  - {name: rates, type: table, of: shipment_rate, label: {id: Pilihan kurir}, read_only: true}
+  - {name: rates_error, type: data, label: {id: Cek ongkir gagal}, read_only: true}
+  - {name: courier_company, type: data, label: {id: Kurir}}
+  - {name: courier_service, type: data, label: {id: Layanan}}
+  - {name: quoted_price, type: currency, label: {id: Ongkir saat dipesan}, read_only: true}
+  - {name: shipment_ref, type: data, label: {id: ID pesanan Biteship}, read_only: true}
+  - {name: waybill, type: data, label: {id: Nomor resi}, read_only: true}
+  - {name: price, type: currency, label: {id: Ongkir}, read_only: true}
+  - {name: status, type: data, label: {id: Status dari Biteship}, read_only: true}
+actions:
+  - {name: cek_ongkir, label: {id: Cek ongkir}, icon: truck, flow: shipment_rates, if: "shipment_ref == ''"}
+  - {name: pesan_kurir, label: {id: Pesan kurir}, icon: check, flow: shipment_book, if: "courier_company != '' && shipment_ref == ''"}

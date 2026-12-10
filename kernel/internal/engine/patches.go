@@ -71,7 +71,7 @@ func refusedPatchStep(steps []map[string]any) string {
 					return k
 				}
 			}
-			for _, k := range []string{"then", "else", "do"} {
+			for _, k := range []string{"then", "else", "do", "on_fail"} {
 				if bad := walk(meta.AsList(st[k])); bad != "" {
 					return bad
 				}

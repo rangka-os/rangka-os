@@ -940,7 +940,7 @@ func walkNotify(steps []map[string]any, fn func(st map[string]any)) {
 			if x["notify"] != nil {
 				fn(x)
 			}
-			for _, k := range []string{"do", "then", "else"} {
+			for _, k := range []string{"do", "then", "else", "on_fail"} {
 				walk(x[k])
 			}
 		case []any:

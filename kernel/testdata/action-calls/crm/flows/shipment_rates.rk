@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+# Contract 0139: the "Cek ongkir" button of a shipment. The person waits for Biteship's rates; they land on the
+# shipment as rows to pick from. A refused or failed call writes why instead.
+name: shipment_rates
+label: {id: Cek ongkir pengiriman}
+steps:
+  - call: biteship_mock.get_rates
+    with:
+      destination_postal_code: int(event.destination_postal_code)
+      items: "[{'name': 'Paket ' + event.name, 'value': int(event.package_value), 'quantity': 1, 'weight': event.parcel_weight}]"
+    answer: rates
+    timeout: 3s
+    on_fail:
+      - {find: shipment, where: name == event.name, as: s}
+      - update: s
+        set: {rates_error: rates.error.message, rates: "[]"}
+      - return: "'Cek ongkir gagal'"
+  - {find: shipment, where: name == event.name, as: s}
+  - update: s
+    set:
+      rates: "rates.pricing.map(p, {'courier_company': p.courier_code, 'courier_service': p.courier_service_code, 'price': p.price, 'duration': p.duration})"
+      rates_error: "''"
+  - return: "'Ada ' + string(size(rates.pricing)) + ' pilihan kurir'"

@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# Contract 0139 tests: one transfer of a payout batch as rangka-apps payouts keeps it. Flip's bank account inquiry
+# writes the holder's name as the bank knows it into bank_holder, beside the expected account_holder.
+name: payout_line
+label: {id: Transfer keluar}
+naming: TRF-{#####}
+permissions:
+  - {role: sales_manager, read: true, create: true, write: true}
+fields:
+  - {name: batch, type: data, label: {id: Batch}}
+  - {name: bank_code, type: data, label: {id: Kode bank Flip}, required: true}
+  - {name: account_number, type: data, label: {id: No. rekening}, required: true}
+  - {name: account_holder, type: data, label: {id: Nama pemilik rekening}}
+  - {name: bank_holder, type: data, label: {id: Nama di bank}, read_only: true}
+  - {name: inquiry_status, type: data, label: {id: Hasil cek rekening}, read_only: true}
+  - {name: payable, type: check, label: {id: Bisa dikirim}, read_only: true}
+actions:
+  - {name: cek_rekening, label: {id: Cek rekening}, flow: payout_line_check}

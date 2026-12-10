@@ -827,7 +827,7 @@ func firstEmit(steps []any) string {
 		if n := meta.Str(st, "emit"); n != "" {
 			return n
 		}
-		for _, k := range []string{"then", "else", "do"} {
+		for _, k := range []string{"then", "else", "do", "on_fail"} {
 			if n := firstEmit(meta.AsList(st[k])); n != "" {
 				return n
 			}

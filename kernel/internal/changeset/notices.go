@@ -27,7 +27,7 @@ func literalEmails(as *Assessment, ops []Op, after func(string) (map[string]any,
 				if t, ok := st["notify"].(string); ok && strings.Contains(t, "@") {
 					as.raise("high", fmt.Sprintf("notice_literal_email: %s %s tells %s by address; Zafdoz tells people by role (contract 0066 §1.4)", op.Path, w, t))
 				}
-				for _, k := range []string{"then", "else", "do"} {
+				for _, k := range []string{"then", "else", "do", "on_fail"} {
 					walk(w+"/"+k, st[k])
 				}
 			}

@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+# Contract 0139: the "Pesan kurir" button. The courier and service the person picked must be one of the rates Cek
+# ongkir wrote; Biteship's order (id, waybill, price, status) is written back. No on_fail: a refused booking fails the
+# press (502 call_failed) and the shipment stays as it was.
+name: shipment_book
+label: {id: Pesan kurir pengiriman}
+steps:
+  - {find: shipment, where: name == event.name, as: s}
+  - set:
+      pick: "s.rates.filter(r, r.courier_company == s.courier_company && r.courier_service == s.courier_service)"
+  - return: "'Pilih kurir dari hasil Cek ongkir dulu'"
+    if: size(pick) == 0
+  - call: biteship_mock.create_order
+    with:
+      reference: s.name
+      destination_postal_code: int(s.destination_postal_code)
+      courier_company: s.courier_company
+      courier_type: s.courier_service
+      items: "[{'name': 'Paket ' + s.name, 'value': int(s.package_value), 'quantity': 1, 'weight': s.parcel_weight}]"
+    answer: order
+  - update: s
+    set:
+      shipment_ref: order.shipment_ref
+      waybill: order.waybill
+      price: order.price
+      quoted_price: pick[0].price
+      status: order.status
+  - return: "'Kurir dipesan, resi ' + order.waybill"

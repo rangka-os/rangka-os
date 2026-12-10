@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# Contract 0139 tests: bank_account_inquiry shaped as rangka-connectors flip (Flip's bank account inquiry) on a test
+# host; the server tests answer it with a fake transport.
+name: flip_mock
+label: {id: Flip uji}
+summary: {id: Penghubung uji untuk cek nama pemilik rekening.}
+version: 1.0.0
+hosts: [api.flip.test]
+limits: {rate: 100 per minute}
+auth:
+  type: basic
+  fields:
+    - {name: secret_key, label: {id: Secret key}, secret: true, required: true}
+actions:
+  - name: bank_account_inquiry
+    label: {id: Cek nama pemilik rekening}
+    request:
+      method: POST
+      url: https://api.flip.test/v2/disbursement/bank-account-inquiry
+      body:
+        account_number: '{input.account_number}'
+        bank_code: '{input.bank_code}'
+        inquiry_key: '{input.inquiry_key}'
+    input:
+      - {name: account_number, type: data, required: true}
+      - {name: bank_code, type: data, required: true}
+      - {name: inquiry_key, type: data}
+    output:
+      account_holder: account_holder
+      status: status
+      payable: "status == 'SUCCESS' || status == 'SUSPECTED_ACCOUNT'"
+    retry: {max: 2, backoff: exponential, on: [429, 500, 502, 503]}

@@ -234,6 +234,9 @@ func (b *oaBuilder) verbs(m *meta.Model, can map[string]bool, write bool, transi
 	if may("write") { // an action runs with the write grant, then its if: (contract 0110)
 		for _, act := range m.Actions {
 			d := "Runs the action's hook on the record. A queued action answers 202 with its job; a policy may hold it for approval (202)."
+			if act.Flow != "" { // contract 0139 §5
+				d = "Runs flow " + act.Flow + " with the record as its event and answers {record, flow, message}; while a call it waits on has not answered, 202 with waiting_call. A policy may hold it for approval (202)."
+			}
 			if act.If != "" {
 				d += " Only when " + act.If + " holds on the record."
 			}

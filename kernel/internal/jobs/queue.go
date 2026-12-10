@@ -203,20 +203,96 @@ func (q *Queue) work(ctx context.Context) {
 
 // RunOne claims and runs one due job; it reports whether there was one.
 func (q *Queue) RunOne(ctx context.Context) (bool, error) {
-	res, err := q.DB.Query(ctx, `update rk_jobs set state = 'running', attempt = attempt + 1, attempted_at = now()
+	j, err := q.claim(ctx, `update rk_jobs set state = 'running', attempt = attempt + 1, attempted_at = now()
 		where id = (select id from rk_jobs where state in ('available', 'retryable') and scheduled_at <= now()
 			order by scheduled_at, id for update skip locked limit 1)
 		returning id, kind, org_id, args, attempt, max_attempts, request_id`)
-	if err != nil {
+	if err != nil || j == nil {
 		return false, err
 	}
-	if len(res.Rows) == 0 {
-		return false, nil
+	_, uerr := q.execute(ctx, j, 0)
+	return true, uerr
+}
+
+// claim runs a claiming update and reads the job it returns (nil when none).
+func (q *Queue) claim(ctx context.Context, sql string, args ...any) (*Job, error) {
+	res, err := q.DB.Query(ctx, sql, args...)
+	if err != nil || len(res.Rows) == 0 {
+		return nil, err
 	}
 	r := res.Rows[0]
 	j := &Job{ID: r[0].(int64), Kind: r[1].(string), Org: r[2].(string), Attempt: int(r[4].(int64)), MaxAttempts: int(r[5].(int64))}
 	j.Args, _ = r[3].(map[string]any)
 	j.RequestID, _ = r[6].(string)
+	return j, nil
+}
+
+// Outcome is where a job stands after RunNow: its state, its result when completed and its last error.
+type Outcome struct {
+	State  string
+	Result map[string]any
+	Error  string
+}
+
+// RunNow runs job id in the caller's goroutine whatever its scheduled time, when it is available or retryable, as a
+// worker would (contract 0139 §2: a run a person started sends its call within the request and goes on with the
+// answer). timeout > 0 bounds the handler: a call cut short is a retryable failure and the queue takes it over. When
+// a worker holds the job, RunNow waits for it, at most timeout plus two seconds (ten without a timeout). The outcome
+// is read back from the job's row.
+func (q *Queue) RunNow(ctx context.Context, id int64, timeout time.Duration) (Outcome, error) {
+	j, err := q.claim(ctx, `update rk_jobs set state = 'running', attempt = attempt + 1, attempted_at = now()
+		where id = (select id from rk_jobs where id = $1 and state in ('available', 'retryable') for update skip locked)
+		returning id, kind, org_id, args, attempt, max_attempts, request_id`, id)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if j != nil {
+		if _, err := q.execute(ctx, j, timeout); err != nil {
+			return Outcome{}, err
+		}
+	} else {
+		wait := timeout + 2*time.Second
+		if timeout <= 0 {
+			wait = 10 * time.Second
+		}
+		for end := time.Now().Add(wait); time.Now().Before(end); {
+			o, err := q.outcome(ctx, id)
+			if err != nil || o.State != "running" {
+				return o, err
+			}
+			select {
+			case <-ctx.Done():
+				return Outcome{}, ctx.Err()
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	}
+	return q.outcome(ctx, id)
+}
+
+// outcome reads a job's state, result and last error.
+func (q *Queue) outcome(ctx context.Context, id int64) (Outcome, error) {
+	res, err := q.DB.Query(ctx, "select state, result, errors from rk_jobs where id = $1", id)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if len(res.Rows) == 0 {
+		return Outcome{}, fmt.Errorf("job %d not found", id)
+	}
+	r := res.Rows[0]
+	o := Outcome{State: fmt.Sprint(r[0])}
+	o.Result, _ = r[1].(map[string]any)
+	if errs, ok := r[2].([]any); ok && len(errs) > 0 {
+		if last, ok := errs[len(errs)-1].(map[string]any); ok {
+			o.Error, _ = last["error"].(string)
+		}
+	}
+	return o, nil
+}
+
+// execute runs a claimed job's handler (bounded by timeout when above zero) and records how it went: the first error is the
+// handler's error, the second the bookkeeping's.
+func (q *Queue) execute(ctx context.Context, j *Job, timeout time.Duration) (error, error) {
 	q.event(ctx, j, "running")
 	// the run's context (contract 0131 §2): its log lines and error log entries name the job and the request that
 	// queued it; a job queued by no request gets a fresh request id, so its lines still join
@@ -232,18 +308,25 @@ func (q *Queue) RunOne(ctx context.Context) (bool, error) {
 	span.Set("rangka.request_id", rid)
 	started := time.Now()
 	h := q.Handlers[j.Kind]
-	var out any
+	var res any
+	var err error
 	if h == nil {
 		err = fmt.Errorf("no handler for job kind %q", j.Kind)
 	} else {
-		out, err = safeRun(jctx, h, j)
+		hctx := jctx
+		if timeout > 0 {
+			var cancel context.CancelFunc
+			hctx, cancel = context.WithTimeout(jctx, timeout)
+			defer cancel()
+		}
+		res, err = safeRun(hctx, h, j)
 	}
 	if err == nil {
-		_, uerr := q.DB.Query(ctx, "update rk_jobs set state = 'completed', finalized_at = now(), result = $2 where id = $1", j.ID, pg.JSON{V: out})
+		_, uerr := q.DB.Query(ctx, "update rk_jobs set state = 'completed', finalized_at = now(), result = $2 where id = $1", j.ID, pg.JSON{V: res})
 		q.event(ctx, j, "completed")
 		q.Tel.JobDone(j.Kind, "completed", time.Since(started))
 		span.End()
-		return true, uerr
+		return nil, uerr
 	}
 	var df *Defer
 	if errors.As(err, &df) {
@@ -256,7 +339,7 @@ func (q *Queue) RunOne(ctx context.Context) (bool, error) {
 		q.event(ctx, j, "available")
 		q.Tel.JobDone(j.Kind, "deferred", time.Since(started))
 		span.End()
-		return true, uerr
+		return err, uerr
 	}
 	// the stored error is redacted (contract 0131 §2): the job monitor shows it to the owner
 	msg := logx.RedactString(err.Error())
@@ -282,7 +365,7 @@ func (q *Queue) RunOne(ctx context.Context) (bool, error) {
 		q.Errors.Capture(jctx, errlog.Entry{Org: j.Org, Source: errlog.SourceJob, Kind: j.Kind, Level: level, Message: msg, Attempt: j.Attempt})
 	}
 	q.Log("jobs: job %d (%s) attempt %d failed: %v", j.ID, j.Kind, j.Attempt, err)
-	return true, uerr
+	return err, uerr
 }
 
 // retryDelay is the wait before a failed job's next attempt: a RetryAfter's own, else the queue's backoff.

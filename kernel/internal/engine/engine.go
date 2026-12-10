@@ -74,6 +74,10 @@ type Engine struct {
 	// CallTarget resolves a flow's call: (connector.action or a port) to the connector, the action and the job
 	// options (retry.max, idempotency); nil = calls are only recorded (no connector runtime).
 	CallTarget func(reg *meta.Registry, call string, input map[string]any) (connector, action string, opts EnqueueOpts, err error)
+	// RunJob runs a queued job in the caller's goroutine, its handler bounded by timeout when above zero, or waits
+	// for the worker that holds it, and reports where it stands (contract 0139 §2: a run a person started goes on
+	// with a call's answer within the request); nil = such runs answer waiting_call and the workers go on.
+	RunJob func(ctx context.Context, id int64, timeout time.Duration) (JobOutcome, error)
 	// CallEnvironment is the connector environment a queued call is pinned to (contract 0079 §2): the one active for
 	// the org when the flow ran, read in the flow's transaction; "" = none (nil = calls are not pinned).
 	CallEnvironment func(ctx context.Context, q pg.Querier, reg *meta.Registry, org, connector string) (string, error)

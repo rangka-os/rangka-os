@@ -419,6 +419,11 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, c *caller) {
 		writeHeld(w, c.actor, out.Approvals, out.Record)
 		return
 	}
+	if out.Flow != nil && out.Flow.WaitingCall != 0 { // a flow action still waiting for a call's answer (contract 0139 §5)
+		w.Header().Set("Location", "/api/v1/system/jobs/"+strconv.FormatInt(out.Flow.WaitingCall, 10))
+		writeJSON(w, http.StatusAccepted, out.Result)
+		return
+	}
 	writeJSON(w, 200, out.Result)
 }
 

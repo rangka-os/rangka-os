@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+# Contract 0139: the "Cek rekening" button of a payout line: Flip's account inquiry, its holder name written back.
+name: payout_line_check
+label: {id: Cek nama pemilik rekening}
+steps:
+  - call: flip_mock.bank_account_inquiry
+    with: {account_number: event.account_number, bank_code: event.bank_code, inquiry_key: "'INQ-' + event.name"}
+    answer: inq
+  - {find: payout_line, where: name == event.name, as: l}
+  - update: l
+    set: {bank_holder: inq.account_holder, inquiry_status: inq.status, payable: inq.payable}
+  - return: "'Nama di bank: ' + inq.account_holder"

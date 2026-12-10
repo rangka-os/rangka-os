@@ -1332,7 +1332,7 @@ func flowConnectors(f map[string]any) []string {
 				head, _, _ := strings.Cut(call, ".")
 				out = append(out, head)
 			}
-			for _, k := range []string{"then", "else", "do"} {
+			for _, k := range []string{"then", "else", "do", "on_fail"} {
 				walk(meta.AsList(st[k]))
 			}
 		}

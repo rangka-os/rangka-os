@@ -34,7 +34,7 @@ func mappingUsedBy(reg *meta.Registry, name string) []string {
 			if st["map"] == name {
 				return true
 			}
-			for _, k := range []string{"then", "else", "do"} {
+			for _, k := range []string{"then", "else", "do", "on_fail"} {
 				if walk(st[k]) {
 					return true
 				}

@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# Contract 0139 tests: get_rates and create_order shaped as rangka-connectors biteship (Biteship's rates and orders
+# APIs) on a test host; the server tests answer it with a fake transport.
+name: biteship_mock
+label: {id: Biteship uji}
+summary: {id: Penghubung uji untuk cek ongkir dan pesan kurir.}
+version: 1.0.0
+hosts: [api.biteship.test]
+limits: {rate: 100 per minute}
+auth:
+  type: token
+  fields:
+    - {name: api_key, label: {id: API key}, secret: true}
+actions:
+  - name: get_rates
+    label: {id: Cek ongkir}
+    request:
+      method: POST
+      url: https://api.biteship.test/v1/rates/couriers
+      headers: {Authorization: '{auth.api_key}'}
+      body:
+        destination_postal_code: '{input.destination_postal_code}'
+        couriers: '{input.couriers}'
+        items: '{input.items}'
+    input:
+      - {name: destination_postal_code, type: int, required: true}
+      - {name: couriers, type: data, default: "'jne,sicepat'"}
+      - {name: items, type: json, required: true}
+    output: {pricing: pricing}
+    retry: {max: 2, backoff: exponential, on: [429, 500, 502, 503]}
+  - name: create_order
+    label: {id: Buat pengiriman}
+    request:
+      method: POST
+      url: https://api.biteship.test/v1/orders
+      headers: {Authorization: '{auth.api_key}'}
+      body:
+        reference_id: '{input.reference}'
+        destination_postal_code: '{input.destination_postal_code}'
+        courier_company: '{input.courier_company}'
+        courier_type: '{input.courier_type}'
+        items: '{input.items}'
+    input:
+      - {name: reference, type: data, required: true}
+      - {name: destination_postal_code, type: int, required: true}
+      - {name: courier_company, type: data, required: true}
+      - {name: courier_type, type: data, required: true}
+      - {name: items, type: json, required: true}
+    output:
+      shipment_ref: id
+      waybill: courier.waybill_id
+      courier: courier.company
+      service: courier.type
+      price: price
+      status: status
+    retry: {max: 2, backoff: exponential, on: [429, 500, 502, 503]}
+    idempotency: input.reference

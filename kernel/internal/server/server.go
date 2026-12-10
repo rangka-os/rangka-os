@@ -604,6 +604,11 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.Sched.SetPolls(cfg.Org, pollSpecs(reg))
 	e.CallTarget = callTarget
 	e.CallEnvironment = callEnvironment
+	// a run a person started sends its calls with answer: within the request (contract 0139 §2)
+	e.RunJob = func(ctx context.Context, id int64, timeout time.Duration) (engine.JobOutcome, error) {
+		o, err := s.Queue.RunNow(ctx, id, timeout)
+		return engine.JobOutcome{State: o.State, Result: o.Result, Error: o.Error}, err
+	}
 	s.setScripts(engine.DefaultScriptCacheDir()) // contract 0108: RANGKA_SCRIPT_CACHE, else the user cache directory
 	e.DropAttachments = s.API.DropUnusedBlobs    // a flow's delete step of a record without a bin (contract 0117 §2)
 	s.Changes.Requires = s.API.Secrets.Requires(api.InstalledConnectors)
@@ -1259,11 +1264,45 @@ func (s *Server) runFlowJob(ctx context.Context, j *jobs.Job) (any, error) {
 }
 
 // runCallJob sends one connector action (a flow's call: step). Its errors are scrubbed; a call that cannot succeed
-// (keys missing, a refused host, a status the action does not retry) is discarded at once.
+// (keys missing, a refused host, a status the action does not retry) is discarded at once. A call with answer:
+// (contract 0139) then goes on with its run: with the answer, or once it failed for good (refused, or its last
+// attempt), with the failure; its result names the flow job that resumes the run (resume_job).
 func (s *Server) runCallJob(ctx context.Context, j *jobs.Job) (any, error) {
 	ctx = pg.WithOrg(ctx, j.Org)
 	ctx = connectors.WithEnvironment(ctx, meta.Str(j.Args, "environment")) // pinned when the flow queued it (contract 0079 §2)
-	return s.Connectors.Call(ctx, j.Org, meta.Str(j.Args, "connector"), meta.Str(j.Args, "action"), meta.AsMap(j.Args["input"]))
+	out, err := s.Connectors.Call(ctx, j.Org, meta.Str(j.Args, "connector"), meta.Str(j.Args, "action"), meta.AsMap(j.Args["input"]))
+	if j.Args["answer"] == nil {
+		return out, err
+	}
+	var perm *jobs.Permanent
+	final := err != nil && (errors.As(err, &perm) || j.Attempt >= j.MaxAttempts)
+	if err != nil && !final {
+		return out, err // the queue sends it again; the run keeps waiting
+	}
+	var fail *engine.CallFailure
+	if err != nil {
+		code, msg := engine.SplitCallError(err.Error())
+		fail = &engine.CallFailure{Code: code, Message: msg}
+		var ce *connectors.CallError
+		if errors.As(err, &ce) {
+			fail.Status = ce.Status
+		}
+	}
+	id, aerr := s.Engine.CallAnswered(ctx, j.Org, j.ID, j.Args, out, fail)
+	if err != nil {
+		return out, err
+	}
+	if aerr != nil {
+		return nil, aerr // retried: the vendor's idempotency guards the resend, the unique key the resume
+	}
+	res := map[string]any{}
+	for k, v := range out {
+		res[k] = v
+	}
+	if id != 0 {
+		res["resume_job"] = id
+	}
+	return res, nil
 }
 
 // runPollJob runs one poll of a connector trigger (contract 0002 §A.1).

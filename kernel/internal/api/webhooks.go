@@ -311,7 +311,7 @@ func webhookCatalogue(reg *meta.Registry) map[string]any {
 				if e := meta.Str(st, "emit"); e != "" {
 					custom[e] = append(custom[e], fn)
 				}
-				for _, k := range []string{"then", "else", "do"} {
+				for _, k := range []string{"then", "else", "do", "on_fail"} {
 					walk(meta.AsList(st[k]))
 				}
 			}

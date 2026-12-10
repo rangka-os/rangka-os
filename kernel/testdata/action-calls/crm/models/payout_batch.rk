@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# Contract 0139 tests: a payout batch; saving it checks every line of the batch with Flip, one after the other.
+name: payout_batch
+label: {id: Batch transfer keluar}
+naming: BTC-{#####}
+permissions:
+  - {role: sales_manager, read: true, create: true, write: true}
+fields:
+  - {name: code, type: data, label: {id: Kode batch}, required: true}
+  - {name: checked, type: int, label: {id: Rekening dicek}, read_only: true}

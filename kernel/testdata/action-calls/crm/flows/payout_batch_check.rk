@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+# Contract 0139: a saved batch checks each of its lines with Flip, one call after the other (a call with answer
+# directly in a top-level for_each). A line Flip refuses gets the reason and the loop goes on with the next line.
+name: payout_batch_check
+label: {id: Cek rekening batch transfer}
+on: payout_batch.created
+steps:
+  - {find_all: payout_line, where: "batch == event.code", sort: name, as: lines}
+  - for_each: lines
+    as: l
+    do:
+      - call: flip_mock.bank_account_inquiry
+        with: {account_number: l.account_number, bank_code: l.bank_code, inquiry_key: "'INQ-' + l.name"}
+        answer: inq
+        on_fail:
+          - update: l
+            set: {inquiry_status: "'gagal: ' + inq.error.code", payable: "false"}
+      - update: l
+        set: {bank_holder: inq.account_holder, inquiry_status: inq.status, payable: inq.payable}
+  - {find: payout_batch, where: name == event.name, as: b}
+  - update: b
+    set: {checked: size(lines)}

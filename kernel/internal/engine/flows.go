@@ -56,6 +56,10 @@ type FlowResult struct {
 	TimedOut        bool           `json:"timed_out,omitempty"`        // a wait: {until, timeout} step reached its deadline: the run ended there
 	// Returned is the value a top-level return step gave (contract 0117 §5); nil when the run ended without one
 	Returned any `json:"returned,omitempty"`
+	// WaitingCall is the call job a call with answer: waits for (contract 0139 §2): the steps after it run once the
+	// answer is in; CallFailed says the run's on_fail steps ran because that call failed for good (§4)
+	WaitingCall int64 `json:"waiting_call,omitempty"`
+	CallFailed  bool  `json:"call_failed,omitempty"`
 }
 
 // RunFlow runs a flow from its first step for a caller (REST). event is the trigger payload (flows with on:).
@@ -79,7 +83,12 @@ func (e *Engine) RunFlow(ctx context.Context, a Actor, flowName string, event ma
 		}
 		event = ev
 	}
-	return e.runFlowFrom(ctx, a, flowName, event, 0, nil, true, nil, FlowResume{})
+	// a person waits for this run: its calls with answer: are sent within the request (contract 0139 §2)
+	out, err := e.runFlowFrom(withHandRun(ctx), a, flowName, event, 0, nil, true, nil, FlowResume{})
+	if err != nil {
+		return out, err
+	}
+	return e.driveCalls(ctx, a.Org, out)
 }
 
 // MayRunFlow reports whether a may start flow f by hand (POST /api/v1/flows/{name}/run): not with a row scope, since
@@ -176,6 +185,12 @@ type FlowResume struct {
 	Resumed bool
 	// WaitDeadline is the deadline of the wait: {until, timeout} step the job re-checks (zero when none).
 	WaitDeadline time.Time
+	// CallFailed marks a run resumed at its call with answer: (at position FailAt) because the call failed for good
+	// (contract 0139 §4): that step runs its on_fail steps in place of the rest of its list
+	CallFailed bool
+	FailAt     string
+	// Loop is where a top-level for_each at the start step goes on after a call's answer: {k, do, items} (§2)
+	Loop map[string]any
 }
 
 // resumedArg marks a flow job queued by a wait: step (true). Jobs queued before it existed are recognised by
@@ -185,7 +200,8 @@ const resumedArg = "resumed"
 // FlowJobResume reads a flow job's args: whether it continues a waiting run, and the wait's deadline.
 func FlowJobResume(args map[string]any) FlowResume {
 	_, hasResume := args["resume"]
-	return FlowResume{Resumed: args[resumedArg] == true || hasResume, WaitDeadline: WaitDeadline(args)}
+	return FlowResume{Resumed: args[resumedArg] == true || hasResume, WaitDeadline: WaitDeadline(args), CallFailed: args[callFailedArg] == true,
+		FailAt: str(args[failAtArg]), Loop: meta.AsMap(args[loopArg])}
 }
 
 // waitDeadlineArg is the flow job arg holding the deadline of a wait: {until, timeout} step (RFC 3339, UTC). It is
@@ -286,7 +302,8 @@ func (e *Engine) flowRunIn(o *op, f *meta.Flow, event map[string]any, start int,
 	prevInFlow := o.inFlow
 	o.inFlow = true
 	defer func() { o.inFlow = prevInFlow }()
-	r := &flowRun{o: o, e: e, a: a, f: f, vars: vars, out: out, reg: o.registry(), runID: newFlowToken(), start: start, startDeadline: res.WaitDeadline}
+	r := &flowRun{o: o, e: e, a: a, f: f, vars: vars, out: out, reg: o.registry(), runID: newFlowToken(), start: start, startDeadline: res.WaitDeadline,
+		callFailed: res.CallFailed, failAt: res.FailAt, resumeLoop: res.loop()}
 	prevFlow, prevRun := o.flow, o.flowRun // the record history names the run behind its writes (contract 0101 §5)
 	o.flow, o.flowRun = f.Name, r.runID
 	defer func() { o.flow, o.flowRun = prevFlow, prevRun }()
@@ -331,7 +348,7 @@ func (e *Engine) flowRunIn(o *op, f *meta.Flow, event map[string]any, start int,
 	out.Returned = r.returned
 	if r.key != "" { // the documents this run made: the key is free again once none of them is alive
 		docs := append([]string{}, out.Created...)
-		waiting := out.WaitingJob != 0 || out.WaitingApproval != ""
+		waiting := out.WaitingJob != 0 || out.WaitingApproval != "" || out.WaitingCall != 0
 		// a run that timed out on a wait will never finish: it is recorded as waiting, then released below like a
 		// rejected approval, so the same event can run again unless documents it made (or flow:acted) hold the key
 		held := waiting || out.TimedOut
@@ -583,6 +600,13 @@ type flowRun struct {
 	// wait: {until, timeout} step at start carries (zero when none)
 	start         int
 	startDeadline time.Time
+	// callFailed: the run resumed at the call with answer: at position failAt ("3", or "3.2.1" in a for_each), which
+	// failed for good (contract 0139 §4); resumeLoop: the top-level for_each at start goes on from an item; loop: the
+	// top-level for_each being run, where a call with answer: may wait (§2)
+	callFailed bool
+	failAt     string
+	resumeLoop *loopResume
+	loop       *loopPos
 	// depth is how many run_flow steps this run is nested in (0 for the flow the event or caller started, contract
 	// 0117 §4); returned is the value of the return step that ended it, given back to the run_flow step's as:
 	depth    int
@@ -668,7 +692,13 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 		st := meta.AsMap(list[idx])
 		i := fmt.Sprintf("%s%d", label, idx+1)
 		as, _ := st["as"].(string)
-		if cond, ok := st["if"].(string); ok && cond != "" {
+		if r.callFailed && i == r.failAt { // resumed at the call that failed (contract 0139 §4)
+			r.callFailed = false
+			// its on_fail steps take the place of the rest of its list: the item's at a for_each, else the flow's
+			return r.callFailedStep(st, i)
+		}
+		resumingLoop := r.resumeLoop != nil && label == "" && idx == r.start // its if: held when the loop started
+		if cond, ok := st["if"].(string); ok && cond != "" && !resumingLoop {
 			v, err := cel.Eval(cond, r.env())
 			if err != nil {
 				return fmt.Errorf("step %s if: %w", i, err)
@@ -928,21 +958,16 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			if err := r.mapStep(st, i, as); err != nil {
 				return err
 			}
+		case st["call"] != nil && hasKey(st, "answer"): // contract 0139
+			if err := r.answeredCall(st, i, idx, label); err != nil {
+				return err
+			}
 		case st["call"] != nil:
 			call := str(st["call"])
 			conn, action, _ := strings.Cut(call, ".")
-			input := map[string]any{}
-			with := meta.AsMap(st["with"])
-			for _, k := range sortedKeys(with) {
-				if src, ok := with[k].(string); ok {
-					v, err := cel.Eval(src, r.env())
-					if err != nil {
-						return fmt.Errorf("step %s with %s: %w", i, k, err)
-					}
-					input[k] = cel.Unwrap(v)
-				} else {
-					input[k] = with[k]
-				}
+			input, err := r.callInput(st, i)
+			if err != nil {
+				return err
 			}
 			// the call runs as a queued job after commit (contract 0002 §A.3): the job holds the action, input, org and
 			// connector, never a rendered request (contract 0017 §6)
@@ -1016,6 +1041,15 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			if as == "" {
 				return badRequest(fmt.Sprintf("flow %s step %s: for_each needs as:", r.f.Name, i))
 			}
+			if rl := r.resumeLoop; rl != nil && label == "" && idx == r.start { // back after a call's answer (contract 0139 §2)
+				r.resumeLoop = nil
+				r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: for_each resumed at item %d", i, rl.k+1))
+				if err := r.loopItems(st, i, idx, label, as, rl.items, rl.k, rl.do); err != nil {
+					return err
+				}
+				delete(r.vars, as) // the item the run saved when it paused
+				continue
+			}
 			v, err := cel.Eval(src, r.env())
 			if err != nil {
 				return fmt.Errorf("step %s for_each: %w", i, err)
@@ -1029,14 +1063,8 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			}
 			prev, had := r.vars[as]
 			r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: for_each → %d", i, len(items)))
-			for k, it := range items {
-				if r.stop {
-					break
-				}
-				r.vars[as] = it
-				if err := r.steps(meta.AsList(st["do"]), fmt.Sprintf("%s.%d.", i, k+1), 0); err != nil {
-					return err
-				}
+			if err := r.loopItems(st, i, idx, label, as, items, 0, 0); err != nil {
+				return err
 			}
 			if had {
 				r.vars[as] = prev

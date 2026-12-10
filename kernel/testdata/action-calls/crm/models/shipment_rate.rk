@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# Contract 0139 tests: one courier service Biteship offered for a shipment (Cek ongkir).
+name: shipment_rate
+is_child: true
+fields:
+  - {name: courier_company, type: data, label: {id: Kurir}}
+  - {name: courier_service, type: data, label: {id: Layanan}}
+  - {name: price, type: currency, label: {id: Ongkir}}
+  - {name: duration, type: data, label: {id: Lama kirim}}

@@ -190,6 +190,10 @@ func (b *builder) effects(steps []any, vars map[string]string, out *[]string, co
 		b.effects(meta.AsList(st["then"]), vars, out, cond)
 		b.effects(meta.AsList(st["else"]), vars, out, cond)
 		b.effects(meta.AsList(st["do"]), vars, out, cond)
+		if _, ok := st["on_fail"]; ok { // the steps of a failed call (contract 0139 §4) run only then
+			*cond = true
+		}
+		b.effects(meta.AsList(st["on_fail"]), vars, out, cond)
 	}
 }
 

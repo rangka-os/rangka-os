@@ -1207,6 +1207,7 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                 check_multilink(rep, p, i, f, mname, m, visible)
                 if "track_changes" in f and f.get("type") == "table":
                     rep.add("error", p, f"fields/{i}/track_changes", "track_changes_table", "track_changes on a table field: set it on the fields of the child model (contract 0101)")
+                check_personal(rep, p, i, f)
                 if f.get("of") in visible and not visible[f["of"]][2].get("is_child"):
                     rep.add("error", p, f"fields/{i}/of", "not_child", f'"{f["of"]}" must set is_child: true to be used in a table field')
                 for pk in f.get("peek", []):
@@ -4787,6 +4788,22 @@ def allmodels_of(apps):
     return {mn: m for a in apps.values() for mn, (_, m) in a.get("models", {}).items() if isinstance(m, dict)}
 
 
+PERSONAL_TYPES = {"data", "text", "phone", "npwp", "email", "url", "date", "datetime", "daterange", "select", "multiselect",
+                  "attach", "image", "signature", "geo", "json", "richtext", "markdown", "barcode"}
+PERSONAL_REQUIRED_TYPES = {"data", "text", "email", "markdown", "richtext"}
+
+
+def check_personal(rep, p, i, f):
+    """Contract 0128 §1: personal: true only on a type an erasure can clear; a required one must take a marker."""
+    if f.get("personal") is not True:
+        return
+    t = f.get("type")
+    if not (isinstance(t, str) and t in PERSONAL_TYPES):
+        rep.add("error", p, f"fields/{i}/personal", "personal_type", f"personal on a {t} field: mark the fields that hold the person's own data (data, text, phone, email, a file, ...); a table's rows are marked on the child model's fields (contract 0128)")
+    elif f.get("required") is True and t not in PERSONAL_REQUIRED_TYPES:
+        rep.add("error", p, f"fields/{i}/personal", "personal_required", f"a required personal field must be data, text, email, markdown or richtext: an erasure replaces its value with a marker; this one is {t} (contract 0128)")
+
+
 def naming_fields(rep, path, where, mname, m, naming, models):
     """Field tokens of a string naming pattern ({outlet.code}, contract 0009 §2a), in the model's naming or a
     config.numbering override: followed by "-", a header field of a type that can be part of a name and hidden from
@@ -4808,6 +4825,8 @@ def naming_fields(rep, path, where, mname, m, naming, models):
             rep.add("error", path, where, "naming_field", f'naming token {{{tok}}}: model {mname} has no field "{a}"')
         elif f.get("hidden_for"):
             rep.add("error", path, where, "naming_field", f'naming token {{{tok}}}: field "{a}" is hidden_for some roles; a document name shows it')
+        elif f.get("personal") is True:
+            rep.add("error", path, where, "naming_field", f'naming token {{{tok}}}: field "{a}" is personal; a document name keeps it after an erasure (contract 0128)')
         elif b is None and f.get("type") not in NAMING_TYPES:
             rep.add("error", path, where, "naming_field", f'naming token {{{tok}}}: field "{a}" is a {f.get("type")}; use a data, link, select or int field')
         elif b is not None and f.get("type") != "link":

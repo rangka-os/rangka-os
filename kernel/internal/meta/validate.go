@@ -421,6 +421,7 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 		if _, ok := f["track_changes"]; ok && pyStr(f["type"]) == "table" {
 			v.rep.add("error", p, fmt.Sprintf("fields/%d/track_changes", i), "track_changes_table", "track_changes on a table field: set it on the fields of the child model (contract 0101)")
 		}
+		personalCheck(v.rep.add, p, i, f)
 		if of, _ := f["of"].(string); of != "" {
 			if x, ok := visible[of]; ok && !boolean(x.m.Raw, "is_child") {
 				v.rep.add("error", p, fmt.Sprintf("fields/%d/of", i), "not_child", fmt.Sprintf(`"%s" must set is_child: true to be used in a table field`, of))

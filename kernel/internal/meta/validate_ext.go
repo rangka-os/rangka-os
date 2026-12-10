@@ -1459,6 +1459,8 @@ func (v *validator) namingFields(add func(level, path, where, code, msg string),
 			add("error", path, where, "naming_field", fmt.Sprintf(`naming token {%s}: model %s has no field "%s"`, tok, m.Name, a))
 		case len(StrList(f.Raw["hidden_for"])) > 0:
 			add("error", path, where, "naming_field", fmt.Sprintf(`naming token {%s}: field "%s" is hidden_for some roles; a document name shows it`, tok, a))
+		case f.Raw["personal"] == true:
+			add("error", path, where, "naming_field", fmt.Sprintf(`naming token {%s}: field "%s" is personal; a document name keeps it after an erasure (contract 0128)`, tok, a))
 		case b == "" && !namingTypes[f.Type]:
 			add("error", path, where, "naming_field", fmt.Sprintf(`naming token {%s}: field "%s" is a %s; use a data, link, select or int field`, tok, a, f.Type))
 		case b != "" && f.Type != "link":

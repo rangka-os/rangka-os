@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# personal data (contract 0128): a money field and a table cannot be personal, a required phone cannot take an
+# erasure's marker, and a personal field cannot be part of the name
+name: pribadi_doc
+label: {id: Dokumen pribadi}
+naming: PD-{kode}-{#####}
+fields:
+  - {name: kode, type: data, label: {id: Kode}, personal: true}
+  - {name: nama, type: data, label: {id: Nama}, required: true, personal: true}
+  - {name: gaji, type: currency, label: {id: Gaji}, personal: true}
+  - {name: hp, type: phone, label: {id: HP}, required: true, personal: true}
+  - {name: lines, type: table, of: history_line, label: {id: Baris}, personal: true}

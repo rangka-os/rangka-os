@@ -73,6 +73,10 @@ type Field struct {
 // track_changes: false, whose changes are recorded as changed only.
 func (f *Field) ValuesTracked() bool { return f.Raw["track_changes"] != false && f.Type != "password" }
 
+// IsPersonal reports whether the field holds data about a person (contract 0128 §1): a personal data request copies,
+// corrects or replaces it.
+func (f *Field) IsPersonal() bool { return f.Raw["personal"] == true && f.MoneyOf() == "" }
+
 // IsPassword reports whether the field is a write-only secret (contract 0111 §2): stored as a hash, never answered.
 func (f *Field) IsPassword() bool { return f.Type == "password" }
 

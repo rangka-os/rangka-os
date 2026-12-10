@@ -8,6 +8,7 @@ core/models/item.rk:2:7  error  name_mismatch  name  model name "items" must mat
 crm/app.rk:1:1  warn   deprecated_layout  (root)  0.4 app.rk: split into modules/crm/module.rk and an app (contract 0001)
 crm/models/deal.rk:54:11  error  schema  fields/4/type  'currencyy' is not one of ['data', 'text', 'int', 'float', 'currency', 'percent', 'check', 'select', 'multiselect', 'link', 'multilink', 'dynamic_link', 'tab…
 crm/models/deal.rk:150:11  error  schema  views/form/layout/2/columns  [['owner', 'source', 'sourse'], ['owner'], ['lost_reason']] is too long
+crm/models/pribadi_doc.rk:6:9  error  naming_field  naming  naming token {kode}: field "kode" is personal; a document name keeps it after an erasure (contract 0128)
 crm/models/struk.rk:6:9  error  schema  naming  'STRK-{deal.nope}-{kode}-{note.x}-{lines}-{nothing}-{secret}-{kode}{####}' is not valid under any of the given schemas
 crm/models/struk.rk:6:9  error  naming_field  naming  naming token {deal.nope}: model deal has no data, link, select or int field "nope"
 crm/models/struk.rk:6:9  error  naming_field  naming  naming token {note.x}: field "note" is not a link
@@ -89,6 +90,9 @@ crm/models/lead.rk:80:17  error  unknown_field  fields/10/depends_on  `converted
 crm/models/lead.rk:94:11  error  unknown_hook  actions/0/hook  "crm.convert_leads" is not declared in app.rk hooks or core
 crm/models/ledger_doc.rk:6:14  error  append_only_submittable  append_only  an append_only ledger is not a document: drop is_submittable (contract 0026)
 crm/models/ledger_row.rk:6:14  error  append_only_child  append_only  child rows are saved through their parent: mark the ledger model itself append_only (contract 0026)
+crm/models/pribadi_doc.rk:10:63  error  personal_type  fields/2/personal  personal on a currency field: mark the fields that hold the person's own data (data, text, phone, email, a file, ...); a table's rows are marked on the child model's fields (contract 0128)
+crm/models/pribadi_doc.rk:11:72  error  personal_required  fields/3/personal  a required personal field must be data, text, email, markdown or richtext: an erasure replaces its value with a marker; this one is phone (contract 0128)
+crm/models/pribadi_doc.rk:12:80  error  personal_type  fields/4/personal  personal on a table field: mark the fields that hold the person's own data (data, text, phone, email, a file, ...); a table's rows are marked on the child model's fields (contract 0128)
 crm/models/relasi_baris.rk:7:73  error  on_delete_cascade_child  fields/0/on_delete  a table row is part of its document: use restrict or set_null on a field of a child model (contract 0106)
 crm/models/relasi_buku.rk:7:73  error  on_delete_ledger  fields/0/on_delete  an append_only ledger row is never deleted or changed by hand: its links restrict (contracts 0026, 0106)
 crm/models/relasi_doc.rk:7:73  error  on_delete_cascade_submittable  fields/0/on_delete  documents are never deleted as a side effect: use restrict or set_null on a field of a submittable model (contract 0106)
@@ -518,4 +522,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:24:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-482 error(s), 37 warning(s)
+486 error(s), 37 warning(s)

@@ -35,7 +35,12 @@
  * of a model named on the device opens the same way (the sales link it by its device number) and the close is a
  * create + submit event. Online the queue sends at once and a refusal shows; offline the sale is final on the device.
  *
- * Pure helpers (unit-tested in test/counter.test.js): cartAdd, cartSet, cartTotal, quickCash, changeOf, saleBody,
+ * Scanners and scales through rangka-edge (contract 0138 §5, devices.js): with "Pemindai dan timbangan" on in Pengaturan
+ * perangkat, the counter long-polls rangka-edge's /v1/devices/events and every scanned code goes the way of a typed or
+ * camera-scanned one; an item sold by weight (its sales_uom or stock_uom Kg, Gram or Ons) is weighed on the chosen scale
+ * (POST /v1/devices/<scale>/read {item, set}) and added as its own line with the scale's qty; rangka-edge's errors show.
+ *
+ * Pure helpers (unit-tested in test/counter.test.js): cartAdd, cartAddWeighed, cartSet, cartTotal, quickCash, changeOf, saleBody,
  * openFilter, findByBarcode, catalogueMatch.
  */
 (function (global) {
@@ -50,9 +55,17 @@
   function cartAdd(cart, item) {
     var out = (cart || []).map(function (l) { return Object.assign({}, l); });
     for (var i = 0; i < out.length; i++) {
-      if (out[i].item === item.item && !out[i].note && !out[i].flag && !out[i].hold && !out[i].assignee && !out[i].saved) { out[i].qty += 1; return out; }
+      if (out[i].item === item.item && !out[i].note && !out[i].flag && !out[i].hold && !out[i].assignee && !out[i].saved && !out[i].weighed) { out[i].qty += 1; return out; }
     }
     out.push({ key: item.item + "#" + out.length + "#" + Date.now(), item: item.item, title: item.title, price: Number(item.price) || 0, qty: 1, note: "" });
+    return out;
+  }
+
+  /** The cart with a weighed line of item (contract 0138 §5): qty is the scale's, in uom; it is never merged or stepped. */
+  function cartAddWeighed(cart, item, qty, uom) {
+    var out = (cart || []).map(function (l) { return Object.assign({}, l); });
+    out.push({ key: item.item + "#" + out.length + "#" + Date.now(), item: item.item, title: item.title, price: Number(item.price) || 0, qty: Number(qty) || 0,
+      uom: uom || "", weighed: true, note: "" });
     return out;
   }
 
@@ -294,6 +307,7 @@
   RA.denomTotal = denomTotal;
   RA.cartCount = cartCount;
   RA.cartAdd = cartAdd;
+  RA.cartAddWeighed = cartAddWeighed;
   RA.cartSet = cartSet;
   RA.cartTotal = cartTotal;
   RA.quickCash = quickCash;
@@ -534,7 +548,7 @@
         var rows = ((r && r.data) || []).map(function (x) {
           return { item: x.name, title: String(x[cat.title] || x.title || x.name), price: x[cat.price], group: cat.group_by ? String(x[cat.group_by] || "") : "",
             barcode: cat.barcode ? x[cat.barcode] : "", search: (cat.search || []).map(function (f) { return x[f] || ""; }).join(" "),
-            image: cat.image ? x[cat.image] || "" : "",
+            image: cat.image ? x[cat.image] || "" : "", uom: RA.devicesPure ? RA.devicesPure.uomOf(x) : "",
             vgroup: vr ? String(x[vr.group] || "") : "", vlabel: vr ? String(x[vr.label] || "") : "", vtitle: vr && vr.title ? String(x[vr.title] || "") : "",
             left: typeof cat.available === "string" && x[cat.available] != null ? Number(x[cat.available]) : null };
         });
@@ -680,7 +694,25 @@
     var total = fresh && fresh.rec[totalField] != null ? Number(fresh.rec[totalField]) : estimate;
     var isEstimate = !!doc.summary && !fresh;
 
-    function add(it) { if (jobRef.current) return; setDone(null); setErr(""); setCart(function (x) { return cartAdd(x, it); }); }
+    // scanners and scales through rangka-edge on this computer (contract 0138 §5): settings of Pengaturan perangkat
+    var EDV = RA.edgeDevices, DP = RA.devicesPure;
+    var dvset = useState(function () { return EDV ? EDV.settings() : { on: false, scale: "" }; }), edgeDev = dvset[0];
+    var wgs = useState(null), weighing = wgs[0], setWeighing = wgs[1]; // the item on the scale, or null
+    function weigh(it) {
+      if (weighing) return;
+      setWeighing(it); setDone(null); setErr("");
+      EDV.weigh(edgeDev.scale, it.item, cat.model, { uom: it.uom }).then(function (l) {
+        if (!jobRef.current) setCart(function (x) { return cartAddWeighed(x, it, l.qty, l.uom); });
+        ctx.toast("ok", T("Ditimbang"), it.title + " " + DP.qtyText(l.qty, l.uom));
+      }, function (e) {
+        ctx.toast("bad", T("Belum bisa menimbang {item}", { item: it.title }), (e && e.message) || "");
+      }).then(function () { setWeighing(null); });
+    }
+    function add(it) {
+      if (jobRef.current) return;
+      if (EDV && edgeDev.on && edgeDev.scale && DP.soldByWeight(it)) { weigh(it); return; }
+      setDone(null); setErr(""); setCart(function (x) { return cartAdd(x, it); });
+    }
     function setLine(i, patch) { if (jobRef.current) return; setCart(function (x) { return cartSet(x, i, patch); }); }
 
     function onSearchKey(e) {
@@ -693,8 +725,19 @@
     var scs = useState(false), scanning = scs[0], setScanning = scs[1]; // camera scan (WS5): every code read adds its item
     function onScan(code) {
       var hit = findByBarcode(items, code);
+      if (hit && EDV && edgeDev.on && edgeDev.scale && DP.soldByWeight(hit)) { add(hit); return; } // the weigh says how it went
       if (hit) { add(hit); ctx.toast("ok", T("Ditambah"), hit.title); } else ctx.toast("bad", T("Kode tidak dikenal"), code);
     }
+    // a scanner on rangka-edge feeds the same path as the camera (the latest onScan: the catalogue and cart it sees)
+    var scanRef = useRef(onScan);
+    scanRef.current = onScan;
+    var ess = useState(""), edgeState = ess[0], setEdgeState = ess[1]; // "" | ok | error
+    useEffect(function () {
+      if (!EDV || !edgeDev.on) return;
+      return EDV.watch(function (ev) {
+        if (ev && ev.kind === "scanner.scanned" && ev.scan && ev.scan.code) scanRef.current(String(ev.scan.code));
+      }, { onStatus: function (st) { setEdgeState(st); } });
+    }, [edgeDev.on]);
 
     function hold() {
       if (!cart.length || jobRef.current) return;
@@ -1063,7 +1106,7 @@
     function leftOf(it) { return avSlot ? (bal && bal[it.item] != null ? bal[it.item] : null) : it.left; }
     var tiles = vr ? variantTiles(shown, leftOf) : shown;
     var inCart = {};
-    cart.forEach(function (l) { inCart[l.item] = (inCart[l.item] || 0) + l.qty; });
+    cart.forEach(function (l) { inCart[l.item] = (inCart[l.item] || 0) + (l.weighed ? 1 : l.qty); }); // a weighed line counts once, not its kilos
 
     var catMeta = (ctx.meta.models || {})[cat.model] || {};
     var canAddItem = !(catMeta.can && catMeta.can.create === false);
@@ -1080,6 +1123,10 @@
         scanning ? h(RA.Scanner, { title: T("Pindai barcode"), keepOpen: true, onCode: onScan, onClose: function () { setScanning(false); } }) : null,
         h("span", { className: "ap-counter-sync" + (online ? "" : " off") }, online ? T("Online") : T("Offline")),
         h("span", { className: "ap-sync-dock", "data-sync-dock": "catalogue" })),
+      // rangka-edge's scanner and scale (contract 0138 §5): the item on the scale, or the link that stopped
+      EDV && edgeDev.on ? h("p", { className: "ap-counter-edge" + (edgeState === "error" && !weighing ? " off" : ""), role: "status" },
+        weighing ? T("Menimbang {item}. Letakkan barang di timbangan dan tunggu angkanya diam.", { item: weighing.title }) :
+          edgeState === "error" ? T("rangka-edge tidak tersambung: pemindai berhenti sampai tersambung lagi.") : null) : null,
       groups.length > 1 ? h("div", { className: "ap-counter-groups", role: "tablist" },
         [""].concat(groups).map(function (g) {
           return h("button", { key: g || "*", type: "button", role: "tab", "aria-selected": group === g ? "true" : "false", onClick: function () { setGroup(g); } }, g ? groupLabel(g) : T("Semua"));
@@ -1130,10 +1177,12 @@
             l.note ? h("small", null, l.note) : doc.line && (doc.line.note || doc.line.flag || doc.line.hold || doc.line.assignee) ? h("small", { className: "ap-counter-addnote" }, doc.line.note ? T("+ catatan") : T("+ pilihan")) : null,
             h("small", { className: "ap-counter-unit" }, rp(l.price))),
           h("div", { className: "ap-counter-qty" },
-            h("button", { type: "button", "aria-label": "Kurangi " + l.title, onClick: function () { setLine(i, { qty: l.qty - 1 }); } }, "−"),
-            h("b", null, l.qty),
-            // a saved table line may already be in the kitchen, which never gets a raised quantity: "+" adds a new line instead
-            h("button", { type: "button", "aria-label": "Tambah " + l.title, onClick: function () { if (l.saved) add({ item: l.item, title: l.title, price: l.price }); else setLine(i, { qty: l.qty + 1 }); } }, "+")),
+            l.weighed ? h("button", { type: "button", "aria-label": T("Hapus {item}", { item: l.title }), onClick: function () { setLine(i, { qty: 0 }); } }, "×") :
+              h("button", { type: "button", "aria-label": "Kurangi " + l.title, onClick: function () { setLine(i, { qty: l.qty - 1 }); } }, "−"),
+            h("b", { className: l.weighed ? "ap-counter-weighed" : null }, l.weighed ? DP.qtyText(l.qty, l.uom) : l.qty),
+            // a saved table line may already be in the kitchen, which never gets a raised quantity: "+" adds a new line instead;
+            // a weighed line is weighed again as a new line
+            l.weighed ? null : h("button", { type: "button", "aria-label": "Tambah " + l.title, onClick: function () { if (l.saved) add({ item: l.item, title: l.title, price: l.price }); else setLine(i, { qty: l.qty + 1 }); } }, "+")),
           amountView(l, i)),
         // the switch shows on a line the cashier opened (tap its name, like the note) or one already switched on
         flagField && (l.flag || noteLine === i) ? h("button", { type: "button", className: "ap-counter-flag", "aria-pressed": l.flag ? "true" : "false",
@@ -1291,7 +1340,7 @@
       pay && !stuck ? (paying ? h("div", { className: "ap-counter-body" }, h("ul", { className: "ap-counter-lines ap-counter-paidlines", "aria-label": T("Pesanan dibayar") },
         cart.map(function (l) {
           return h("li", { key: l.key }, h("div", { className: "ap-counter-line" },
-            h("span", { className: "ap-counter-line-t" }, l.qty + "× " + l.title, l.note ? h("small", null, l.note) : null), amountView(l, cart.indexOf(l))));
+            h("span", { className: "ap-counter-line-t" }, (l.weighed ? DP.qtyText(l.qty, l.uom) + " " : l.qty + "× ") + l.title, l.note ? h("small", null, l.note) : null), amountView(l, cart.indexOf(l))));
         }))) : null) : h("div", { className: "ap-counter-body", ref: bodyRef }, cart.length ? (checkoutOpen && checkoutBox ? [checkoutBox] : [lines, checkoutBox]) : result || h("p", { className: "ap-counter-empty" }, T("Ketuk menu untuk menambah ke pesanan."))),
       err ? h("div", { className: "ap-work-err", role: "alert" }, err) : null,
       paying ? h("div", { className: "ap-counter-foot" }, summary) : tender || (cart.length ? h("div", { className: "ap-counter-foot" }, summary,

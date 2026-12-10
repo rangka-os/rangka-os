@@ -43,7 +43,8 @@ def tours_seen(p):
 
 def page_for(browser, ctx, who, viewport, allow=(), tours=False):
     """A fresh context signed in as who; console errors and unexpected HTTP >= 400 are collected in ctx['errors'].
-    tours: let the welcome tour start (else every tour reads as seen)."""
+    tours: let the welcome tour start (else every tour reads as seen). allow: URL parts whose HTTP errors (and the
+    browser's console line about them) are expected."""
     c = browser.new_context(viewport=viewport, base_url=ctx["base"])
     r = c.request.post("/auth/login", data=json.dumps({"email": who[0], "password": who[1]}), headers={"Content-Type": "application/json"})
     assert r.status == 200, f"login {who[0]}: {r.status}"
@@ -52,7 +53,14 @@ def page_for(browser, ctx, who, viewport, allow=(), tours=False):
         tours_seen(p)
     # a 403 is reported below with its URL (the response check), so the browser's own "Failed to load resource" line
     # adds nothing; the shell probes GET /api/v1/catalogue on every load and only the owner may read it (contract 0036)
-    p.on("console", lambda m: m.type == "error" and "401" not in m.text and "status of 403" not in m.text and ctx["errors"].append(f"console: {m.text}"))
+    def console(m):
+        if m.type != "error" or "401" in m.text or "status of 403" in m.text:
+            return
+        loc = (m.location or {}).get("url", "") if hasattr(m, "location") else ""
+        if loc and any(a in loc for a in allow):
+            return
+        ctx["errors"].append(f"console: {m.text}")
+    p.on("console", console)
     def resp(res):
         if res.status == 403 and res.url.endswith("/api/v1/catalogue"):
             return
@@ -859,6 +867,214 @@ def test_counter_empty_catalogue_offers_add_item(browser, ctx):
     c.close()
 
 
+class FakeEdge:
+    """rangka-edge serve's device endpoints as the browser sees them (rangka-edge#10, contract 0138 §5): the print
+    token, CORS for one origin, GET /v1/devices, the long poll GET /v1/devices/events and POST /v1/devices/<scale>/read,
+    which answers the queued answers in turn. scan(code) queues a scanner.scanned event."""
+
+    TOKEN = "tok-edge-uji"
+
+    def __init__(self, origin):
+        import http.server, threading
+        self.origin, self.reads, self.answers, self.events, self.seq = origin, [], [], [], 10
+        self.cv = threading.Condition()
+        edge = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def reply(self, code, body):
+                b = json.dumps(body).encode()
+                self.send_response(code)
+                self.cors()
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                try:
+                    self.wfile.write(b)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass  # the page went on (a long poll cut by navigation)
+
+            def cors(self):
+                if self.headers.get("Origin") == edge.origin:
+                    self.send_header("Access-Control-Allow-Origin", edge.origin)
+                    self.send_header("Vary", "Origin")
+
+            def do_OPTIONS(self):
+                self.send_response(204)
+                self.cors()
+                self.send_header("Access-Control-Allow-Methods", "GET, POST")
+                self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def authed(self):
+                if self.headers.get("Authorization") != "Bearer " + edge.TOKEN:
+                    self.reply(401, {"error": {"code": "unauthorized"}})
+                    return False
+                return True
+
+            def do_GET(self):
+                if not self.authed():
+                    return
+                u = urllib.parse.urlparse(self.path)
+                if u.path == "/v1/devices":
+                    return self.reply(200, {"devices": [
+                        {"name": "pemindai", "driver": "scanner", "protocol": "line", "status": "ok", "error": "", "last_read_at": None},
+                        {"name": "timbangan", "driver": "scale", "protocol": "ascii", "status": "ok", "error": "", "last_read_at": None}]})
+                if u.path == "/v1/devices/events":
+                    q = urllib.parse.parse_qs(u.query)
+                    if "after" not in q:
+                        return self.reply(200, {"events": [], "next": edge.seq})
+                    after, wait = int(q["after"][0]), min(int(q.get("wait", ["20"])[0]), 2)
+                    with edge.cv:
+                        edge.cv.wait_for(lambda: any(e["seq"] > after for e in edge.events), timeout=wait)
+                        evs = [e for e in edge.events if e["seq"] > after]
+                    return self.reply(200, {"events": evs, "next": max([after] + [e["seq"] for e in evs])})
+                self.reply(404, {"error": {"code": "not_found"}})
+
+            def do_POST(self):
+                if not self.authed():
+                    return
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                if self.path == "/v1/devices/timbangan/read":
+                    edge.reads.append(body)
+                    code, ans = edge.answers.pop(0) if edge.answers else (504, {"error": {"code": "no_reading", "message": "Timbangan tidak mengirim berat. Periksa protokol dan baud rate di pengaturan."}})
+                    return self.reply(code, ans)
+                self.reply(404, {"error": {"code": "device_not_found"}})
+
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.srv.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def scan(self, code):
+        with self.cv:
+            self.seq += 1
+            self.events.append({"seq": self.seq, "device": "pemindai", "kind": "scanner.scanned", "at": "2026-12-10T03:00:00Z", "scan": {"code": code}})
+            self.cv.notify_all()
+
+    def close(self):
+        self.srv.shutdown()
+
+
+def test_counter_scanner_and_scale_through_rangka_edge(browser, ctx):
+    """Contract 0138 §5 (rangka-edge#10): on a paired device, Pengaturan perangkat turns rangka-edge's scanner and scale
+    on and picks the scale from rangka-edge's own list. At the counter a scan on the edge's scanner adds its item the way
+    a typed barcode does; tapping an item sold by weight weighs it on that scale: rangka-edge's Indonesian refusal shows,
+    the next weight becomes a line of 1,234 Kg at exactly Rp 14.808, and the sale carries that qty and amount."""
+    owner, _ = page_for(browser, ctx, OWNER, DESK)
+    hdr = {"Content-Type": "application/json"}
+    for name, price, code, uom in (("Kerupuk udang", 5000, "KRP-01", ""), ("Tahu putih", 12000, "TAHU-01", "Kg")):
+        r = owner.request.post("/api/v1/r/menu", data=json.dumps({"menu_name": name, "category": "Pasar", "price": price, "barcode": code, "sales_uom": uom}), headers=hdr)
+        assert r.status == 201, r.text()
+    tahu = owner.request.get("/api/v1/r/menu?filter=" + urllib.parse.quote("menu_name == 'Tahu putih'")).json()["data"][0]["name"]
+    owner.close()
+    # a pairing code as the owner's Pengaturan › Perangkat makes it (the API wants the owner's two-factor first)
+    import hashlib
+    code = "EDGE2345"
+    r = subprocess.run(["psql", ctx["db"], "-v", "ON_ERROR_STOP=1", "-q", "-c",
+                        "insert into rk_device_codes (code_hash, org_id, outlet, created_by, expires_at) values ('%s', 'site', 'Pusat', '%s', now() + interval '15 minutes')"
+                        % (hashlib.sha256(code.encode()).hexdigest(), OWNER[0])], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    edge = FakeEdge(ctx["base"])
+    try:
+        # the paired browser's heartbeat is refused while a person's full session is signed in on it (contract 0058 §4)
+        c, p = page_for(browser, ctx, KASIR, TABLET, allow=("/v1/devices/", "/api/v1/edge/heartbeat"))
+        # pair this browser, then Pengaturan perangkat: rangka-edge's address and token, the scale from its list
+        p.goto("/app/#/pasang")
+        p.get_by_label("Kode pemasangan").fill(code)
+        p.get_by_label("Nama perangkat").fill("Kasir pasar")
+        p.get_by_role("button", name="Pasangkan perangkat").click()
+        p.get_by_text("Perangkat terpasang").wait_for(timeout=10000)
+        p.goto("/app/#/perangkat")
+        sec = p.locator("section", has=p.get_by_role("heading", name="Pemindai dan timbangan"))
+        sec.wait_for(timeout=10000)
+        sec.get_by_role("switch", name="Pakai pemindai dan timbangan dari rangka-edge").click()
+        sec.get_by_label("Alamat rangka-edge").fill(edge.url)
+        sec.get_by_label("Alamat rangka-edge").blur()
+        sec.get_by_label("Token cetak").fill(FakeEdge.TOKEN)
+        sec.get_by_role("button", name="Muat ulang perangkat").click()
+        lst = sec.get_by_role("list", name="Perangkat di rangka-edge")
+        lst.wait_for(timeout=10000)
+        assert "pemindai" in lst.inner_text() and "Timbangan" in lst.inner_text() and "Tersambung" in lst.inner_text(), lst.inner_text()
+        sec.get_by_label("Timbangan untuk barang yang dijual per berat").select_option("timbangan")
+        shot(ctx, p, "perangkat-pemindai-timbangan")
+        saved = p.evaluate("() => [localStorage.getItem('rangka-devices'), JSON.parse(localStorage.getItem('rangka-printer')).edgeToken]")
+        assert json.loads(saved[0]) == {"on": True, "scale": "timbangan"} and saved[1] == FakeEdge.TOKEN, saved
+        # the counter
+        p.goto("/app/#/w/jual")
+        p.reload()
+        p.wait_for_selector(".ap-counter-open, .ap-counter-item")
+        if p.locator(".ap-counter-open").count():
+            p.locator(".ap-counter-open input").first.fill("100000")
+            p.get_by_role("button", name="Buka sesi").click()
+        p.locator(".ap-counter-item", has_text="Tahu putih").wait_for(timeout=10000)
+        p.wait_for_timeout(500)  # the first long poll has taken the newest seq
+        edge.scan("KRP-01")
+        line = p.locator(".ap-counter-lines li", has_text="Kerupuk udang")
+        line.wait_for(timeout=10000)
+        assert "Rp 5.000" in line.inner_text(), line.inner_text()
+        # an item sold by weight: the first weight has not settled, rangka-edge says so in its own words
+        edge.answers += [(409, {"error": {"code": "weight_unstable", "message": "Berat belum stabil. Tunggu sebentar lalu coba lagi."}}),
+                         (200, {"device": "timbangan", "weight": {"mg": 1234000, "value": "1.234", "unit": "kg", "stable": True, "status": "ok"},
+                                "line": {"item": tahu, "qty": 1.234, "uom": "Kg", "weight_mg": 1234000}})]
+        p.locator(".ap-counter-item", has_text="Tahu putih").click()
+        p.get_by_text("Berat belum stabil. Tunggu sebentar lalu coba lagi.").first.wait_for(timeout=10000)
+        assert p.locator(".ap-counter-lines li", has_text="Tahu putih").count() == 0, "a refused weight adds nothing"
+        p.wait_for_function("() => !document.querySelector('.ap-counter-edge') || !document.querySelector('.ap-counter-edge').textContent")
+        p.locator(".ap-counter-item", has_text="Tahu putih").click()
+        tl = p.locator(".ap-counter-lines li", has_text="Tahu putih")
+        tl.wait_for(timeout=10000)
+        assert "1,234 Kg" in tl.inner_text() and "Rp 14.808" in tl.inner_text(), tl.inner_text()
+        assert edge.reads == [{"item": tahu, "set": "menu"}, {"item": tahu, "set": "menu"}], edge.reads
+        shot(ctx, p, "kasir-timbang-tablet")
+        bayar = p.get_by_role("button", name="Bayar Rp 19.808")
+        bayar.wait_for(timeout=10000)
+        bayar.click()
+        p.get_by_role("button", name="Uang pas").click()
+        p.wait_for_selector(".ap-counter-done")
+        name = p.locator(".ap-counter-done p").inner_text().split(" · ")[0]
+        rec = c.request.get(f"/api/v1/r/penjualan/{name}").json()
+        rows = sorted((r["menu"], r["qty"], r["amount"]) for r in rec["items"])
+        assert rec["grand_total"] == 19808 and rec["docstatus"] == 1, rec
+        assert (tahu, 1.234, 14808) in rows and any(r[1] == 1 and r[2] == 5000 for r in rows), rows
+        c.close()
+    finally:
+        edge.close()
+    # head office sees the outlet's devices with rangka-edge's last heartbeat, and holds the outlet at one version
+    status = {"version": "0.9.0", "platform": "linux/amd64", "queue": {"pending": 2, "rejected": 0}, "shift_open": True, "printers": [],
+              "devices": [{"name": "timbangan", "driver": "scale", "status": "error", "error": "Timbangan tidak tersambung. Periksa kabel dan nyalakan timbangan.", "last_read_at": None}],
+              "update": {"state": "rolled_back", "version": "v0.9.1", "error": "crashed twice", "checked_at": "2026-12-10T02:00:00Z"}}
+    r = subprocess.run(["psql", ctx["db"], "-v", "ON_ERROR_STOP=1", "-q", "-c",
+                        "update rk_devices set status = '%s'::jsonb, status_at = now() where name = 'Kasir pasar'" % json.dumps(status).replace("'", "''")],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    o, p = page_for(browser, ctx, OWNER, PHONE)
+    p.goto("/app/#/pengaturan/perangkat")
+    sec = p.locator("section.ap-odev-outlet", has=p.get_by_role("heading", name="Outlet Pusat"))
+    sec.wait_for(timeout=10000)
+    card = sec.locator(".ap-odev-card", has_text="Kasir pasar")
+    txt = card.inner_text()
+    for want in ("versi 0.9.0", "2 menunggu dikirim", "timbangan · Timbangan", "Bermasalah", "Timbangan tidak tersambung", "Dikembalikan ke versi lama", "v0.9.1"):
+        assert want in txt, (want, txt)
+    sec.get_by_text("Tahan di satu versi").click()
+    sec.get_by_label("Versi", exact=True).fill("terbaru")
+    sec.get_by_role("button", name="Simpan").click()
+    sec.get_by_text("Tulis versi yang ditahan seperti 1.4.2").wait_for(timeout=5000)
+    sec.get_by_label("Versi", exact=True).fill("1.4.2")
+    sec.get_by_role("button", name="Simpan").click()
+    p.get_by_text("Pengaturan pembaruan disimpan.").wait_for(timeout=10000)
+    shot(ctx, p, "perangkat-outlet-phone")
+    items = o.request.get("/api/v1/devices/updates").json()["items"]
+    assert [(i["outlet"], i["mode"], i["version"]) for i in items] == [("Pusat", "hold", "1.4.2")], items
+    sec.get_by_role("button", name="Pakai sumber bawaan perangkat").click()
+    p.get_by_text("Perangkat outlet ini kembali memakai sumber rilisnya sendiri.").wait_for(timeout=10000)
+    assert o.request.get("/api/v1/devices/updates").json()["items"] == []
+    o.close()
+
+
 
 def test_clock_in_outside_with_reason_then_out(browser, ctx):
     o, _ = page_for(browser, ctx, OWNER, DESK)
@@ -1274,6 +1490,10 @@ def main():
         work = os.path.join(tmp, "screens")
         shutil.copytree(os.path.join(KERNEL, "testdata", "screens"), work)
         apps, site = os.path.join(work, "apps"), os.path.join(work, "site")
+        # the owner signs in with a password alone, as in the kernel's tests (auth.two_factor otherwise reads as
+        # owners, contract 0100 §1, and every owner write here would ask for two-factor first)
+        with open(os.path.join(site, "system.rk"), "w") as f:
+            f.write("db: {driver: postgres, url: '${DATABASE_URL}'}\nauth: {two_factor: optional}\n")
         pg_started = True
         pg = subprocess.run([pgtemp, "start"], capture_output=True, text=True, env=env, timeout=180)
         if pg.returncode:
@@ -1311,7 +1531,7 @@ def main():
             # a fake camera, so the scanner dialog opens its video like on a phone (codes are typed in the tests)
             browser = pw.chromium.launch(args=["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"])
             for n, f in tests:
-                ctx = {"base": base, "errors": [], "shots": a.shots}
+                ctx = {"base": base, "errors": [], "shots": a.shots, "db": db}
                 try:
                     f(browser, ctx)
                     if ctx["errors"]:

@@ -161,6 +161,7 @@ The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
 | `events.js` | The page's one event stream (`/api/v1/events`), shared by notices and Linimasa; `state()` says when views must poll instead (contract 0040 §4) |
 | `timeline.js` | The form's Linimasa tab: versions, status changes, comments, approvals, attachments and the viewer's own notices in one list, live from the event stream (contract 0105) |
 | `history.js` | The form's Riwayat tab: who changed what, when and how, old → new per field and per child row (contract 0101) |
+| `outletdevices.js` | Pengaturan › Perangkat outlet `#/pengaturan/perangkat`: paired devices per outlet with their last heartbeat and the rangka-edge update setting (contracts 0058 §11, 0138) |
 | `trash.js` | Sampah (contract 0104): the deleted records the person may see, search and a model filter, days left before the purge; an entry read only with its rows and files, Pulihkan and, for the owner, Hapus permanen |
 | `comments.js` | Komentar on a record: the list, the safe markdown renderer, the composer and its @ picker (contract 0103) |
 | `kiriman.js` | Kiriman terjadwal (contract 0121): the "Jadwalkan kiriman" dialog and button, `#/kiriman`, and the cron builder and its words |
@@ -175,6 +176,7 @@ The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
 | `pair.js` | `#/pasang` pairing and cashier unlock (14-day offline PIN verifiers), `#/perangkat` device page (contract 0058 §2, §5, §8) |
 | `printer-escpos.js` | ESC/POS receipt bytes, byte for byte rangka-edge's `printdoc.Receipt` (contract 0058 §8) |
 | `printer.js` | Printer transports: browser print dialog, rangka-edge on loopback, Web Serial, WebUSB, Web Bluetooth; queues `print.done` / `print.failed` (contract 0058 §8) |
+| `devices.js` | Scanners and scales through rangka-edge on loopback: the long poll of `/v1/devices/events`, weighing an item sold by weight, the device page's settings (contract 0138 §5) |
 | `syncpill.js` | The sync pill and queue panel of a paired device (contract 0058 §9) |
 | `device.css` | Styles of the device screens and the sync pill |
 | `counter.js` | The `counter` work screen (cashier): catalogue, cart, hold, tender, session, receipt (contract 0030 §2) |

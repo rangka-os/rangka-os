@@ -633,6 +633,14 @@
       o = o || {};
       return qs([["actor", o.actor], ["model", o.model], ["kind", o.kind], ["from", o.from], ["to", o.to]].concat(extra || []));
     }
+    /* ----- paired devices (contract 0058 §2, §11) and rangka-edge self-update per outlet (contract 0138 §2): owner and
+     *  head office. devices → {items: [{id, outlet, code, name, kind, revoked_at, last_seen_at, status, status_at}]};
+     *  edgeUpdates → {items: [{outlet, mode, manifest_url, version, updated_by, updated_at}]}; putEdgeUpdate(outlet,
+     *  {mode: rollout | hold, version?, manifest_url?}) → the setting; deleteEdgeUpdate(outlet) → null */
+    api.devices = function (outlet) { return json("GET", "/api/v1/devices" + qs([["outlet", outlet]])); };
+    api.edgeUpdates = function () { return json("GET", "/api/v1/devices/updates"); };
+    api.putEdgeUpdate = function (outlet, body) { return json("PUT", "/api/v1/devices/updates/" + encodeURIComponent(outlet), body); };
+    api.deleteEdgeUpdate = function (outlet) { return json("DELETE", "/api/v1/devices/updates/" + encodeURIComponent(outlet)); };
     api.audit = function (o) {
       o = o || {};
       return json("GET", "/api/v1/audit" + auditQs(o, [["before", o.before], ["limit", o.limit]]));

@@ -195,3 +195,14 @@ test("a barcode scan still finds the exact variant (the tile collapse does not t
   A.variantTiles(rows);
   assert.strictEqual(A.findByBarcode(rows, "222").item, "B");
 });
+
+test("cartAddWeighed: the scale's qty in its unit, its own line, never merged; cartTotal rounds to whole rupiah (contract 0138 §5)", () => {
+  const tahu = { item: "TAHU", title: "Tahu putih", price: 12000, uom: "Kg" };
+  let c = A.cartAddWeighed([], tahu, 1.234, "Kg");
+  c = A.cartAdd(c, tahu); // a tap without the scale is a line of its own: the weighed one is never stepped
+  c = A.cartAddWeighed(c, tahu, 0.5, "Kg");
+  assert.deepStrictEqual(plain(c).map((l) => [l.item, l.qty, l.uom || "", !!l.weighed]), [["TAHU", 1.234, "Kg", true], ["TAHU", 1, "", false], ["TAHU", 0.5, "Kg", true]]);
+  assert.strictEqual(A.cartTotal([c[0]]), 14808, "1,234 kg × Rp 12.000");
+  assert.strictEqual(A.cartTotal(A.cartAddWeighed([], { item: "CABAI", title: "Cabai", price: 85 }, 250, "Gram")), 21250);
+  assert.strictEqual(A.cartSet(c, 0, { qty: 0 }).length, 2, "removing a weighed line");
+});

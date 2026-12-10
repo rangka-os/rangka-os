@@ -10,7 +10,8 @@
  *                 while offline. Someone who never unlocked online on this device cannot start offline. Five wrong
  *                 offline PINs in a row drop that person's verifier (lock-out); the next unlock must be online.
  *   #/perangkat   the device: its code and outlet, persistent storage, the printer (transport, paper, drawer,
- *                 rangka-edge address and token, test print) and the queue.
+ *                 rangka-edge address and token, test print), scanners and scales through rangka-edge (contract 0138
+ *                 §5: on or off, the devices rangka-edge runs, the scale for items sold by weight) and the queue.
  *
  * The device record {device_id, code, outlet, name, paired_at} lives in RangkaApp.deviceOutbox's IndexedDB (meta
  * "device") so the service worker can send the queue too; the staff list ("staff") and verifiers ("verifiers") sit
@@ -459,6 +460,50 @@
       h("div", { className: "ap-dev-actions" }, h(R.Button, { onClick: test, loading: busy, disabled: busy, icon: "print" }, T("Tes cetak"))));
   }
 
+  var DRIVER_WORDS = { scanner: T("Pemindai barcode"), scale: T("Timbangan") };
+  var STATUS_WORDS = { ok: T("Tersambung"), error: T("Bermasalah"), unknown: T("Belum dibuka"), disabled: T("Dimatikan") };
+
+  /* Scanners and scales through rangka-edge on this computer (contract 0138 §5, devices.js). The address and token are
+     the printer's (one rangka-edge per computer); they show here too when the printer does not print through it. */
+  function DevicesSection() {
+    var D = RA.edgeDevices, P = RA.printer;
+    var s = useState(function () { return D.settings(); }), st = s[0], setSt = s[1];
+    var c = useState(function () { return P.settings(); }), conn = c[0], setConn = c[1];
+    var l = useState(null), list = l[0], setList = l[1]; // null = not asked yet
+    var b = useState(false), busy = b[0], setBusy = b[1];
+    var m = useState(null), msg = m[0], setMsg = m[1];
+    function set(k, v) { var n = Object.assign({}, st); n[k] = v; setSt(D.save(n)); setMsg(null); }
+    function setC(k, v) { var n = Object.assign({}, P.settings()); n[k] = v; setConn(P.save(n)); setMsg(null); }
+    function load() {
+      setBusy(true); setMsg(null);
+      D.list().then(function (x) { setBusy(false); setList(x); },
+        function (e) { setBusy(false); setList(null); setMsg({ tone: "bad", text: (e && e.message) || T("rangka-edge belum bisa dihubungi.") }); });
+    }
+    useEffect(function () { if (st.on && conn.edgeToken) load(); }, [st.on]);
+    var scales = (list || []).filter(function (d) { return d.driver === "scale"; });
+    var options = [{ value: "", label: T("Tanpa timbangan") }].concat(scales.map(function (d) { return { value: d.name, label: d.name }; }));
+    if (st.scale && !scales.some(function (d) { return d.name === st.scale; })) options.push({ value: st.scale, label: st.scale });
+    return h("section", { className: "ap-dev-card", "aria-labelledby": "ap-dev-devices-h" },
+      h("h2", { id: "ap-dev-devices-h" }, T("Pemindai dan timbangan")),
+      h(R.Switch, { label: T("Pakai pemindai dan timbangan dari rangka-edge"), checked: st.on,
+        description: T("Kode yang dipindai masuk ke kasir, dan barang yang dijual per berat ditimbang otomatis."), onChange: function (on) { set("on", on); } }),
+      st.on && conn.transport !== "edge" ? h("div", { className: "ap-dev-grid" },
+        h(R.Field, { id: "ap-dev-dev-url", label: T("Alamat rangka-edge"), value: conn.edgeUrl, hint: T("Hanya alamat di komputer ini (127.0.0.1)."),
+          onChange: function (x) { setConn(Object.assign({}, conn, { edgeUrl: x.target.value })); }, onBlur: function () { setC("edgeUrl", conn.edgeUrl); } }),
+        h(R.Field, { id: "ap-dev-dev-token", label: T("Token cetak"), type: "password", value: conn.edgeToken, autoComplete: "off",
+          hint: T("Isi file print-token di folder data rangka-edge."), onChange: function (x) { setC("edgeToken", x.target.value.trim()); } })) : null,
+      st.on && list ? (list.length ? h("ul", { className: "ap-dev-list", "aria-label": T("Perangkat di rangka-edge") }, list.map(function (d) {
+        return h("li", { key: d.name },
+          h("span", null, h("b", null, d.name), h("small", null, DRIVER_WORDS[d.driver] || d.driver)),
+          h("span", { className: "ap-dev-state " + (d.status || "unknown") }, STATUS_WORDS[d.status] || d.status, d.error ? h("small", null, d.error) : null));
+      })) : h("p", { className: "ap-dev-muted" }, T("rangka-edge belum menjalankan pemindai atau timbangan. Atur di devices.json di komputer ini."))) : null,
+      st.on ? h(R.NativeSelect, { id: "ap-dev-scale", label: T("Timbangan untuk barang yang dijual per berat"), value: st.scale, options: options,
+        "aria-describedby": "ap-dev-scale-hint", onChange: function (x) { set("scale", x.target.value); } }) : null,
+      st.on ? h("p", { id: "ap-dev-scale-hint", className: "ap-dev-muted" }, T("Barang dengan satuan Kg, Gram atau Ons ditimbang di timbangan ini saat diketuk atau dipindai.")) : null,
+      msg ? h(R.Alert, { tone: msg.tone, title: msg.text }) : null,
+      st.on ? h("div", { className: "ap-dev-actions" }, h(R.Button, { onClick: load, loading: busy, disabled: busy || !conn.edgeToken, icon: "refresh" }, T("Muat ulang perangkat"))) : null);
+  }
+
   function DevicePage() {
     var dev = useDevice();
     var s = useState(null), st = s[0], setSt = s[1];
@@ -483,6 +528,7 @@
       h("section", { className: "ap-dev-card" }, h("h2", null, T("Penyimpanan")),
         h(StorageNote, { value: st, onRetry: function () { RA.device.persist().then(setSt); } })),
       h(PrinterSection, { dev: dev }),
+      RA.edgeDevices ? h(DevicesSection) : null,
       h("section", { className: "ap-dev-card" }, h("h2", null, T("Antrean kirim")),
         h("p", { className: "ap-dev-muted" }, T("Semua transaksi perangkat ini lewat antrean, juga saat online.")),
         h(R.Button, { onClick: function () { if (RA.syncPill) RA.syncPill.open(); } }, T("Lihat antrean")))));

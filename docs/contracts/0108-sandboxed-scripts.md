@@ -1,12 +1,13 @@
 # 0108 Sandboxed scripts: one JavaScript runtime for the server and the form
 
-Status: accepted, as built for the server (10 Dec 2026, #364). Form scripts (#365) are not built yet. The spike in §9
+Status: accepted, as built for the server (10 Dec 2026, #364) and for the form (10 Dec 2026, #365). The spike in §9
 ran on 1 Dec 2026 and missed its targets (`0108-spike-report.md`). The owner decided on 1 Dec 2026: A1 (a custom
 quickjs-ng build) is accepted as a prerequisite for #364, and A6 takes the `rk.tz()` route. The custom build re-ran §9
 (`0108-custom-build-report.md`, 3 Dec 2026); the owner relaxed the `rk.find` row and made the production-class machine
 and the real phone a pre-release gate. The three points the owner left open (A7, A3, the meaning of "50 concurrent
-calls") were decided while building #364, on the evidence of the reports; see "As built (#364)". The pre-release gate
-is not passed: it needs the production-class machine and the real phone.
+calls") were decided while building #364, on the evidence of the reports; see "As built (#364)". The form side, with
+the form events the issue asks for, is in "As built (#365)". The pre-release gate is not passed: it needs the
+production-class machine and the real phone.
 
 - **Owner of the change:** rangka-os (`.rk` validator and its Python twin, a script runtime package, engine hooks,
   REST, tick, web app form).
@@ -59,6 +60,7 @@ scripts/cek_tanggal_kirim.rk
 script: cek_tanggal_kirim
 model: sales_order          # required except for api and schedule
 on: validate                # before_save | validate | after_save | after_submit | after_cancel | api | schedule
+                            # | form_load | form_change | form_button (the form only; as built for #365)
 runs: [form, server]        # validate and before_save only; default [server]
 async: false                # after_* only; true = queued through tick (§6)
 run_as: script_rekap        # required for api and schedule; refused elsewhere
@@ -547,6 +549,104 @@ i5-6500, 4 cores, load average 3–6, Go 1.27.4, wazero v1.12.0, the production 
 
 The pre-release gate stays: the §9 table on a production-class machine and the browser first run on a real phone.
 
+## As built (#365, 10 Dec 2026)
+
+The web app runs a model's form scripts in a dedicated Worker, on the same `rkqjs.wasm` the kernel runs:
+`web/app/formscripts-core.js` (the browser host: the WASI stubs, `rk_init`/`rk_run` and the host call numbers of
+`jsrt/runtime.go`), `formscripts-worker.js` (the Worker) and `formscripts.js` (the page side: runner, watchdog, budget
+per event), wired into `form.js`. The kernel hands the scripts to the form in `/meta` and serves the engine at
+`/app/rkqjs.wasm`. Nothing in `rkqjs.wasm` changed: its form realm (mode 1) and its op numbers are used as #364 left
+them.
+
+### Decisions made while building (owner unavailable)
+
+1. **Form events.** The issue's scope (on load, on field change, custom buttons) needs events §2 does not list. Three
+   `on:` values run in the form only, never on the server: `form_load` (the form opened), `form_change` (the person
+   changed a field; `fields: [..]` narrows which, absent means any) and `form_button` (`button: {label, icon?, call?,
+   action?}`, required). Their `runs:` is `[form]` (absent or written so). They run in the form realm and call the
+   shared calls plus `form.*`; their limit is §5's form row, which a manifest may lower. Validator rules, Go and Python
+   alike: `script_on` (`runs:` other than `[form]`, `fields:` or `button:` on another event, a `form_button` without
+   `button:`), `script_field` (a `fields:` name that is not a field of the model), `script_button` (`call:` that is not
+   an api script, `action:` that is not an action of the model, or both), `script_call` (a server-only `rk.*` call in a
+   form event). The `broken-scripts` fixture and golden carry each.
+2. **Buttons call through the page.** A host call returns inside the wasm call and the Worker has no network, and the
+   realm has no call of its own for it. So a button's handler returns the body (`false` stops); the page sends it to
+   `POST /api/v1/m/<call>` with the person's session (the `call` grant of §3 applies), or runs the model's `action`
+   on the saved record (`POST …/actions/<action>`; offered without unsaved edits), and runs the handler again with
+   `ctx.reply`, or `ctx.error: {status, code, message}` when refused. `ctx.phase` is `press` or `reply`. A button that
+   calls or acts is not offered offline or in a preview.
+3. **`form.*` only narrows** (§3), checked by the host against the form's shape, synchronously, so a refused call is an
+   Error the script may catch: `form.set(field, value)` sets a field the person may change now (not a table, heading,
+   password, computed, read-only, system, workflow-locked or `read_only_if`-locked field), as if typed, without
+   running `form_change` again; `form.hide(field, on = true)`, `form.readonly(field, on = true)`;
+   `form.require(field, on = true)` on a field the person may change (a hint, as `required_if` is in the form);
+   `form.options(field, values)` keeps only the field's own options (`null` restores them); `form.message(text, tone)`
+   is one message per script above the form (`info`, `warn`, `bad`, `ok`; 500 characters; `""` clears it). `false`
+   undoes what a script narrowed, never what the form decided. A field permissions hide is not in `/meta`, so it is
+   not on the form for a script either. Effects apply only when the run ends well; values are not set over a record a
+   server answer replaced while the run was going.
+4. **One realm on both sides for `runs: [form, server]`.** In the browser such a script runs in the server realm, as on
+   the server, so the same corpus gives the same answers (even `typeof rk.create` and the realm's global names). The
+   browser host refuses every server-only call, uncatchably, with the server's own words, as the server does for such a
+   script. The form realm is for the form events.
+5. **Reads: loaded by replay.** A5's `reads:` key stays out. A run that reads a record or a list the page has not handed
+   it ends there, uncatchably, and says what it needs; the page loads it through the person's own session (the record
+   cache, which answers from the device's copy offline; `GET /api/v1/r/<model>?filter=&sort=&limit=` for `rk.find`,
+   `fields` projected as the server does) and runs the script again from the start, with the same `rk.now` and seed,
+   at most four rounds. `rk.get` answers `null` for 404 and 403, as on the server. What cannot be loaded leaves the
+   event undecided: the form shows nothing and the server decides on save. The form's answers can differ from the
+   server's (a stale copy, a list's decorations); §3 says the server wins, and it does on save.
+6. **Records.** Keys are in alphabetical order at every depth (the A5 field-order proposal was replaced by this in
+   #364): the record, `ctx` and every reply. The form hands the record as it holds it (a new record has no `name`),
+   without passwords and the app's own decorations. `ctx.before` is the record as the kernel last answered it, `null`
+   for a new one; `ctx.run_id` is `form_<script>_<time>`, which seeds `Math.random`.
+7. **Budget per event.** §5's form row is per script and event: the runs of one script for one event (the replays of
+   5 included) share its CPU budget. Calls and rows count per run.
+8. **A5 handler and watchdog.** The build's interrupt handler cuts inside the Worker at the budget (script time, as
+   A2), and a result that comes back past the budget + 20 ms is discarded, as on the server. The page gives each run
+   its budget + 50 ms of wall time (messages and instantiation included); a Worker that has not answered is terminated,
+   the run ends `script_limit {kind: cpu}`, and the next run gets a new Worker.
+9. **Memory.** The module still declares no maximum (the owner did not adopt it, 1 Dec 2026), so linear memory is not
+   capped; `JS_SetMemoryLimit` inside the instance is a real cut of the JS heap at the run's limit (16 MB, or the
+   manifest's lower one), the same mechanism as a server limit below its tier. Tested in the node suite.
+10. **The Worker's own stack.** Found while testing: Chromium gives some Worker threads less native stack than others.
+    On such a thread, recursion through `map` or `forEach` meets the browser's limit before the engine's own (about 255
+    frames, §5), and the run aborts where the server hands the script a catchable `RangeError` (2 of 5 test runs).
+    The warm-up of A5's proposal is adopted as a check: when the module is compiled, outside any budget, the Worker
+    recurses through both; a thread that fails is replaced (four tries). A run that still meets the browser's stack
+    fails as undecided.
+11. **Delivery.** `/meta` gives each model the caller may read `scripts: [{name, label, on, runs, fields, button, code,
+    version, limits: {cpu_ms, memory_mb, calls, rows}}]` (form events and `runs: [form, server]` checks, without the
+    ones the owner switched off in the caller's organisation) and `scripts_env: {user: {id, name, roles, outlets}, org,
+    timezone}`; `rk.tz` takes the zone's offset at the run's time. The code reaches everyone who may read the model,
+    as any code a browser runs does; scripts hold no secrets by construction. `/meta` is in the device's copy, so the
+    scripts are there offline.
+12. **The engine's bytes.** `/app/rkqjs.wasm` is served from `jsrt.WASM()`, the kernel's embedded build, with
+    `no-cache` and its hash as `ETag`: there is no second copy in `web/app` to drift (the Consequences' "ships in both"
+    means the kernel serves it to the web app). `sw.js` precaches it with the three form script files.
+13. **No fetch, storage or token in the Worker.** The Worker removes the network (`fetch`, `XMLHttpRequest`,
+    `WebSocket`, `EventSource`, `WebTransport`), storage shared with other tabs (`indexedDB`, `caches`,
+    `cookieStore`), `importScripts`, channels and `navigator` before it takes a message, and the kernel serves it with
+    `Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'`. The page posts the run's data
+    only: never the session or a token (the session cookie is not readable from a Worker either). The script itself
+    runs in the QuickJS realm, which has none of the Worker's globals.
+14. **The form.** A `runs: [form, server]` check runs 250 ms after the last edit (and after a script set a value).
+    Its errors show under their field once something changed or a save was tried, like the form's other hints, and
+    never block a save; an error for a field not on screen goes to the script notes above the form (`aria-live`). A
+    `before_save` in the form shows its `{error, field}` the same way; its patch is the server's to apply. The form
+    clears the checks' errors when the server takes the record. `form_load` runs once per form, when the record is on
+    screen; `form_change` after the person's own change. Buttons sit left of the form's own in the header. A button
+    whose run fails says so in a toast; a load, change or check that fails, hits a limit or is undecided shows nothing
+    and says why in the developer console, where `rk.log` and `console.log` go too (§3). Form runs are not logged to
+    the server (§7).
+
+### Measured here (not the gate)
+
+Headless Chromium 148 and node (V8) on the spike machine: the shared corpus (39 cases) gives the server's committed
+outputs (`jsrt/testdata/validate_server_out.json`, which the Go parity test keeps current) field for field in node and
+in the Worker; a busy loop is cut by the handler inside the Worker within the budget + 40 ms, and the same Worker answers
+the next run. The browser first run on a real mid-range phone is still part of the pre-release gate, not passed.
+
 ## Consequences
 
 - Sites gain custom logic without a kernel release. Every script is a reviewed, versioned, high-risk change set that
@@ -562,7 +662,18 @@ Built for #364: Go `jsrt` (sandbox, limits, realms, host errors, lexer agreement
 `broken-scripts`, which the Python twin prints byte for byte), `server/scripts_test.go` (each kind, identity, every
 forbidden capability, RLS, each limit, fail-closed rollback, async retry, give-up, idempotency and `actor_gone`, the
 disable switch, scrubbing, api auth and size caps, change-set compile), web app node tests (field errors of a script)
-and the Console's Playwright run (Skrip). The form items below wait for #365.
+and the Console's Playwright run (Skrip).
+
+Built for #365: `meta` (the form events in `broken-scripts`, its golden byte for byte with the Python twin,
+`TestFormScriptsRegistry`), `jsrt` (`validate_server_out.json` kept current), `api` (`/app/rkqjs.wasm`, the Worker's
+CSP, `/meta`'s form scripts), `server/scripts_test.go` `TestFormScriptsServed` (form events never run on save; who may
+read gets the scripts, a switched-off one is not sent; `scripts_env`), the web app's node suite
+(`test/formscripts.test.js`: the corpus against the real `.wasm`, the form realm's names, sorted keys, replay of
+reads, server-only calls refused, the handler's CPU cut, memory, call and rows limits, `form.*` narrowing, the
+watchdog and the stack probe with a stand-in Worker) and Playwright at 1280 and 400 (`test_form_scripts_*`: the
+validate error while typing and the same 422 on save, the form events and a button calling an api script, the Worker
+without fetch, storage or token, the CPU cut through the handler, the corpus in Chromium's Worker, and a record opened
+offline running its `form_load`).
 
 
 - **Go:**

@@ -5,8 +5,8 @@ computed value, one small endpoint or one nightly job. Declare first: a rule, a 
 is easier to review and needs no code. Use a script only when none of them fits.
 
 Scripts are contract [0108](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0108-sandboxed-scripts.md).
-This page covers the server scripts built with
-[#364](https://github.com/rangka-os/rangka-os/issues/364). Scripts that also run in the form arrive with #365.
+Server scripts were built with [#364](https://github.com/rangka-os/rangka-os/issues/364), and form scripts, which run
+in the web app's form, with [#365](https://github.com/rangka-os/rangka-os/issues/365).
 
 ## Two files
 
@@ -22,10 +22,13 @@ scripts/cek_tanggal_kirim.js
 script: cek_tanggal_kirim
 model: sales_order          # required except for api and schedule
 on: validate                # before_save | validate | after_save | after_submit | after_cancel | api | schedule
+                            # | form_load | form_change | form_button (the form only)
 runs: [form, server]        # validate and before_save only; default [server]
 async: false                # after_* only: true runs it from the queue
 run_as: script_rekap        # api and schedule only: the role the script runs as
 schedule: "0 2 * * *"       # schedule only
+fields: [currency]          # form_change only: the fields whose change runs it (absent: any field)
+button: {label: {id: Ambil kurs}, call: kurs_hari_ini}   # form_button only: call an api script, or action: an action
 limits: { cpu_ms: 100 }     # optional: may only lower the kernel limits
 ```
 
@@ -46,9 +49,12 @@ function validate(doc, ctx) {
 | `after_save`, `after_submit`, `after_cancel` | after the write, in the same transaction (or from the queue with `async: true`) | the saved record; `ctx.before` | nothing |
 | `api` | `POST /api/v1/m/<name>` | the JSON body | a JSON value |
 | `schedule` | on its cron, from the scheduler | nothing | nothing |
+| `form_load` | the form opens, in the person's browser | the record on the form | nothing (it acts through `form.*`) |
+| `form_change` | the person changes a field (one of `fields:`) | the record; `ctx.field`, `ctx.value` | nothing |
+| `form_button` | the person presses the script's button | the record; `ctx.phase`, and after its call `ctx.reply` or `ctx.error` | the body of the button's call, or `false` to stop |
 
 `ctx` carries `run_id` (stable across retries of one queued run, so a script can make itself idempotent), `script`,
-`on`, `model`, `before` and, for `api`, `caller`.
+`on`, `model`, `before` and, for `api`, `caller`. The form events never run on the server.
 
 ## What a script can call
 
@@ -64,11 +70,62 @@ record's transaction.
 | `rk.notify(to, title, body)` | `to` is `owner`, a role or a member's e-mail (or a list); at most 20 per run |
 | `rk.connector(name, action, args)` | `after_*`, `api` and `schedule` only; the connector's own policy applies |
 | `rk.now()`, `rk.user()`, `rk.org()`, `rk.tz()` | `rk.tz()` is `{name, offset_minutes}` of the business's zone; `Date` is UTC |
-| `rk.log(...)`, `console.log(...)` | Into the run log |
+| `rk.log(...)`, `console.log(...)` | Into the run log (in the form: the browser's developer console) |
+| `form.set`, `form.hide`, `form.require`, `form.readonly`, `form.options`, `form.message` | Form events only; see below |
 
 A script never runs SQL, submits, cancels or amends, writes a ledger (an `append_only` model) or a workflow field,
 reads another organisation, or builds code at runtime (`eval` and `Function` do not exist). A script that also runs in
 the form (`runs: [form, server]`) calls only `rk.get`, `rk.find`, `rk.now`, `rk.user`, `rk.org`, `rk.tz` and `rk.log`.
+
+## In the form
+
+The web app runs a model's form scripts in the person's browser: the form events, and `validate` or `before_save`
+scripts with `runs: [form, server]`. They run in a dedicated Web Worker, in a fresh instance of the same engine the
+kernel runs (`/app/rkqjs.wasm` is the kernel's own build), so a check gives the same answer in the form and on the
+server.
+
+- **A `runs: [form, server]` check** runs a moment after the person stops typing. Its `{error, field}` shows under the
+  field, and the save is refused by the server with the same words. Like every hint in the form it never blocks a
+  save: form scripts are never trusted, the server checks everything again. A `before_save` patch is applied by the
+  server.
+- **`form_load`** runs when the form opens, **`form_change`** after the person changes a field, and **`form_button`**
+  is a button beside the form's own. A button with `call:` sends the handler's answer to that `api` script (with the
+  person's session; the caller still needs the `call` grant) and runs the handler again with `ctx.reply`, or with
+  `ctx.error` when it was refused. With `action:` it runs one of the model's actions on the saved record.
+
+```js
+function form_button(doc, ctx) {
+  if (ctx.reply) { form.set("kurs", ctx.reply.rate); form.message("Kurs diperbarui.", "ok"); return; }
+  return { currency: doc.currency };   // the body of POST /api/v1/m/kurs_hari_ini
+}
+```
+
+`form.*` only narrows what the form already allows:
+
+| Call | Does |
+|---|---|
+| `form.set(field, value)` | Sets a field the person can change now, as if typed (it does not run `form_change` again) |
+| `form.hide(field, on = true)` | Hides a field; `false` undoes a script's hide, never what the form itself hides |
+| `form.readonly(field, on = true)` | Makes a field read only in the form |
+| `form.require(field, on = true)` | Marks a field the person can change as required (a hint; the server does not enforce it) |
+| `form.options(field, values)` | Shows only some of a select field's own options; `null` shows them all again |
+| `form.message(text, tone)` | One message per script above the form; `tone` is `info`, `warn`, `bad` or `ok`; `""` clears it |
+
+A field the person cannot see is not on the form for a script either, and a call that is not allowed throws an error
+the script may catch.
+
+**What the browser hands a script.** The record as the form holds it (keys in alphabetical order, as on the server;
+passwords left out), the records it reads, the person's id, name, roles and outlets, the organisation and its time
+zone. `rk.get` and `rk.find` read through the person's own session: the first time a script reads a record or a list,
+the form loads it and runs the script again from the start with it. The Worker itself has no network, storage or
+session token, and the script's engine sees none of the Worker either.
+
+**Offline.** The engine and the scripts are kept on the device with the app, so a script that only works on the form
+(hiding, messages, values from the record itself) runs without a connection. One that needs a record the device has
+never seen shows nothing then; the server decides on save.
+
+Form scripts reach the browser of everyone who may read the model, as any code a browser runs does. A script the owner
+switched off is not sent to the form.
 
 ## Identity
 
@@ -95,6 +152,11 @@ scripts:
 | `after_*` | 1 s | 32 MB | 200 | 10,000 |
 | `api` | 2 s | 32 MB | 200 | 10,000 |
 | `schedule` | 10 s, from the tick's budget | 64 MB | 1,000 | 50,000 |
+| in the form, per event | 100 ms | 16 MB | 20 | 1,000 |
+
+The form's row applies to the form events and to a `runs: [form, server]` check while it runs in the browser. One
+script's runs for one event (including the runs after it loaded what it read) share the 100 ms. Inside the Worker the
+engine cuts at the budget; the page stops a Worker that does not answer in time and starts a new one.
 
 CPU counts the script's own time, not time inside `rk.*` calls. One call's arguments are at most 64 KiB, a reply at
 most 1 MiB, a script file at most 256 KiB, an `api` request body 256 KiB and its answer 1 MiB. A run past a limit ends
@@ -129,6 +191,8 @@ model's one record (its defaults, with `_unsaved: true`, before it is first save
 the access log as the run's identity, with `what: script`.
 
 ## Run log
+
+Form runs are not logged to the server: `rk.log` and `console.log` go to the browser's developer console.
 
 Every server run is logged for 14 days: the script and its version (the hash of both files), what triggered it, who it
 ran as, its CPU time, memory and calls, the outcome, the error with its line, and up to 16 KiB of its log. Connector

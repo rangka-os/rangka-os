@@ -256,8 +256,9 @@ and `steps` (flow steps).
 ## 7b. Scripts: the last way out
 
 A script (contract 0108) is JavaScript the kernel runs in a sandbox: `scripts/<name>.rk` (`script`, `model`, `on`,
-`runs`, `async`, `run_as`, `schedule`, `limits`) beside `scripts/<name>.js`, which defines one function named after
-`on` (`before_save`, `validate`, `after_save`, `after_submit`, `after_cancel`, `api`, `schedule`).
+`runs`, `async`, `run_as`, `schedule`, `fields`, `button`, `limits`) beside `scripts/<name>.js`, which defines one
+function named after `on` (`before_save`, `validate`, `after_save`, `after_submit`, `after_cancel`, `api`,
+`schedule`, `form_load`, `form_change`, `form_button`).
 
 - Only when a rule, `compute`, flow, approval, `stock:` or workflow cannot do it. Say why in the change set's reason.
 - Drafting one takes paid credits. Read the site's scripts first with `rangka_scripts` and `rangka_get_file`.
@@ -270,6 +271,12 @@ A script (contract 0108) is JavaScript the kernel runs in a sandbox: `scripts/<n
 - `api` and `schedule` run as `run_as`, a role without owner or head-office standing; grant callers in `system.rk`
   `scripts.grants`, which only the owner may change.
 - An async `after_*` runs at least once: make it idempotent with `ctx.run_id`.
+- Form scripts run in the web app's form, never on the server: `form_load`, `form_change` (`fields:` narrows which
+  fields) and `form_button` (`button: {label, call: <api script> | action: <model action>}`; the handler returns the
+  call's body and runs again with `ctx.reply`). They call the shared reads plus `form.set`, `form.hide`,
+  `form.require`, `form.readonly`, `form.options` and `form.message`, which only narrow the form, within 100 ms and 20
+  calls per event. A `validate` with `runs: [form, server]` shows its error while the person types and the server
+  refuses the save with the same words. Prefer `depends_on`, `required_if` and `read_only_if` when they can say it.
 - Every script change set is high risk; the owner approves it. The validators' codes start with `script_`.
 
 ## 8. Propose it

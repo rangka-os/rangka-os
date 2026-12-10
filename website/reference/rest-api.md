@@ -30,7 +30,7 @@ curl -s -H "Authorization: Bearer rk_…" https://<kernel>/api/v1/openapi.json -
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/meta` | Apps, models (with `app`, merged overlays and `can`), dashboards, flows, roles, `screens` and `work` (the work screens the caller may open, in order, `home` marking theirs; contract 0030), connectors, theme tokens (light + dark), layout, `site` (config, features, redacted system), `installed`, `user`, `today` |
+| GET | `/meta` | Apps, models (with `app`, merged overlays and `can`), dashboards, flows, roles, `screens` and `work` (the work screens the caller may open, in order, `home` marking theirs; contract 0030), connectors, theme tokens (light + dark), layout, `site` (config, features, redacted system), `installed`, `user`, `today`. A model the caller may read carries `scripts`: what its form runs (form events and `runs: [form, server]` checks: `{name, label, on, runs, fields, button, code, version, limits: {cpu_ms, memory_mb, calls, rows}}`, without scripts the owner switched off), and `scripts_env` is what `rk.user`, `rk.org` and `rk.tz` answer in the form (contract 0108) |
 | GET | `/r/{model}` | `?filter=<CEL>&sort=-field&limit=50&offset=0&q=text&view=<id>&assigned_to=me` → `{data, total}`; `view` applies a [saved view](#saved-views); `assigned_to=me` keeps the records with an open [assignment](#assignments-and-tugas-saya) of yours (any other value is 400). On a [tree model](#trees-and-settings), `descendants_of=<name>` or `ancestors_of=<name>` keeps the records below or above one record (both combine with `assigned_to=me`). A single (settings) model answers its one record instead of a list. A `multilink` filters with `tags.has('kopi')` or `tags.has_any(['kopi', 'promo'])` and is written as a list of names (contract 0115) |
 | GET | `/aggregate/{model}` | `?filter=<CEL>&q=text&view=<id>&assigned_to=me&group=<field>&fn=count,sum:<field>&rollup=1` → `{count, values, groups, other?}` over the same rows as the list, no paging ([below](#list-aggregates)); `rollup=1` rolls the groups up a tree |
 | POST | `/r/{model}` | Create → 201. Defaults and computed fields applied, save rules run |
@@ -602,10 +602,13 @@ Sandboxed scripts (contract 0108, [Scripts](/concepts/scripts)).
 | Method | Path | Notes |
 | --- | --- | --- |
 | POST | `/m/{name}` | Runs the `api` script `name` with the JSON body (at most 256 KiB, else 413 `too_large`) as its `run_as` role; the answer is the script's JSON value (at most 1 MiB). The caller must be signed in and hold `call` on the script (`system.rk` `scripts.grants`, else 403 `forbidden`); a scope-limited token (scoped API token, integration key, OAuth or assistant token) gets 403 `scope_limited`. A script that throws, refuses or hits a limit answers 422 `script_failed`; a script the owner switched off, 409 `script_disabled` |
-| GET | `/scripts` | The installed scripts with this organisation's switch and run figures: `{scripts: [{name, label, unit, model, on, runs, async, run_as, schedule, path, callers, limits, version, file, disabled, stats}]}`. Owner and head office |
+| GET | `/scripts` | The installed scripts with this organisation's switch and run figures: `{scripts: [{name, label, unit, model, on, runs, async, run_as, schedule, fields, button, path, callers, limits, version, file, disabled, stats}]}`. Owner and head office |
 | GET | `/scripts/{name}` | One script with its `code` and `manifest` |
 | GET | `/scripts/{name}/runs` | The run log, newest first, kept 14 days: `{runs: [{id, trigger, event, model, record, caller, actor, run_id, started_at, cpu_us, memory_bytes, calls, outcome, error, line, log}]}`; `?before=<id>&limit=` pages back |
 | POST | `/scripts/{name}/disable` | The owner's switch, without a change set (audited `script.disabled`); a person signed in with a browser session. A change set that touches the script's files switches it on again |
+
+The form's engine is served at `/app/rkqjs.wasm`: the kernel's own build, revalidated by its hash (`ETag`), so the
+form's Worker always runs what the server runs.
 
 A save, submit or cancel whose script fails answers 422 with `error.code` `script_failed`, `error.script`, and when
 known `error.field`, `error.line`, `error.limit` (the `script_limit` kind) and `error.errors` (one `{field, code,

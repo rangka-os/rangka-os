@@ -15,21 +15,7 @@ import (
 // the kernel requires before it books and records as a hash, its visitor keys carry the personal mark, and its notify
 // roles get kernel.portal.submitted titled "Reservasi masuk".
 func TestPortalBookingConsentAndNotify(t *testing.T) {
-	f := bookingEnvWith(t, func(dir string) {
-		edit := func(rel, old, new string) {
-			p := filepath.Join(dir, rel)
-			b, err := os.ReadFile(p)
-			if err != nil || !strings.Contains(string(b), old) {
-				t.Fatalf("%s: %v (no %q)", rel, err, old)
-			}
-			if err := os.WriteFile(p, []byte(strings.Replace(string(b), old, new, 1)), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
-		edit("modules/reservasi/models/kelas_daftar.rk", "{name: hp, type: phone, label: {id: HP}}", "{name: hp, type: phone, label: {id: HP}, personal: true}")
-		edit("modules/reservasi/portal/kelas.rk", "daily_max: 50\n", "daily_max: 50\n"+
-			"consent: {id: Saya setuju nomor HP saya dipakai untuk pendaftaran kelas ini.}\n") // notify: [kasir] is the fixture's
-	})
+	f := bookingEnv(t) // kelas: consent, notify [kasir], hp personal
 	kasir := addMember(f.env, "kasir@contoh.test", "kopi-senja", "kasir")
 	f.must(201, "POST", "/api/v1/portal/kelas/open", map[string]any{})
 	const page = "/p/kopi-senja/kelas"

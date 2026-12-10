@@ -410,7 +410,7 @@ func TestPortalBookingCapacity(t *testing.T) {
 		go func(i int, form string) {
 			defer wg.Done()
 			r := f.at(fmt.Sprintf("10.6.1.%d", i)).do("POST", page+"/book", map[string]any{"start": "2026-10-31T07:00:00+07:00",
-				"visitor": map[string]any{"phone": fmt.Sprintf("0857 2000 %04d", i)}, "form": form})
+				"visitor": map[string]any{"phone": fmt.Sprintf("0857 2000 %04d", i)}, "form": form, "consent": true})
 			mu.Lock()
 			defer mu.Unlock()
 			if r.Status == 201 {
@@ -436,7 +436,7 @@ func TestPortalBookingCapacity(t *testing.T) {
 	}
 	// a booking page without services or resources still refuses a slot off its grid
 	r := f.at("10.6.0.3").do("POST", page+"/book", map[string]any{"start": "2026-10-31T07:30:00+07:00",
-		"visitor": map[string]any{"phone": "0857 3000 0001"}, "form": f.formAt(page, "10.6.0.3", f.base.Add(-3*time.Second))})
+		"visitor": map[string]any{"phone": "0857 3000 0001"}, "form": f.formAt(page, "10.6.0.3", f.base.Add(-3*time.Second)), "consent": true})
 	if r.Status != 400 || get(r.JSON, "error", "code") != "booking_slot" {
 		t.Fatalf("off grid = %d %s", r.Status, r.Body)
 	}

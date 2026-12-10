@@ -290,4 +290,6 @@ at most 2000; receipts 30 days.
   notice without visitor data); `TestPortalBookingIPAllowlistAccessOpenAPI` (a visitor outside the allowlist books
   while the owner's Halaman publik answers 403, no access entry on a sensitive booking model, no `/p/` route in
   `openapi.json`); `portal_personal_consent` and a `notify` role in `testdata/broken-booking-portal`; `bookBody` with
-  consent in `web/portal/test/booking.test.js`.
+  consent in `web/portal/test/booking.test.js`; the e2e scenario `booking_consent` (`web/portal/test_portal.py`: the
+  class page's "Data pribadi" mark, a booking held on the page until the box is ticked, then made). The fixture's class
+  page (`kelas`) asks for consent and notifies `kasir`; its phone is personal.

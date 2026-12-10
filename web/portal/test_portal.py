@@ -50,13 +50,14 @@ class Http:
 class Kernel:
     """One kernel serving one fixture site on its own database."""
 
-    def __init__(self, bin_path, cluster_url, tmp, fixture):
-        self.dir = os.path.join(tmp, fixture)
+    def __init__(self, bin_path, cluster_url, tmp, fixture, name=None):
+        name = name or fixture  # two scenarios may serve one fixture: each gets its own copy and database
+        self.dir = os.path.join(tmp, name)
         shutil.copytree(os.path.join(TESTDATA, fixture), self.dir)
         # the owner signs in with a password alone, as in the kernel's tests (owners need two-factor by default)
         with open(os.path.join(self.dir, "site", "system.rk"), "w") as f:
             f.write("db: {driver: postgres, url: '${DATABASE_URL}'}\nauth:\n  two_factor: optional\n")
-        db = "portal_e2e_" + fixture.replace("-", "_") + "_" + str(os.getpid())
+        db = "portal_e2e_" + name.replace("-", "_") + "_" + str(os.getpid())
         r = subprocess.run(["psql", cluster_url, "-v", "ON_ERROR_STOP=1", "-q", "-c", f"create database {db}"], capture_output=True, text=True, timeout=60)
         if r.returncode:
             raise RuntimeError("create database: " + r.stderr[-500:])
@@ -67,9 +68,9 @@ class Kernel:
             if r.returncode:
                 raise RuntimeError(f"rangka {cmd[0]} ({fixture}): {r.stderr[-800:]}")
         s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
-        self.log = open(os.path.join(tmp, fixture + ".log"), "w")
+        self.log = open(os.path.join(tmp, name + ".log"), "w")
         self.proc = subprocess.Popen([bin_path, "serve"] + common + ["--addr", f"127.0.0.1:{port}", "--web", os.path.join(ROOT, "web"),
-                                     "--templates", os.path.join(ROOT, "templates"), "--org", ORG, "--files-dir", os.path.join(tmp, fixture + "-files")],
+                                     "--templates", os.path.join(ROOT, "templates"), "--org", ORG, "--files-dir", os.path.join(tmp, name + "-files")],
                                     stdout=self.log, stderr=subprocess.STDOUT)
         self.base = f"http://127.0.0.1:{port}"
         for _ in range(150):
@@ -256,7 +257,37 @@ def test_booking(page, k, ctx):
     phone_layout(page)
 
 
-SCENARIOS = [("catalogue", "open-portal", test_catalogue), ("order_page", "order-page", test_order_page), ("booking", "booking-portal", test_booking)]
+def test_booking_consent(page, k, ctx):
+    """booking beside public web forms (0130 beside 0129 §3, §4): the class page asks for consent; its phone carries
+    the "Data pribadi" mark; booking without the box is stopped on the page, with it the booking is made and the
+    notify role's member is told."""
+    o = k.owner
+    o.call("POST", "/api/v1/portal/kelas/open", {}, 201)
+    url = k.base + f"/p/{ORG}/kelas"
+    page.goto(url)
+    first_free_slot(page, 0)
+    phone = page.locator(".field-label", has_text="Nomor telepon")
+    if phone.locator(".tag.personal").count() != 1:
+        raise AssertionError("the phone has no Data pribadi mark")
+    page.get_by_label("Nomor telepon").fill("0813 4444 5555")
+    box = page.get_by_role("checkbox", name=re.compile("Saya setuju nomor HP"))
+    phone_layout(page)
+    page.get_by_role("button", name="Pesan jam ini").click()
+    page.get_by_text("Centang persetujuan dulu ya.").wait_for()
+    if box.get_attribute("aria-invalid") != "true" or o.call("GET", "/api/v1/r/kelas_daftar", None, 200)["data"]:
+        raise AssertionError("a booking went without consent")
+    box.check()
+    page.get_by_role("button", name="Pesan jam ini").click()
+    page.wait_for_url(re.compile(r"/p/kopi-senja/kelas/[A-Za-z0-9_-]{43}$"))
+    page.locator(".receipt-title").wait_for()
+    phone_layout(page)
+    rows = o.call("GET", "/api/v1/r/kelas_daftar", None, 200)["data"]
+    if len(rows) != 1 or rows[0]["hp"] != "+6281344445555":
+        raise AssertionError(f"bookings = {rows}")
+
+
+SCENARIOS = [("catalogue", "open-portal", test_catalogue), ("order_page", "order-page", test_order_page), ("booking", "booking-portal", test_booking),
+             ("booking_consent", "booking-portal", test_booking_consent)]
 
 
 def main():
@@ -311,7 +342,7 @@ def main():
                 t0 = time.time()
                 bctx = None
                 try:
-                    k = Kernel(bin_path, cluster, tmp, fixture)
+                    k = Kernel(bin_path, cluster, tmp, fixture, name)
                     kernels.append(k)
                     bctx = br.new_context(viewport={"width": args.width, "height": 844}, is_mobile=True, has_touch=True)
                     page = bctx.new_page()

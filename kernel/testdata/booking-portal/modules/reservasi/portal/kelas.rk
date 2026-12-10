@@ -19,3 +19,4 @@ status: {field: status, open: [daftar], cancel: batal}
 cancel_before: 0
 daily_max: 50
 notify: [kasir]
+consent: {id: Saya setuju nomor HP saya dipakai untuk pendaftaran kelas ini.}

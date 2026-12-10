@@ -1,0 +1,34 @@
+../modules/reservasi/portal/b_kosong.rk:5:8  error  portal_slot_unused  index  "index" is not a slot of booking pages
+../modules/reservasi/portal/b_kosong.rk:6:8  error  portal_slot_unused  lines  "lines" is not a slot of booking pages
+../modules/reservasi/portal/b_kosong.rk:1:1  error  portal_slot_missing  (root)  booking pages need "slots"
+../modules/reservasi/portal/b_kosong.rk:1:1  error  portal_slot_missing  (root)  booking pages need "status"
+../modules/reservasi/portal/b_kosong.rk:1:1  error  portal_slot_missing  (root)  booking pages need "visitor"
+../modules/reservasi/portal/b_model.rk:8:47  error  schema  slots/capacity  0 is less than the minimum of 1
+../modules/reservasi/portal/b_model.rk:5:9  error  portal_slot_missing  anchor  booking pages need "anchor.title"
+../modules/reservasi/portal/b_model.rk:6:18  error  portal_unknown_model  service/model  "jasa" is not a model
+../modules/reservasi/portal/b_model.rk:7:61  error  portal_field_type  resource/anchor  resource/anchor "nama" must be a link to cabang, not data
+../modules/reservasi/portal/b_model.rk:9:17  error  portal_unknown_model  closed/model  "libur" is not a model; did you mean "hari_libur"?
+../modules/reservasi/portal/b_pendek.rk:8:7  error  portal_slot_unused  menu  "menu" is not a slot of booking pages
+../modules/reservasi/portal/b_pendek.rk:5:57  error  portal_booking_hours  slots/hours  no window is as long as slots.length (120 minutes)
+../modules/reservasi/portal/b_salah.rk:18:12  error  schema  daily_max  0 is less than the minimum of 1
+../modules/reservasi/portal/b_salah.rk:12:11  error  schema  slots/hours/tue/0  '9:00-10:00' does not match '^([01][0-9]|2[0-3]):[0-5][0-9]-(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$'
+../modules/reservasi/portal/b_salah.rk:5:34  error  portal_field_type  service/field  service/field "catatan" must be a link to layanan, not data
+../modules/reservasi/portal/b_salah.rk:5:50  error  portal_field_type  service/title  service/title "durasi" must be a text field, not int
+../modules/reservasi/portal/b_salah.rk:5:68  error  portal_field_type  service/duration  service/duration "harga" must be an int field (minutes), not currency
+../modules/reservasi/portal/b_salah.rk:5:82  error  portal_field_hidden  service/price  "modal" of layanan is hidden in the app; a portal page never shows it
+../modules/reservasi/portal/b_salah.rk:6:47  error  portal_field_type  resource/title  resource/title "cabang" must be a text field, not link
+../modules/reservasi/portal/b_salah.rk:6:63  error  portal_slot_missing  resource/anchor  "resource.anchor" needs the page's "anchor"
+../modules/reservasi/portal/b_salah.rk:8:10  error  portal_unknown_field  slots/start  "mulainya" is not a field of reservasi
+../modules/reservasi/portal/b_salah.rk:9:8  error  portal_field_type  slots/end  slots/end "nama" must be a datetime field, not data
+../modules/reservasi/portal/b_salah.rk:11:11  error  portal_booking_hours  slots/hours/mon/0  "18:00-09:00" is not a window HH:MM-HH:MM that ends after it starts
+../modules/reservasi/portal/b_salah.rk:11:10  error  portal_booking_hours  slots/hours/mon  the windows of mon overlap
+../modules/reservasi/portal/b_salah.rk:12:11  error  portal_booking_hours  slots/hours/tue/0  "9:00-10:00" is not a window HH:MM-HH:MM that ends after it starts
+../modules/reservasi/portal/b_salah.rk:13:35  error  portal_field_type  closed/date  closed/date "keterangan" must be a date field, not data
+../modules/reservasi/portal/b_salah.rk:15:7  error  portal_field_type  note  note "harga" must be a text field, not currency
+../modules/reservasi/portal/b_salah.rk:16:9  error  portal_unknown_field  status  "tunggu" is not an option of reservasi.status
+../modules/reservasi/portal/b_salah.rk:14:10  error  portal_visitor_contact  visitor  booking pages need a required visitor.phone: a booking is kept or moved over the phone
+../modules/reservasi/portal/b_salah.rk:17:18  error  portal_unknown_field  receipt/1  "rahasia" is not a field of reservasi
+../modules/reservasi/portal/x_kontak.rk:8:8  error  portal_slot_unused  slots  "slots" is not a slot of intake pages
+../modules/reservasi/portal/x_kontak.rk:7:16  error  portal_slot_unused  cancel_before  "cancel_before" is not a slot of intake pages
+
+32 error(s), 0 warning(s)

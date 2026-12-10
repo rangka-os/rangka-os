@@ -87,6 +87,10 @@ func (v *validator) portal(p *Portal, all map[string]vis, roles map[string]bool)
 		v.intakePage(p, m, all)
 		return
 	}
+	if p.Type == "booking" {
+		v.bookingPage(p, m, all)
+		return
+	}
 	if f := v.portalField(path, "customer", m, raw["customer"]); f != nil && f.Type != "link" {
 		v.rep.extra("error", path, "customer", "portal_field_type", fmt.Sprintf(`customer "%s" must be a link field, not %s`, f.Name, f.Type))
 	}
@@ -191,20 +195,22 @@ func (v *validator) portalField(path, where string, m *Model, x any) *Field {
 }
 
 // The slot tables mirror PORTAL_SLOT_ORDER, PORTAL_SLOTS, PORTAL_NEED and PORTAL_LINES in rangka_validate.py
-// (contract 0073 §1, §9, 0109 §1). A reserved type is held to the document rules until it is built.
+// (contract 0073 §1, §9, 0109 §1, 0130 §1). A reserved type is held to the document rules until it is built.
 var (
 	portalSlotOrder = []string{"customer", "amount", "due", "fields", "print", "payment", "anchor", "menu", "guest", "note", "status",
 		"options", "requests", "estimate", "session", "index", "visitor", "fulfilment", "receipt", "intro", "prefill", "thanks",
-		"daily_max", "lifetime_days", "lines", "attachments", "consent", "notify"}
+		"daily_max", "service", "resource", "slots", "closed", "cancel_before", "lifetime_days", "lines", "attachments", "consent", "notify"}
 	portalSlots = map[string]map[string]bool{
 		"document": slotSet("customer", "amount", "due", "fields", "print", "payment", "lines", "lifetime_days"),
 		"order_page": slotSet("anchor", "menu", "lines", "guest", "note", "status", "options", "requests", "estimate", "session",
 			"visitor", "lifetime_days"),
 		"catalogue": slotSet("index", "anchor", "menu", "lines", "options", "visitor", "fulfilment", "note", "status", "estimate", "receipt"),
 		"intake":    slotSet("anchor", "visitor", "fields", "prefill", "intro", "thanks", "daily_max", "attachments", "consent", "notify"),
+		"booking": slotSet("anchor", "visitor", "note", "status", "receipt", "daily_max", "service", "resource", "slots", "closed",
+			"cancel_before"),
 	}
 	portalNeed = map[string][]string{"document": {}, "order_page": {"anchor", "menu", "lines", "status"},
-		"catalogue": {"menu", "lines", "status", "visitor"}, "intake": {"fields", "thanks"}}
+		"catalogue": {"menu", "lines", "status", "visitor"}, "intake": {"fields", "thanks"}, "booking": {"slots", "status", "visitor"}}
 	portalLineSlots = map[string][2][]string{ // need, unused
 		"document":   {{"columns"}, {"item", "qty", "note", "key", "later"}},
 		"order_page": {{"item", "qty"}, {"columns"}},
@@ -277,7 +283,7 @@ func (v *validator) portalSlots(p *Portal) bool {
 				okay = false
 			}
 		}
-		if _, has := a["title"]; !has && (p.Type == "catalogue" || p.Type == "intake") {
+		if _, has := a["title"]; !has && (p.Type == "catalogue" || p.Type == "intake" || p.Type == "booking") {
 			v.rep.extra("error", path, "anchor", "portal_slot_missing", fmt.Sprintf(`%s pages need "anchor.title"`, p.Type))
 		}
 	}

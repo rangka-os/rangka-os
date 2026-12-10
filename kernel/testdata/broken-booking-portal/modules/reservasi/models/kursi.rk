@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: kursi
+label: {id: Kursi}
+naming: KR-{###}
+title_field: nama
+fields:
+  - {name: nama, type: data, label: {id: Nama}, required: true}
+  - {name: cabang, type: link, to: cabang, label: {id: Cabang}}
+  - {name: active, type: check, label: {id: Aktif}, default: 'true'}
+permissions:
+  - {role: kasir, read: true}
+  - {role: kantor, read: true, create: true, write: true}

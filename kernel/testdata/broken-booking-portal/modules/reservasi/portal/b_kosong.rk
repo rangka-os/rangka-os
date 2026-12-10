@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+type: booking
+model: reservasi
+label: {id: Kosong}
+index: true
+lines: {field: catatan}

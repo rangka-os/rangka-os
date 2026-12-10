@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: hari_libur
+label: {id: Hari libur}
+naming: HL-{###}
+title_field: keterangan
+fields:
+  - {name: tanggal, type: date, label: {id: Tanggal}, required: true}
+  - {name: keterangan, type: data, label: {id: Keterangan}}
+permissions:
+  - {role: kantor, read: true, create: true, write: true}

@@ -601,6 +601,33 @@ func TestBrokenOpenPortalMatchPython(t *testing.T) {
 	golden(t, "testdata/broken-open-portal.expected.txt", Options{AppsDir: "testdata/broken-open-portal/apps", SiteDir: "testdata/broken-open-portal/site"})
 }
 
+func TestBookingPortalValid(t *testing.T) { // contract 0130: the valid fixture has no finding
+	wd, _ := os.Getwd()
+	os.Chdir("../..")
+	defer os.Chdir(wd)
+	_, rep := ValidateOpts(Options{AppsDir: "testdata/booking-portal/apps", SiteDir: "testdata/booking-portal/site"}, nil, schema.Embedded())
+	if items := withoutDeprecations(rep); len(items) != 0 {
+		t.Fatalf("%v", items)
+	}
+}
+
+func TestBrokenBookingPortalMatchPython(t *testing.T) { // contract 0130 §1: every booking code
+	golden(t, "testdata/broken-booking-portal.expected.txt", Options{AppsDir: "testdata/broken-booking-portal/apps", SiteDir: "testdata/broken-booking-portal/site"})
+}
+
+func TestParsePortalWindow(t *testing.T) {
+	for s, want := range map[string]PortalWindow{"09:00-12:00": {540, 720}, "00:00-24:00": {0, 1440}, "13:30-13:45": {810, 825}} {
+		if got, ok := ParsePortalWindow(s); !ok || got != want {
+			t.Errorf("%s = %v %v, want %v", s, got, ok, want)
+		}
+	}
+	for _, s := range []string{"", "09:00", "9:00-10:00", "10:00-09:00", "10:00-10:00", "24:00-24:00", "09:60-10:00", "09:00-24:01", "+9:00-10:00", "09:00-25:00"} {
+		if _, ok := ParsePortalWindow(s); ok {
+			t.Errorf("%q parsed", s)
+		}
+	}
+}
+
 // on_delete (contract 0106 §1): the validator refuses cascade into a submittable model, a child model or a ledger,
 // set_null on a required field or a ledger, and on_delete on a field that is not a link.
 func TestOnDeleteValidation(t *testing.T) {

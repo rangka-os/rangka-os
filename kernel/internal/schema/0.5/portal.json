@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rangka-os.github.io/rangka-os/schema/0.5/portal.json",
   "title": "Rangka portal page",
-  "description": "One customer-facing page of a module, portal/<name>.rk (contract 0073, 0109). Built types: document, order_page, catalogue, intake.",
+  "description": "One customer-facing page of a module, portal/<name>.rk (contract 0073, 0109, 0130). Built types: document, order_page, catalogue, intake, booking.",
   "type": "object",
   "required": [
     "type",
@@ -23,7 +23,7 @@
         "intake",
         "order_page"
       ],
-      "description": "Page type (contract 0073 §1, 0109); document, order_page, catalogue and intake are built, the others are reserved"
+      "description": "Page type (contract 0073 §1, 0109, 0130); document, order_page, catalogue, intake and booking are built, documents is reserved"
     },
     "model": {
       "type": "string",
@@ -189,7 +189,7 @@
     "anchor": {
       "type": "object",
       "additionalProperties": false,
-      "description": "order_page, catalogue, intake: the record a link names and the order's link field that gets it; a missing model or field is reported by the validators (portal_slot_missing)",
+      "description": "order_page, catalogue, intake, booking: the record a link names and the order's link field that gets it; a missing model or field is reported by the validators (portal_slot_missing)",
       "properties": {
         "model": {
           "type": "string",
@@ -255,7 +255,7 @@
     "note": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]*$",
-      "description": "order_page: the order's text field for a note to the whole order"
+      "description": "order_page, catalogue, booking: the record's text field for a note to the whole order or booking"
     },
     "status": {
       "type": "object",
@@ -264,7 +264,7 @@
         "open"
       ],
       "additionalProperties": false,
-      "description": "order_page: the order's select field shown to the guest",
+      "description": "order_page, catalogue, booking: the record's select field shown to the visitor",
       "properties": {
         "field": {
           "type": "string",
@@ -510,7 +510,7 @@
     "visitor": {
       "type": "object",
       "additionalProperties": false,
-      "description": "catalogue, intake: the visitor's own details and the fields of the record they fill",
+      "description": "catalogue, intake, booking: the visitor's own details and the fields of the record they fill",
       "properties": {
         "name": {
           "type": "object",
@@ -609,7 +609,7 @@
         "type": "string",
         "pattern": "^[a-z][a-z0-9_]*$"
       },
-      "description": "catalogue: fields of the order shown in the receipt view"
+      "description": "catalogue, booking: fields of the record shown in the receipt view"
     },
     "intro": {
       "type": "object",
@@ -640,7 +640,7 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 2000,
-      "description": "intake: creates per page per day; default 200"
+      "description": "intake, booking: creates per page per day; default 200"
     },
     "attachments": {
       "type": "object",
@@ -703,6 +703,240 @@
         "pattern": "^[a-z][a-z0-9_]*$"
       },
       "description": "intake: roles told of every new submission (contract 0129 §4)"
+    },
+    "service": {
+      "type": "object",
+      "required": [
+        "model",
+        "field",
+        "title",
+        "duration"
+      ],
+      "additionalProperties": false,
+      "description": "booking: what a visitor books; its duration is the booking's length (contract 0130 §1)",
+      "properties": {
+        "model": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "field": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "The booking's link field to the service"
+        },
+        "title": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "duration": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "An int field of the service: minutes"
+        },
+        "price": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "A number field shown beside the title; the booking computes its own price"
+        },
+        "filter": {
+          "type": "string",
+          "maxLength": 500
+        }
+      }
+    },
+    "resource": {
+      "type": "object",
+      "required": [
+        "model",
+        "field",
+        "title"
+      ],
+      "additionalProperties": false,
+      "description": "booking: who or what is booked (a court, a stylist, a room) (contract 0130 §1)",
+      "properties": {
+        "model": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "field": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "The booking's link field to the resource"
+        },
+        "title": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "filter": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "anchor": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "The resource's link field to the page's anchor: only that anchor's resources are offered"
+        },
+        "any": {
+          "type": "boolean",
+          "description": "The visitor may leave the choice to the kernel (first free resource by title)"
+        }
+      }
+    },
+    "slots": {
+      "type": "object",
+      "required": [
+        "start",
+        "end",
+        "hours"
+      ],
+      "additionalProperties": false,
+      "description": "booking: the bookable times (contract 0130 §1)",
+      "properties": {
+        "start": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "The booking's datetime field for the start"
+        },
+        "end": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "The booking's datetime field for the end; the kernel writes start + length"
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 720,
+          "description": "Minutes of a booking when there is no service; default 60"
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 720,
+          "description": "Minutes between two starts; default the length"
+        },
+        "hours": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "description": "Opening hours per weekday (HH:MM-HH:MM) in the organisation's time zone; a day left out is closed",
+          "properties": {
+            "mon": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]-(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$"
+              }
+            },
+            "tue": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]-(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$"
+              }
+            },
+            "wed": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]-(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$"
+              }
+            },
+            "thu": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]-(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$"
+              }
+            },
+            "fri": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]-(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$"
+              }
+            },
+            "sat": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]-(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$"
+              }
+            },
+            "sun": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]-(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$"
+              }
+            }
+          }
+        },
+        "days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 180,
+          "description": "How many days ahead a visitor may book; default 30"
+        },
+        "lead": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10080,
+          "description": "Minutes from now to the earliest start; default 60"
+        },
+        "capacity": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Bookings at once per resource (or per page or anchor without resources); default 1"
+        }
+      }
+    },
+    "closed": {
+      "type": "object",
+      "required": [
+        "model",
+        "date"
+      ],
+      "additionalProperties": false,
+      "description": "booking: a model whose rows close their date (holidays)",
+      "properties": {
+        "model": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "A date field of that model"
+        }
+      }
+    },
+    "cancel_before": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10080,
+      "description": "booking: minutes before the start a receipt may still cancel; default 120"
     }
   }
 }

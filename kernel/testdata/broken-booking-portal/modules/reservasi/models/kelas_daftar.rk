@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: kelas_daftar
+label: {id: Daftar kelas}
+is_submittable: true
+naming: KD-{#####}
+title_field: nama
+fields:
+  - {name: mulai, type: datetime, label: {id: Mulai}, required: true}
+  - {name: selesai, type: datetime, label: {id: Selesai}, required: true}
+  - {name: nama, type: data, label: {id: Nama}}
+  - {name: hp, type: phone, label: {id: HP}}
+  - name: status
+    type: select
+    label: {id: Status}
+    default: "'daftar'"
+    options:
+      - {value: daftar, label: {id: Terdaftar}}
+      - {value: batal, label: {id: Dibatalkan}}
+permissions:
+  - {role: kasir, read: true, write: true, create: true}

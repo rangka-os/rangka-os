@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+type: booking
+model: reservasi
+label: {id: Salah}
+service: {model: layanan, field: catatan, title: durasi, duration: harga, price: modal}
+resource: {model: kursi, field: kursi, title: cabang, anchor: cabang}
+slots:
+  start: mulainya
+  end: nama
+  hours:
+    mon: ["18:00-09:00", "09:00-12:00", "11:00-13:00"]
+    tue: ["9:00-10:00"]
+closed: {model: hari_libur, date: keterangan}
+visitor: {name: {field: nama}, phone: {field: hp}}
+note: harga
+status: {field: status, open: [baru, tunggu], cancel: batal}
+receipt: [harga, rahasia]
+daily_max: 0

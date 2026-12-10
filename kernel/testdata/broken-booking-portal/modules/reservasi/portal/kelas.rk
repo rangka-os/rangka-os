@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+type: booking
+model: kelas_daftar
+label: {id: Kelas yoga}
+slots:
+  start: mulai
+  end: selesai
+  length: 60
+  hours:
+    sat: ["07:00-09:00"]
+    sun: ["07:00-09:00"]
+  days: 30
+  lead: 0
+  capacity: 2
+visitor:
+  name: {field: nama}
+  phone: {field: hp, required: true}
+status: {field: status, open: [daftar], cancel: batal}
+cancel_before: 0
+daily_max: 50

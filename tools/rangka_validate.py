@@ -6143,18 +6143,20 @@ SCREEN_TYPES = ["counter", "queue", "roll", "route", "handover", "clock", "entry
 OFFLINE_TYPES = {"counter", "roll", "route", "clock", "entry"}
 
 PORTAL_TYPES = ["document", "documents", "catalogue", "booking", "intake", "order_page"]
-PORTAL_BUILT = {"document", "order_page", "catalogue", "intake"}
+PORTAL_BUILT = {"document", "order_page", "catalogue", "intake", "booking"}
 PORTAL_SLOT_ORDER = ["customer", "amount", "due", "fields", "print", "payment", "anchor", "menu", "guest", "note", "status", "options",
                      "requests", "estimate", "session", "index", "visitor", "fulfilment", "receipt", "intro", "prefill", "thanks",
-                     "daily_max", "lifetime_days", "lines", "attachments", "consent", "notify"]
+                     "daily_max", "service", "resource", "slots", "closed", "cancel_before", "lifetime_days", "lines", "attachments", "consent", "notify"]
 PORTAL_SLOTS = {
     "document": {"customer", "amount", "due", "fields", "print", "payment", "lines", "lifetime_days"},
     "order_page": {"anchor", "menu", "lines", "guest", "note", "status", "options", "requests", "estimate", "session", "visitor", "lifetime_days"},
     "catalogue": {"index", "anchor", "menu", "lines", "options", "visitor", "fulfilment", "note", "status", "estimate", "receipt"},
     "intake": {"anchor", "visitor", "fields", "prefill", "intro", "thanks", "daily_max", "attachments", "consent", "notify"},
+    "booking": {"anchor", "visitor", "note", "status", "receipt", "daily_max", "service", "resource", "slots", "closed", "cancel_before"},
 }
 PORTAL_NEED = {"document": [], "order_page": ["anchor", "menu", "lines", "status"], "catalogue": ["menu", "lines", "status", "visitor"],
-               "intake": ["fields", "thanks"]}
+               "intake": ["fields", "thanks"], "booking": ["slots", "status", "visitor"]}
+PORTAL_WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 PORTAL_LINES = {"document": (["columns"], ["item", "qty", "note", "key", "later"]), "order_page": (["item", "qty"], ["columns"]),
                 "catalogue": (["item", "qty"], ["columns", "later"])}
 PORTAL_TEXT = {"data", "text", "small_text"}
@@ -6256,6 +6258,9 @@ def check_portal(rep, V, allmodels, roles, p, d, prints, site=None):
     if raw.get("type") == "intake":
         check_intake(rep, p, raw, m, allmodels, overlay_personal(site, mn))
         return
+    if raw.get("type") == "booking":
+        check_booking(rep, p, raw, m, allmodels)
+        return
     f = portal_field(rep, p, "customer", m, raw.get("customer"))
     if f is not None and ftype(f) != "link":
         rep.add("error", p, "customer", "portal_field_type", f'customer "{f["name"]}" must be a link field, not {ftype(f)}')
@@ -6346,7 +6351,7 @@ def portal_slots(rep, p, raw):
             if k not in anchor:
                 rep.add("error", p, "anchor", "portal_slot_missing", f'{t} pages need "anchor.{k}"')
                 ok = False
-        if t in ("catalogue", "intake") and "title" not in anchor:
+        if t in ("catalogue", "intake", "booking") and "title" not in anchor:
             rep.add("error", p, "anchor", "portal_slot_missing", f'{t} pages need "anchor.title"')
     visitor = raw.get("visitor") if isinstance(raw.get("visitor"), dict) else {}
     if "guest" in raw and "guest" in allowed and "name" in visitor:
@@ -6492,6 +6497,135 @@ def intake_personal(raw, m, also_personal=()):
         if f is not None and (f.get("personal") is True or n in also_personal) and not isinstance(f.get("money_of"), str) and n not in out:
             out.append(n)
     return out
+
+
+def portal_window(s):
+    """A window "HH:MM-HH:MM" in minutes (24:00 allowed as an end), or None: ParsePortalWindow in portal_booking.go."""
+    def clock(x, end):
+        if not isinstance(x, str) or len(x) != 5 or x[2] != ":" or not (x[:2].isdigit() and x[3:].isdigit()) or not x.isascii():
+            return None
+        h, mi = int(x[:2]), int(x[3:])
+        if mi > 59:
+            return None
+        if h == 24 and mi == 0 and end:
+            return 1440
+        return None if h > 23 else h * 60 + mi
+    if not isinstance(s, str) or "-" not in s:
+        return None
+    a, b = s.split("-", 1)
+    start, stop = clock(a, False), clock(b, True)
+    if start is None or stop is None or stop <= start:
+        return None
+    return (start, stop)
+
+
+def check_booking(rep, p, raw, m, allmodels):
+    """A booking page (contract 0130 §1): bookingPage in validate_portal_booking.go, the same checks in the same order."""
+    ftype = lambda f: f.get("type") if isinstance(f.get("type"), str) else ""
+    def type_err(where, name, want, got):
+        rep.add("error", p, where, "portal_field_type", f'{where} "{name}" must be {want}, not {got}')
+    def model(where, x):
+        if not isinstance(x, str):
+            return None
+        if x in allmodels:
+            return allmodels[x][2]
+        rep.add("error", p, where, "portal_unknown_model", f'"{x}" is not a model{suggest(x, allmodels)}')
+        return None
+    amn = portal_anchor(rep, p, raw, m, allmodels, type_err) if "anchor" in raw else ""
+    for slot in ("service", "resource"):
+        e = raw.get(slot) if isinstance(raw.get(slot), dict) else None
+        if e is None:
+            continue
+        sm = model(slot + "/model", e.get("model"))
+        if sm is None:
+            continue
+        smn = sm.get("name")
+        f = portal_field(rep, p, slot + "/field", m, e.get("field"))
+        if f is not None and (ftype(f) != "link" or f.get("to") != smn):
+            type_err(slot + "/field", f["name"], "a link to " + str(smn), ftype(f))
+        f = portal_field(rep, p, slot + "/title", sm, e.get("title"))
+        if f is not None and ftype(f) not in PORTAL_TEXT:
+            type_err(slot + "/title", f["name"], "a text field", ftype(f))
+        if slot == "service":
+            f = portal_field(rep, p, "service/duration", sm, e.get("duration"))
+            if f is not None and ftype(f) != "int":
+                type_err("service/duration", f["name"], "an int field (minutes)", ftype(f))
+            f = portal_field(rep, p, "service/price", sm, e.get("price"))
+            if f is not None and ftype(f) not in PORTAL_NUMERIC:
+                type_err("service/price", f["name"], "a number field", ftype(f))
+            continue
+        if isinstance(e.get("anchor"), str):
+            if "anchor" not in raw:
+                rep.add("error", p, "resource/anchor", "portal_slot_missing", '"resource.anchor" needs the page\'s "anchor"')
+            else:
+                anchor = raw.get("anchor") if isinstance(raw.get("anchor"), dict) else {}
+                an = anchor.get("model") if isinstance(anchor.get("model"), str) else ""
+                f = portal_field(rep, p, "resource/anchor", sm, e["anchor"])
+                if f is not None and (ftype(f) != "link" or f.get("to") != an):
+                    type_err("resource/anchor", f["name"], "a link to " + an, ftype(f))
+    sl = raw.get("slots") if isinstance(raw.get("slots"), dict) else None
+    if sl is not None:
+        for k in ("start", "end"):
+            f = portal_field(rep, p, "slots/" + k, m, sl.get(k))
+            if f is not None and ftype(f) != "datetime":
+                type_err("slots/" + k, f["name"], "a datetime field", ftype(f))
+        check_booking_hours(rep, p, raw, sl)
+    c = raw.get("closed") if isinstance(raw.get("closed"), dict) else None
+    if c is not None:
+        cm = model("closed/model", c.get("model"))
+        if cm is not None:
+            f = portal_field(rep, p, "closed/date", cm, c.get("date"))
+            if f is not None and ftype(f) != "date":
+                type_err("closed/date", f["name"], "a date field", ftype(f))
+    f = portal_field(rep, p, "note", m, raw.get("note"))
+    if f is not None and ftype(f) not in PORTAL_TEXT:
+        type_err("note", f["name"], "a text field", ftype(f))
+    status = raw.get("status") if isinstance(raw.get("status"), dict) else {}
+    sfield = status.get("field") if isinstance(status.get("field"), str) and status.get("field") else None
+    f = portal_field(rep, p, "status/field", m, sfield)
+    if f is not None:
+        if ftype(f) != "select":
+            type_err("status/field", f["name"], "a select field", ftype(f))
+        else:
+            opts = {o.get("value") if isinstance(o, dict) else o for o in (f.get("options") or [])}
+            vals = [v for v in (status.get("open") if isinstance(status.get("open"), list) else []) if isinstance(v, str)]
+            if isinstance(status.get("cancel"), str) and status.get("cancel"):
+                vals.append(status["cancel"])
+            for v in vals:
+                if v not in opts:
+                    rep.add("error", p, "status", "portal_unknown_field", f'"{v}" is not an option of {m.get("name")}.{f["name"]}')
+    check_visitor(rep, p, raw, m, type_err)
+    visitor = raw.get("visitor") if isinstance(raw.get("visitor"), dict) else {}
+    ph = visitor.get("phone")
+    if not (isinstance(ph, dict) and ph.get("required") is True):
+        rep.add("error", p, "visitor", "portal_visitor_contact", "booking pages need a required visitor.phone: a booking is kept or moved over the phone")
+    for i, x in enumerate(raw.get("receipt") if isinstance(raw.get("receipt"), list) else []):
+        portal_field(rep, p, f"receipt/{i}", m, x)
+
+
+def check_booking_hours(rep, p, raw, sl):
+    """slots.hours of a booking (portal_booking_hours): bookingHours in validate_portal_booking.go."""
+    hours = sl.get("hours") if isinstance(sl.get("hours"), dict) else {}
+    longest = 0
+    for day in PORTAL_WEEKDAYS:
+        wins = []
+        for i, x in enumerate(hours.get(day) if isinstance(hours.get(day), list) else []):
+            w = portal_window(x)
+            if w is None:
+                rep.add("error", p, f"slots/hours/{day}/{i}", "portal_booking_hours", f'"{x if isinstance(x, str) else ""}" is not a window HH:MM-HH:MM that ends after it starts')
+                continue
+            wins.append(w)
+            longest = max(longest, w[1] - w[0])
+        wins.sort(key=lambda w: w[0])
+        for i in range(1, len(wins)):
+            if wins[i][0] < wins[i - 1][1]:
+                rep.add("error", p, "slots/hours/" + day, "portal_booking_hours", f"the windows of {day} overlap")
+                break
+    length = sl.get("length")
+    length = length if isinstance(length, int) and not isinstance(length, bool) and 5 <= length <= 720 else 60
+    if "service" not in raw or not isinstance(raw.get("service"), dict) or not isinstance(raw["service"].get("model"), str) or not raw["service"]["model"]:
+        if 0 < longest < length:
+            rep.add("error", p, "slots/hours", "portal_booking_hours", f"no window is as long as slots.length ({length} minutes)")
 
 
 def check_order_page(rep, p, raw, m, allmodels):

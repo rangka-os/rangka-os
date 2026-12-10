@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: reservasi
+label: {id: Reservasi}
+naming: RS-{#####}
+title_field: nama
+fields:
+  - {name: cabang, type: link, to: cabang, label: {id: Cabang}}
+  - {name: layanan, type: link, to: layanan, label: {id: Layanan}, required: true}
+  - {name: kursi, type: link, to: kursi, label: {id: Kursi}}
+  - {name: mulai, type: datetime, label: {id: Mulai}, required: true}
+  - {name: selesai, type: datetime, label: {id: Selesai}, required: true}
+  - {name: nama, type: data, label: {id: Nama}}
+  - {name: hp, type: phone, label: {id: HP}}
+  - {name: catatan, type: data, label: {id: Catatan}}
+  - name: status
+    type: select
+    label: {id: Status}
+    default: "'baru'"
+    options:
+      - {value: baru, label: {id: Menunggu konfirmasi}}
+      - {value: konfirmasi, label: {id: Terkonfirmasi}}
+      - {value: selesai, label: {id: Selesai}}
+      - {value: batal, label: {id: Dibatalkan}}
+  - {name: harga, type: currency, label: {id: Harga}, compute: layanan.harga}
+  - {name: bayar, type: url, label: {id: Tautan bayar}}
+rules:
+  - name: catatan_ditolak
+    on: save
+    check: "catatan != 'tolak'"
+    message: {id: "Catatan itu tidak bisa kami terima."}
+permissions:
+  - {role: kasir, read: true, write: true, create: true}

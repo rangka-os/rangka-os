@@ -13,7 +13,7 @@ import (
 var PortalTypes = []string{"document", "documents", "catalogue", "booking", "intake", "order_page"}
 
 // PortalBuilt are the page types this kernel renders.
-var PortalBuilt = map[string]bool{"document": true, "order_page": true, "catalogue": true, "intake": true}
+var PortalBuilt = map[string]bool{"document": true, "order_page": true, "catalogue": true, "intake": true, "booking": true}
 
 // Open-page creates per link per day (contract 0109 §5): an intake's default, its ceiling, a catalogue's fixed limit.
 const (
@@ -141,6 +141,7 @@ type Portal struct {
 	Attach  PortalAttachments
 	Consent Label
 	Notify  []string
+	Booking PortalBooking // booking (contract 0130)
 	Raw     map[string]any
 	Doc     *rk.Doc
 	File    string // registry Docs key: <unit prefix>/portal/<name>.rk
@@ -199,6 +200,7 @@ func parsePortal(app, stem, file string, doc *rk.Doc) *Portal {
 		p.PayQRIS, p.PayQRISLabel = str(pay, "qris"), strList(pay["qris_label"])
 	}
 	parseOpenSlots(p, raw)
+	parseBooking(p, raw)
 	maxDays := PortalMaxLifetimeDays
 	if p.Type == "order_page" {
 		p.LifetimeDays, maxDays = PortalOrderLifetimeDays, PortalOrderMaxLifetimeDays
@@ -307,11 +309,20 @@ func (r *Registry) Portal(name string) *Portal {
 	if p.Open() && p.Anchored() && r.Model(p.AnchorModel) == nil {
 		return nil
 	}
+	if b := p.Booking; p.Type == "booking" && ((b.HasService() && r.Model(b.ServiceModel) == nil) ||
+		(b.HasResource() && r.Model(b.ResourceModel) == nil) || (b.ClosedModel != "" && r.Model(b.ClosedModel) == nil)) {
+		return nil
+	}
 	return p
 }
 
-// Open reports whether the page is a public one (catalogue or intake, contract 0109).
-func (p *Portal) Open() bool { return p.Type == "catalogue" || p.Type == "intake" }
+// Open reports whether the page is a public one (catalogue or intake, contract 0109; booking, contract 0130).
+func (p *Portal) Open() bool {
+	return p.Type == "catalogue" || p.Type == "intake" || p.Type == "booking"
+}
+
+// Receipts reports whether a created record answers a receipt link (contract 0109 §3, 0130 §3).
+func (p *Portal) Receipts() bool { return p.Type == "catalogue" || p.Type == "booking" }
 
 // Anchored reports whether the page declares an anchor model.
 func (p *Portal) Anchored() bool { return p.AnchorModel != "" }

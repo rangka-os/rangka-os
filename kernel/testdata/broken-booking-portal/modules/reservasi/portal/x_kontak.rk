@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+type: intake
+model: kelas_daftar
+label: {id: Kontak}
+fields: [{field: nama}]
+thanks: {id: Terima kasih}
+cancel_before: 10
+slots: {start: mulai, end: selesai, hours: {sat: ["08:00-09:00"]}}

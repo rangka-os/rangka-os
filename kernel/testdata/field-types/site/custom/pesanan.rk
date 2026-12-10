@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/overlay.json
+# A company's overrides of the app's fields (contract 0126): loosened where the app allows, stricter where it locks.
+model: pesanan
+labels:
+  status_kirim: {id: Status pengiriman}
+overrides:
+  h_info: {label: {id: Info pesanan}, hidden: true}
+  pembeli: {required: false, label: {id: Nama pembeli}, help: {id: Boleh kosong untuk pembeli umum}}
+  catatan: {read_only: false, default: "'-'", in_list: true}
+  status_kirim: {hidden: false, in_list: true}
+  kode_promo: {required: true, read_only: true, hidden: true, help: {id: Diisi kasir}}
+  mata_uang: {required: true}
+  total: {required: true, in_list: true, label: {id: Total belanja}}
+  total_idr: {in_list: true}
+  ongkir: {required: true, hidden: true}
+  berat: {read_only: true, help: {id: Dihitung dari barang}}

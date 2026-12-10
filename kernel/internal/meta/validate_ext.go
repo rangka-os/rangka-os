@@ -1187,6 +1187,8 @@ func (v *validator) overlays(all map[string]vis) {
 				}
 			}
 		}
+		// overrides of the app's field properties (contract 0126): a locked field only gets stricter
+		overlayOverrides(v.rep.extra, p, mn, o, merged, func(where string, e any) { v.exprTo(true, p, where, e, merged, visible) })
 		for i, r := range asList(o["rules"]) {
 			rm, ok := r.(map[string]any)
 			if !ok {

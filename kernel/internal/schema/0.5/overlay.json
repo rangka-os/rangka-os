@@ -34,6 +34,48 @@
         "$ref": "model.json#/$defs/label"
       }
     },
+    "overrides": {
+      "type": "object",
+      "description": "Properties of the app model's fields the company changes, by field name (contract 0126). A locked field (locked: true, money, stock, an IDR twin, the currency or rate field of a money field) only gets stricter: no required, read_only or hidden false where the app has true, and no default (field_locked)",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]{0,62}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "required": {
+            "type": "boolean",
+            "description": "Must be filled to save"
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "Not shown in the form (a required field without a default still is) nor on a portal page"
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "Clients cannot write it; flows and hooks still do"
+          },
+          "default": {
+            "$ref": "model.json#/$defs/cel",
+            "description": "CEL, evaluated when the record is made; not on a computed field (override_key) nor a locked one (field_locked)"
+          },
+          "label": {
+            "$ref": "model.json#/$defs/label",
+            "description": "The company's word for the field; labels/<field> says the same, so only one of the two may name a field (override_conflict)"
+          },
+          "help": {
+            "$ref": "model.json#/$defs/label",
+            "description": "The note under the field in the form"
+          },
+          "in_list": {
+            "type": "boolean",
+            "description": "Shown as a list column when the list names no columns, and exported"
+          }
+        }
+      }
+    },
     "checks": {
       "type": "object",
       "description": "Checks the company adds to fields of the app model, by field name. An overlay only adds: a key the app's field already sets is check_redefined (contract 0111 §7)",

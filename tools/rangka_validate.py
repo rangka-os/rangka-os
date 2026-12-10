@@ -5785,6 +5785,8 @@ def check_overlays(rep, V, apps, allmodels, overlays):
             for key in ("required_if", "read_only_if"):
                 if key in c:
                     check_expr(rep, p, f"{at}/{key}", c[key], m, merged, visible)
+        # overrides of the app's field properties (contract 0126): a locked field only gets stricter
+        check_overrides(rep, p, mn, o, merged, lambda where, e: check_expr(rep, p, where, e, m, merged, visible))
         for i, r in enumerate(o.get("rules", [])):
             if isinstance(r, dict):
                 check_expr(rep, p, f"rules/{i}/check", r.get("check", ""), m, merged, visible)
@@ -5839,6 +5841,77 @@ def check_overlays(rep, V, apps, allmodels, overlays):
         for item in sub.items:
             if any(x.startswith("x_") for x in item[4].split(" → ")):
                 rep.items.append(item)
+
+
+# ---- contract 0126: an overlay's overrides of the app's field properties (validate_overrides.go)
+OVERRIDE_KEYS = {"required", "hidden", "read_only", "default", "label", "help", "in_list"}
+OVERRIDE_TIGHTENS = {"required", "hidden", "read_only"}  # true is the stricter value
+HEADING_OVERRIDE_KEYS = {"label", "help", "hidden"}
+
+
+def lock_reason(name, fields):
+    """Why field name is locked against loosening overrides, "" when it is not (validate_overrides.go LockReason)."""
+    f = fields.get(name)
+    if not isinstance(f, dict):
+        return ""
+    if f.get("locked") is True:
+        return "locked: true"
+    if sensitive_field(f):
+        return "a stock field" if f.get("stock") is True else "a money field"
+    for mn in sorted(fields):
+        mf = fields[mn]
+        if not isinstance(mf, dict) or mf.get("type") != "money":
+            continue
+        cf = mf.get("currency_field")
+        if isinstance(cf, str) and cf == name:
+            return f"the currency of money field {mn}"
+        rf = mf.get("rate_field") if isinstance(mf.get("rate_field"), str) else ""
+        if (rf or "rate") == name:
+            return f"the rate of money field {mn}"
+    return ""
+
+
+def override_loosens(k, x, f):
+    """validate_overrides.go OverrideLoosens: a default, or false where the app's field has true."""
+    if k == "default":
+        return True
+    return k in OVERRIDE_TIGHTENS and x is False and f.get(k) is True
+
+
+def check_overrides(rep, p, mn, o, merged, exprs):
+    """Contract 0126 section 4 (validate_overrides.go overlayOverrides)."""
+    overrides = o.get("overrides") if isinstance(o.get("overrides"), dict) else {}
+    labels = o.get("labels") if isinstance(o.get("labels"), dict) else {}
+    for fn in sorted(overrides):
+        at = f"overrides/{fn}"
+        if fn not in merged:
+            rep.add("error", p, at, "unknown_field", f'"{fn}" is not a field of {mn}{suggest(fn, merged)}')
+            continue
+        c = overrides[fn]
+        if not isinstance(c, dict):
+            continue
+        f = merged[fn]
+        typ = ftype_str(f)
+        lock = lock_reason(fn, merged)
+        for k in sorted(c):
+            if k not in OVERRIDE_KEYS:
+                continue  # a schema error
+            x = c[k]
+            if typ == "heading" and k not in HEADING_OVERRIDE_KEYS:
+                rep.add("error", p, f"{at}/{k}", "heading_key", f'a heading takes only label, help and hidden in an override; "{k}" has no meaning on it (contract 0126)')
+            elif typ == "password" and k in ("default", "in_list"):
+                rep.add("error", p, f"{at}/{k}", "password_key", f"a password field holds a hash nobody reads back, so it cannot take {k} (contract 0111)")
+            elif k == "default" and f.get("compute") is not None:
+                rep.add("error", p, f"{at}/{k}", "override_key", f"{fn} is computed: its value comes from its formula, so it takes no default (contract 0126)")
+            elif lock and override_loosens(k, x, f):
+                what = "set a default" if k == "default" else f"turn {k} off"
+                rep.add("error", p, f"{at}/{k}", "field_locked", f"{fn} is locked ({lock}): an overlay may only make it stricter, so it cannot {what} (contract 0126)")
+            elif k == "label" and labels.get(fn) is not None:
+                rep.add("error", p, f"{at}/{k}", "override_conflict", f"labels/{fn} already gives {fn} the company's word; set it in one place (contract 0126)")
+            elif k == "required" and x is True and f.get("on_delete") == "set_null":
+                rep.add("error", p, f"{at}/{k}", "on_delete_required", f"{fn} empties itself when the linked record is deleted (on_delete: set_null), so it cannot be required (contract 0106)")
+            elif k == "default":
+                exprs(f"{at}/{k}", x)
 
 
 def check_overlay_options_views(rep, p, mn, o, m, merged, known):

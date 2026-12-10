@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/overlay.json
+# Every validator code of contract 0126 on an overlay's overrides.
+model: field_overrides
+labels:
+  note: {id: Catatan perusahaan}
+overrides:
+  ghost: {required: true}
+  amount: {required: false, default: "100"}
+  code: {required: false, read_only: false, hidden: false, label: {id: Kode lain}, in_list: true}
+  note: {label: {id: Catatan lain}, default: "nobody + 1"}
+  total: {default: "2"}
+  h_top: {required: true, label: {id: Bagian atas}}
+  pin: {default: "'1'", in_list: true}
+  customer: {required: true}
+  cur: {default: "'USD'"}
+  rate: {default: "1"}
+  price_idr: {read_only: false, label: {id: Harga rupiah}}
+  title: {required: false, help: {id: Boleh kosong}}

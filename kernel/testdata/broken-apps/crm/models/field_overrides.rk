@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# The app side of every validator code of contract 0126 (testdata/broken-site/custom/field_overrides.rk).
+name: field_overrides
+label: {id: Penggantian isian}
+title_field: title
+fields:
+  - {name: title, type: data, label: {id: Judul}, required: true}
+  - {name: amount, type: currency, label: {id: Jumlah}, required: true}
+  - {name: note, type: data, label: {id: Catatan}}
+  - {name: code, type: data, label: {id: Kode}, locked: true, required: true, read_only: true, hidden: true}
+  - {name: total, type: int, label: {id: Total}, compute: "1 + 1"}
+  - {name: h_top, type: heading, label: {id: Atas}}
+  - {name: pin, type: password, label: {id: PIN}}
+  - {name: customer, type: link, to: lead, label: {id: Pelanggan}, on_delete: set_null}
+  - {name: cur, type: data, label: {id: Mata uang}}
+  - {name: rate, type: float, label: {id: Kurs}}
+  - {name: price, type: money, label: {id: Harga}, currency_field: cur}

@@ -495,6 +495,22 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/custom/field_checks.rk:17:20  error  check_type  checks/start/pattern  pattern checks text; a time field is not a text type (contract 0111)
 ../broken-site/custom/field_checks.rk:18:15  error  bad_bound  checks/stop/min  min of a time field must be a time "HH:MM" or "HH:MM:SS" (contract 0111)
 ../broken-site/custom/field_checks.rk:24:21  error  no_value_field  views/list/columns/1  `x_pin` is a password field: it holds a hash nobody reads back (contract 0111)
+../broken-site/custom/field_overrides.rk:8:38  error  field_locked  overrides/amount/default  amount is locked (a money field): an overlay may only make it stricter, so it cannot set a default (contract 0126)
+../broken-site/custom/field_overrides.rk:8:22  error  field_locked  overrides/amount/required  amount is locked (a money field): an overlay may only make it stricter, so it cannot turn required off (contract 0126)
+../broken-site/custom/field_overrides.rk:9:53  error  field_locked  overrides/code/hidden  code is locked (locked: true): an overlay may only make it stricter, so it cannot turn hidden off (contract 0126)
+../broken-site/custom/field_overrides.rk:9:38  error  field_locked  overrides/code/read_only  code is locked (locked: true): an overlay may only make it stricter, so it cannot turn read_only off (contract 0126)
+../broken-site/custom/field_overrides.rk:9:20  error  field_locked  overrides/code/required  code is locked (locked: true): an overlay may only make it stricter, so it cannot turn required off (contract 0126)
+../broken-site/custom/field_overrides.rk:15:18  error  field_locked  overrides/cur/default  cur is locked (the currency of money field price): an overlay may only make it stricter, so it cannot set a default (contract 0126)
+../broken-site/custom/field_overrides.rk:14:24  error  on_delete_required  overrides/customer/required  customer empties itself when the linked record is deleted (on_delete: set_null), so it cannot be required (contract 0106)
+../broken-site/custom/field_overrides.rk:7:10  error  unknown_field  overrides/ghost  "ghost" is not a field of field_overrides
+../broken-site/custom/field_overrides.rk:12:21  error  heading_key  overrides/h_top/required  a heading takes only label, help and hidden in an override; "required" has no meaning on it (contract 0126)
+../broken-site/custom/field_overrides.rk:10:46  error  unknown_field  overrides/note/default  `nobody` in `nobody + 1` is not a field
+../broken-site/custom/field_overrides.rk:10:17  error  override_conflict  overrides/note/label  labels/note already gives note the company's word; set it in one place (contract 0126)
+../broken-site/custom/field_overrides.rk:13:18  error  password_key  overrides/pin/default  a password field holds a hash nobody reads back, so it cannot take default (contract 0111)
+../broken-site/custom/field_overrides.rk:13:34  error  password_key  overrides/pin/in_list  a password field holds a hash nobody reads back, so it cannot take in_list (contract 0111)
+../broken-site/custom/field_overrides.rk:17:26  error  field_locked  overrides/price_idr/read_only  price_idr is locked (a money field): an overlay may only make it stricter, so it cannot turn read_only off (contract 0126)
+../broken-site/custom/field_overrides.rk:16:19  error  field_locked  overrides/rate/default  rate is locked (the rate of money field price): an overlay may only make it stricter, so it cannot set a default (contract 0126)
+../broken-site/custom/field_overrides.rk:11:20  error  override_key  overrides/total/default  total is computed: its value comes from its formula, so it takes no default (contract 0126)
 ../broken-site/custom/history_line.rk:4:12  error  sensitive_child  sensitive  a child model's rows are read with their document: set sensitive on the document model (contract 0123)
 ../broken-site/custom/lead.rk:20:13  error  schema  views/form/layout  {'oops': 1} is not of type 'array'
 ../broken-site/custom/lead.rk:2:8  error  name_mismatch  model  overlay model "deal" must match the file name "lead"
@@ -535,4 +551,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:24:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-499 error(s), 37 warning(s)
+515 error(s), 37 warning(s)

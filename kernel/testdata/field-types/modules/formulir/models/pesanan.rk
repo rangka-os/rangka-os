@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# The app side of a company's overrides (contract 0126): plain fields, a locked one, a money field and its currency.
+name: pesanan
+label: {id: Pesanan}
+title_field: pembeli
+fields:
+  - {name: h_info, type: heading, label: {id: Info}}
+  - {name: pembeli, type: data, label: {id: Pembeli}, required: true}
+  - {name: catatan, type: data, label: {id: Catatan}, read_only: true}
+  - {name: status_kirim, type: data, label: {id: Status kirim}, hidden: true}
+  - {name: kode_promo, type: data, label: {id: Kode promo}, locked: true}
+  - {name: mata_uang, type: data, label: {id: Mata uang}}
+  - {name: rate, type: float, label: {id: Kurs}}
+  - {name: total, type: money, label: {id: Total}, currency_field: mata_uang}
+  - {name: ongkir, type: currency, label: {id: Ongkir}, required: true}
+  - {name: berat, type: float, label: {id: Berat}, compute: "1.5"}

@@ -878,6 +878,10 @@
           "type": "boolean",
           "description": "Quantity that moves stock. Changes are high risk."
         },
+        "locked": {
+          "type": "boolean",
+          "description": "A company overlay may only make this field stricter: its overrides may not drop required, read_only or hidden, nor set a default (contract 0126). Money and stock fields, IDR twins and the currency and rate fields of a money field are locked without it."
+        },
         "grouping": {
           "type": "boolean",
           "description": "int or float: false writes the number without thousands separators (a year, a code), contract 0074 §4"

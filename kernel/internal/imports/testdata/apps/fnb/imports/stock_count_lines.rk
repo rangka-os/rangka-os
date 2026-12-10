@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/import.json
+name: stock_count_lines
+label: {id: Koreksi hitung stok}
+model: stock_count
+mode: update
+match: code
+map:
+  code: Kode
+  note: Catatan
+lines:
+  field: lines
+  mode: update
+  key: item
+  map:
+    item: {value: SKU, match: sku}
+    qty: Qty

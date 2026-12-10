@@ -11,3 +11,19 @@ fields:
   - name: sku
     type: data
     label: {id: SKU}
+  - name: rate
+    type: currency
+    label: {id: Harga}
+    max: 10000000
+  - name: group
+    type: link
+    to: item_group
+    label: {id: Grup}
+  - name: unit
+    type: link
+    to: uom
+    label: {id: Satuan}
+  - name: tags
+    type: multilink
+    to: item_group
+    label: {id: Label}

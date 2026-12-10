@@ -41,6 +41,16 @@ type Entry struct {
 	CreatedBy   string           `json:"created_by"`
 	CreatedAt   time.Time        `json:"created_at"`
 	CommittedAt *time.Time       `json:"committed_at"`
+	// contract 0132 §3: the import's mode, what the commit does per record, the link targets it creates, the link
+	// values no record matched and the person's mapping the entry was previewed with
+	Mode       string                       `json:"mode"`
+	Created    int                          `json:"created"`
+	Updated    int                          `json:"updated"`
+	Unchanged  int                          `json:"unchanged"`
+	Changes    []Change                     `json:"changes"`
+	Creates    []Create                     `json:"creates"`
+	Unresolved []Unresolved                 `json:"unresolved"`
+	Values     map[string]map[string]string `json:"values"`
 
 	order   *previewOrder // key order of Preview in JSON (order.go)
 	listing bool          // List leaves the preview out
@@ -53,11 +63,17 @@ const (
 	listLimit        = 50
 )
 
-// planned is the stored form of Planned (rk_imports.plan), so commit does not read the file again.
+// planned is the stored form of Planned (rk_imports.plan), so commit does not read the file again. Name is the record
+// an update changes ("" creates), Stamp its modified_at as previewed, Action create, update or unchanged ("" in entries
+// from before contract 0132: create), LineRows the sheet row of each line of Input (0 for a kept row).
 type planned struct {
-	Input map[string]any `json:"input"`
-	Rows  []int          `json:"rows"`
-	Keys  []string       `json:"keys"`
+	Input    map[string]any `json:"input"`
+	Rows     []int          `json:"rows"`
+	Keys     []string       `json:"keys"`
+	Name     string         `json:"name,omitempty"`
+	Stamp    string         `json:"stamp,omitempty"`
+	Action   string         `json:"action,omitempty"`
+	LineRows []int          `json:"line_rows,omitempty"`
 }
 
 func errAlreadyImported() error {
@@ -131,13 +147,33 @@ func (l *lookup) Find(model, field, value string) ([]string, error) {
 	return store.FindBy(l.ctx, l.q, l.reg, l.org, m, field, value)
 }
 
-// Preview reads data, maps it, drops rows whose key was already imported, dry-runs the creates and stores
+// PreviewOpts are a preview's per-upload inputs: the outlet (per: outlet) and the person's mapping of link values no
+// record matched (contract 0132 §4, ParseValues).
+type PreviewOpts struct {
+	Outlet     string
+	Values     map[string]map[string]string
+	ValuesJSON string // the form value "values", read with ParseValues once the caller may run the import
+}
+
+// Preview reads data, maps it, drops rows whose key was already imported, dry-runs the writes and stores
 // the result as a previewed log entry.
 func (s *Service) Preview(ctx context.Context, a engine.Actor, name, fileName string, data []byte, outlet string) (*Entry, error) {
+	return s.PreviewWith(ctx, a, name, fileName, data, PreviewOpts{Outlet: outlet})
+}
+
+// PreviewWith is Preview with the per-upload options. For mode update and upsert each record is found by its match
+// value and the dry run is its drafts-only save; the entry lists every change per record (contract 0132 §3).
+func (s *Service) PreviewWith(ctx context.Context, a engine.Actor, name, fileName string, data []byte, opts PreviewOpts) (*Entry, error) {
 	im, err := s.imp(ctx, a, name)
 	if err != nil {
 		return nil, err
 	}
+	if opts.ValuesJSON != "" {
+		if opts.Values, err = ParseValues(s.Engine.Reg(), im, opts.ValuesJSON); err != nil {
+			return nil, err
+		}
+	}
+	outlet := opts.Outlet
 	reg := s.Engine.Reg()
 	var scope map[string]any
 	scopeName := ""
@@ -184,7 +220,7 @@ func (s *Service) Preview(ctx context.Context, a engine.Actor, name, fileName st
 		}
 	}
 	skipped := len(t.Rows) - len(fresh.Rows)
-	mp := Map(reg, im, fresh, scope, &lookup{ctx: ctx, q: s.DB, reg: reg, org: a.Org}, now)
+	mp := MapWith(reg, im, fresh, &lookup{ctx: ctx, q: s.DB, reg: reg, org: a.Org}, now, MapOpts{Scope: scope, Chosen: opts.Values})
 	plan := mp.Records
 	rowErrs := mp.Errors
 	if rowErrs == nil {
@@ -192,35 +228,176 @@ func (s *Service) Preview(ctx context.Context, a engine.Actor, name, fileName st
 	}
 
 	stored := make([]planned, len(plan))
-	inputs := make([]map[string]any, len(plan))
+	befores := make([]store.Record, len(plan))
+	firstName := map[string]int{}  // record to update -> first row
+	firstMatch := map[string]int{} // match value -> first row
 	for i, p := range plan {
 		in, err := jsonInput(p.Input)
 		if err != nil {
 			return nil, err
 		}
-		stored[i] = planned{Input: in, Rows: p.Rows, Keys: p.Keys}
-		inputs[i] = in
-	}
-	if len(rowErrs) == 0 && len(inputs) > 0 {
-		res, err := s.Engine.CreateMany(ctx, a, im.Model, inputs, engine.ManyOpts{DryRun: true})
+		stored[i] = planned{Input: in, Rows: p.Rows, Keys: p.Keys, Action: "create", LineRows: p.LineRows}
+		if !im.Updates() {
+			continue
+		}
+		rs, err := s.resolve(ctx, a, im, p, in, scopeName)
 		if err != nil {
 			return nil, err
 		}
-		rowErrs = append(rowErrs, validationRowErrors(im, res, stored)...)
+		if rs.err != nil {
+			rowErrs = append(rowErrs, *rs.err)
+			continue
+		}
+		row := 0
+		if len(p.Rows) > 0 {
+			row = p.Rows[0]
+		}
+		mk := strings.TrimSpace(fmt.Sprint(in[im.Match]))
+		if prev, dup := firstMatch[mk]; dup {
+			rowErrs = append(rowErrs, RowError{Row: row, Column: matchColumn(im), Message: fmt.Sprintf("Baris ganda: sama dengan baris %d", prev)})
+			continue
+		}
+		firstMatch[mk] = row
+		if rs.name != "" {
+			if prev, dup := firstName[rs.name]; dup {
+				rowErrs = append(rowErrs, RowError{Row: row, Column: matchColumn(im), Message: fmt.Sprintf("Baris ganda: sama dengan baris %d", prev)})
+				continue
+			}
+			firstName[rs.name] = row
+			stored[i].Name, stored[i].Stamp, stored[i].Action = rs.name, rs.stamp, "update"
+			befores[i] = rs.before
+		}
+		patch, err := jsonInput(rs.patch)
+		if err != nil {
+			return nil, err
+		}
+		stored[i].Input, stored[i].LineRows = patch, rs.lineRows
+	}
+
+	// The dry run covers the records without a row error so far, so the others still get their changes.
+	bad := map[int]bool{}
+	for _, e := range rowErrs {
+		bad[e.Row] = true
+	}
+	var clean []int
+	for i, p := range stored {
+		ok := true
+		for _, r := range p.Rows {
+			if bad[r] {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			clean = append(clean, i)
+		}
+	}
+	rv := review{Mode: im.Mode, Changes: []Change{}, Creates: createsOf(mp.Targets), Unresolved: mp.Unresolved, Values: opts.Values}
+	if rv.Unresolved == nil {
+		rv.Unresolved = []Unresolved{}
+	}
+	if len(clean) > 0 {
+		items := make([]engine.ImportItem, len(clean))
+		for k, i := range clean {
+			items[k] = engine.ImportItem{Name: stored[i].Name, Stamp: stored[i].Stamp, Input: stored[i].Input}
+		}
+		tres, res, err := s.Engine.ImportMany(ctx, a, im.Model, targetsOf(mp.Targets), items, engine.ManyOpts{DryRun: true})
+		if err != nil {
+			return nil, err
+		}
+		rowErrs = append(rowErrs, targetRowErrors(reg, mp.Targets, tres)...)
+		// a target's name in the rolled-back dry run is shown as the value it is created from
+		dryNames := map[string]string{}
+		for j, r := range tres {
+			if r.Name != "" {
+				dryNames[r.Name] = mp.Targets[j].Value
+			}
+		}
+		for k, i := range clean {
+			r := res[k]
+			switch {
+			case errors.Is(r.Err, engine.ErrTargetFailed):
+				continue // the target's own error is reported
+			case r.Err != nil:
+				rowErrs = append(rowErrs, refusalRowErrors(im, r.Err, stored[i])...)
+				continue
+			}
+			var c Change
+			if stored[i].Name == "" {
+				in, _ := jsonInput(stored[i].Input)
+				c = createChange(reg, im, showTargets(in, mp.Targets), stored[i].Rows, stored[i].LineRows)
+				rv.Created++
+			} else {
+				c = updateChange(reg, im, stored[i].Name, plan[i].Input[im.Match], befores[i], relabel(r.Record, dryNames).(map[string]any), stored[i].Rows, stored[i].LineRows)
+				if c.Action == "unchanged" {
+					stored[i].Action = "unchanged"
+					rv.Unchanged++
+				} else {
+					rv.Updated++
+				}
+			}
+			if len(rv.Changes) < changesLimit {
+				rv.Changes = append(rv.Changes, c)
+			}
+		}
+	}
+	inputs := make([]map[string]any, len(stored))
+	for i, p := range stored {
+		inputs[i] = p.Input
 	}
 	preview := inputs
 	if len(preview) > previewLimit {
 		preview = preview[:previewLimit]
 	}
 	id := "imp_" + strings.ToLower(store.RandomName(10))
-	_, err = s.DB.Exec(ctx, `insert into rk_imports (id, org_id, import, scope, file_name, file_sha, rows, skipped, errors, preview, plan, created_by)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+	_, err = s.DB.Exec(ctx, `insert into rk_imports (id, org_id, import, scope, file_name, file_sha, rows, skipped, errors, preview, plan, created_by, review, targets)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
 		id, a.Org, name, scopeName, fileName, sha, len(t.Rows), skipped,
-		pg.JSON{V: rowErrs}, pg.JSON{V: preview}, pg.JSON{V: stored}, a.ID)
+		pg.JSON{V: rowErrs}, pg.JSON{V: preview}, pg.JSON{V: stored}, a.ID, pg.JSON{V: rv}, pg.JSON{V: mp.Targets})
 	if err != nil {
 		return nil, err
 	}
 	return s.Get(ctx, a, name, id)
+}
+
+// showTargets replaces the placeholders of link targets in a create's input with the values they are created from.
+func showTargets(in map[string]any, ts []Target) map[string]any {
+	names := make([]string, len(ts))
+	for i, t := range ts {
+		names[i] = t.Value
+	}
+	out, _ := engine.FillTargets(in, names)
+	return out
+}
+
+// relabel replaces, in a record from the dry run, the names of link targets created in it with their values.
+func relabel(v any, names map[string]string) any {
+	if len(names) == 0 {
+		return v
+	}
+	switch x := v.(type) {
+	case string:
+		if n, ok := names[x]; ok {
+			return n
+		}
+	case []any:
+		cp := make([]any, len(x))
+		for i, e := range x {
+			cp[i] = relabel(e, names)
+		}
+		return cp
+	case map[string]any:
+		cp := make(map[string]any, len(x))
+		for k, e := range x {
+			if k == "name" {
+				cp[k] = e
+				continue
+			}
+			cp[k] = relabel(e, names)
+		}
+		return cp
+	}
+	return v
 }
 
 // seenKeys returns which of keys (by row number) were already committed for (org, import, scope).
@@ -265,19 +442,22 @@ func validationRowErrors(im *meta.Import, res []engine.ManyResult, plan []planne
 		if !errors.As(r.Err, &ve) {
 			continue
 		}
-		var rows []int
+		var rows, lineRows []int
 		if i < len(plan) {
-			rows = plan[i].Rows
+			rows, lineRows = plan[i].Rows, plan[i].LineRows
+		}
+		if lineRows == nil {
+			lineRows = rows // entries from before contract 0132: one line per row
 		}
 		for _, is := range ve.Errors {
-			row, col := issueSource(im, is.Field, rows)
+			row, col := issueSource(im, is.Field, rows, lineRows)
 			out = append(out, RowError{Row: row, Column: col, Message: is.Message})
 		}
 	}
 	return out
 }
 
-func issueSource(im *meta.Import, field string, rows []int) (row int, column string) {
+func issueSource(im *meta.Import, field string, rows, lineRows []int) (row int, column string) {
 	if len(rows) > 0 {
 		row = rows[0]
 	}
@@ -297,9 +477,9 @@ func issueSource(im *meta.Import, field string, rows []int) (row int, column str
 	if !ok || err != nil || n < 0 {
 		return row, column
 	}
-	// Each line comes from one source row, in order (Map, one line per row of the group).
-	if n < len(rows) {
-		row = rows[n]
+	// Each line comes from one source row (Map, one line per row of the group; 0 for a line kept from the record).
+	if n < len(lineRows) && lineRows[n] > 0 {
+		row = lineRows[n]
 	}
 	if mv, ok := im.Lines.Map[name]; ok && mv.CEL == "" && mv.Column != "" {
 		column = mv.Column
@@ -329,17 +509,26 @@ func (s *Service) Commit(ctx context.Context, a engine.Actor, name, id string) (
 	if len(plan) == 0 {
 		return nil, &engine.StatusError{Status: 422, Code: "import_empty", Msg: "File tidak berisi baris data"}
 	}
-	inputs := make([]map[string]any, len(plan))
+	targets, err := s.loadTargets(ctx, a, id)
+	if err != nil {
+		return nil, err
+	}
+	var items []engine.ImportItem
+	var itemPlan []planned
 	uniq := map[string]bool{}
 	var keys pg.Array
-	for i, p := range plan {
-		inputs[i] = p.Input
+	for _, p := range plan {
 		for _, k := range p.Keys {
 			if !uniq[k] {
 				uniq[k] = true
 				keys = append(keys, k)
 			}
 		}
+		if p.Action == "unchanged" { // contract 0132 §5: not written
+			continue
+		}
+		items = append(items, engine.ImportItem{Name: p.Name, Stamp: p.Stamp, Input: p.Input})
+		itemPlan = append(itemPlan, p)
 	}
 	before := func(ctx context.Context, tx pg.Querier) error {
 		// Marking the entry committed first: a concurrent commit of the same entry waits on this row and then
@@ -377,12 +566,24 @@ func (s *Service) Commit(ctx context.Context, a engine.Actor, name, id string) (
 		return nil
 	}
 	// the records' history says they came from an import (contract 0101 §5)
-	res, err := s.Engine.CreateMany(engine.WithVia(ctx, "import"), a, im.Model, inputs, engine.ManyOpts{Before: before})
+	tres, res, err := s.Engine.ImportMany(engine.WithVia(ctx, "import"), a, im.Model, targetsOf(targets), items, engine.ManyOpts{Before: before})
 	if err != nil {
 		return nil, err
 	}
-	if errs := validationRowErrors(im, res, plan); len(errs) > 0 {
-		// Nothing was written (CreateMany rolled back); keep the errors on the entry so it shows why.
+	errs := targetRowErrors(s.Engine.Reg(), targets, tres)
+	for i, r := range res {
+		var se *engine.StatusError
+		switch {
+		case r.Err == nil, errors.Is(r.Err, engine.ErrTargetFailed):
+		case errors.As(r.Err, &se) && se.Code == "import_stale":
+			// a record saved since the preview: nothing was written; the person previews again (contract 0132 §5)
+			return nil, &engine.StatusError{Status: 409, Code: "import_stale", Msg: "Sebagian data berubah sejak pratinjau, unggah ulang file"}
+		default:
+			errs = append(errs, refusalRowErrors(im, r.Err, itemPlan[i])...)
+		}
+	}
+	if len(errs) > 0 {
+		// Nothing was written (ImportMany rolled back); keep the errors on the entry so it shows why.
 		if _, err := s.DB.Exec(ctx, `update rk_imports set errors = $1 where org_id = $2 and id = $3`, pg.JSON{V: errs}, a.Org, id); err != nil {
 			return nil, err
 		}
@@ -396,6 +597,32 @@ func (s *Service) Commit(ctx context.Context, a engine.Actor, name, id string) (
 		return nil, err
 	}
 	return s.Get(ctx, a, name, id)
+}
+
+// loadTargets reads the link targets an entry creates at commit (contract 0132 §4).
+func (s *Service) loadTargets(ctx context.Context, a engine.Actor, id string) ([]Target, error) {
+	res, err := s.DB.Query(ctx, `select targets::text from rk_imports where org_id = $1 and id = $2`, a.Org, id)
+	if err != nil || len(res.Rows) == 0 {
+		return nil, err
+	}
+	var raw []json.RawMessage
+	if err := json.Unmarshal([]byte(str(res.Rows[0][0])), &raw); err != nil {
+		return nil, err
+	}
+	out := make([]Target, len(raw))
+	for i, r := range raw {
+		if err := json.Unmarshal(r, &out[i]); err != nil {
+			return nil, err
+		}
+		var in struct {
+			Input json.RawMessage `json:"input"`
+		}
+		if err := json.Unmarshal(r, &in); err != nil {
+			return nil, err
+		}
+		out[i].Input, _ = pg.DecodeJSON(in.Input).(map[string]any) // integers stay int64
+	}
+	return out, nil
 }
 
 func errImportErrors() error {
@@ -477,7 +704,7 @@ func (s *Service) List(ctx context.Context, a engine.Actor, name string) ([]*Ent
 
 // selectEntry reads entries with dup_file: another entry committed the same file for the same scope.
 const selectEntry = `select i.id, i.import, i.scope, i.file_name, i.file_sha, i.status, i.rows, i.skipped, i.errors::text as errors,
-	i.preview::text as preview, i.records::text as records, i.created_by, i.created_at, i.committed_at,
+	i.preview::text as preview, i.records::text as records, i.created_by, i.created_at, i.committed_at, i.review::text as review,
 	exists (select 1 from rk_imports c where c.org_id = i.org_id and c.import = i.import and c.scope = i.scope
 		and c.file_sha = i.file_sha and c.status = 'committed' and c.id <> i.id) as dup_file`
 
@@ -517,16 +744,20 @@ func parsePlan(text string) ([]planned, error) {
 	plan := make([]planned, len(raw))
 	for i, r := range raw {
 		var p struct {
-			Input json.RawMessage `json:"input"`
-			Rows  []int           `json:"rows"`
-			Keys  []string        `json:"keys"`
+			Input    json.RawMessage `json:"input"`
+			Rows     []int           `json:"rows"`
+			Keys     []string        `json:"keys"`
+			Name     string          `json:"name"`
+			Stamp    string          `json:"stamp"`
+			Action   string          `json:"action"`
+			LineRows []int           `json:"line_rows"`
 		}
 		if err := json.Unmarshal(r, &p); err != nil {
 			return nil, err
 		}
 		// DecodeJSON keeps integers (money) as int64, never float64.
 		in, _ := pg.DecodeJSON(p.Input).(map[string]any)
-		plan[i] = planned{Input: in, Rows: p.Rows, Keys: p.Keys}
+		plan[i] = planned{Input: in, Rows: p.Rows, Keys: p.Keys, Name: p.Name, Stamp: p.Stamp, Action: p.Action, LineRows: p.LineRows}
 	}
 	return plan, nil
 }
@@ -557,6 +788,24 @@ func scanEntry(row map[string]any) (*Entry, error) {
 				ent.Preview = append(ent.Preview, m)
 			}
 		}
+	}
+	rv, err := parseReview(str(row["review"]))
+	if err != nil {
+		return nil, err
+	}
+	ent.Mode, ent.Created, ent.Updated, ent.Unchanged, ent.Values = rv.Mode, rv.Created, rv.Updated, rv.Unchanged, rv.Values
+	ent.Changes, ent.Creates, ent.Unresolved = rv.Changes, rv.Creates, rv.Unresolved
+	if ent.Mode == "" { // entries from before contract 0132
+		ent.Mode = "create"
+	}
+	if ent.Changes == nil {
+		ent.Changes = []Change{}
+	}
+	if ent.Creates == nil {
+		ent.Creates = []Create{}
+	}
+	if ent.Unresolved == nil {
+		ent.Unresolved = []Unresolved{}
 	}
 	switch {
 	case row["dup_file"] == true:

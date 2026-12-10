@@ -96,7 +96,20 @@ func BuildTemplate(reg *meta.Registry, imp *meta.Import, today time.Time) *Templ
 	if len(imp.Key) > 0 {
 		t.Notes = append(t.Notes, "File yang sama boleh diunggah lagi: baris yang sudah diimpor dilewati.")
 	}
-	if model != nil && model.IsSubmittable {
+	if imp.Updates() { // contract 0132
+		col := matchColumn(imp)
+		switch imp.Mode {
+		case "update":
+			t.Notes = append(t.Notes, fmt.Sprintf(`Impor ini hanya mengubah %s yang sudah ada, dicari lewat kolom "%s".`, modelLabel, col))
+		default:
+			t.Notes = append(t.Notes, fmt.Sprintf(`%s dicari lewat kolom "%s": yang sudah ada diubah, yang belum ada dibuat.`, upperFirst(modelLabel), col))
+		}
+		t.Notes = append(t.Notes, "Sel yang kosong tidak mengubah isi yang sudah ada.")
+		if model != nil && model.IsSubmittable {
+			t.Notes = append(t.Notes, "Hanya draf yang bisa diubah lewat impor.")
+		}
+	}
+	if model != nil && model.IsSubmittable && imp.Creates() {
 		t.Notes = append(t.Notes, "Data masuk sebagai draf. Periksa lalu ajukan dari daftar.")
 	}
 	return t
@@ -211,4 +224,12 @@ func lowerFirst(s string) string {
 		return s
 	}
 	return strings.ToLower(s[:1]) + s[1:]
+}
+
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	r := []rune(s)
+	return strings.ToUpper(string(r[0])) + string(r[1:])
 }

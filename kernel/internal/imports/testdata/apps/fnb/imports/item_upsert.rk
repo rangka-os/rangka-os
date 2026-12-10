@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/import.json
+name: item_upsert
+label: {id: Barang}
+model: item
+mode: upsert
+match: sku
+map:
+  sku: SKU
+  item_name: Nama
+  rate: Harga
+  group: {value: Grup, match: group_name, create: true}
+  unit: {value: Satuan, match: unit_name, values: {pcs: PCS, buah: PCS}}

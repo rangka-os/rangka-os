@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/cel"
+	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 )
 
@@ -24,26 +25,66 @@ type Lookup interface {
 	Find(model, field, value string) ([]string, error)
 }
 
-// Planned is one record to create. Rows are the source rows it came from; Keys holds one hash per source
-// row (see keyer), empty when the import has no key.
+// Planned is one record to write. Rows are the source rows it came from; Keys holds one hash per source
+// row (see keyer), empty when the import has no key; LineRows is the source row of each line of the lines field.
 type Planned struct {
-	Input map[string]any
-	Rows  []int
-	Keys  []string
+	Input    map[string]any
+	Rows     []int
+	Keys     []string
+	LineRows []int
+}
+
+// Target is a link target the import creates because no record matched a value of a column with create: true
+// (contract 0132 §4). Records hold engine.TargetRef(i) in its place.
+type Target struct {
+	Field  string         `json:"field"` // the map key, or "<lines field>.<key>"
+	Column string         `json:"column"`
+	Model  string         `json:"model"`
+	Match  string         `json:"match"`
+	Value  string         `json:"value"`
+	Rows   []int          `json:"rows"`
+	Input  map[string]any `json:"input"`
+}
+
+// Unresolved is a link value no record matched, on a column that does not create its targets (contract 0132 §4).
+type Unresolved struct {
+	Field  string `json:"field"`
+	Column string `json:"column"`
+	Model  string `json:"model"`
+	Match  string `json:"match"`
+	Value  string `json:"value"`
+	Rows   []int  `json:"rows"`
 }
 
 // Mapping is the result of Map. A record with row errors is still returned so the preview can show it.
 type Mapping struct {
-	Records []Planned
-	Errors  []RowError
+	Records    []Planned
+	Errors     []RowError
+	Targets    []Target
+	Unresolved []Unresolved
 }
 
+// MapOpts are Map's per-upload inputs: fixed parent values (per: outlet) and the person's choices for link values no
+// record matched (field path -> value -> record name, contract 0132 §4).
+type MapOpts struct {
+	Scope  map[string]any
+	Chosen map[string]map[string]string
+}
+
+// maxUnresolvedRows bounds the rows listed per unresolved value or target.
+const maxUnresolvedRows = 20
+
 type mapper struct {
-	reg   *meta.Registry
-	lk    Lookup
-	now   time.Time
-	errs  []RowError
-	found map[lookupKey]lookupResult // Lookup results of this Map call
+	reg        *meta.Registry
+	lk         Lookup
+	now        time.Time
+	errs       []RowError
+	found      map[lookupKey]lookupResult // Lookup results of this Map call
+	chosen     map[string]map[string]string
+	targets    []Target
+	targetIdx  map[lookupKey]int
+	unresolved []Unresolved
+	unresIdx   map[string]int
 }
 
 type lookupKey struct{ model, field, value string }
@@ -55,27 +96,47 @@ type lookupResult struct {
 
 // Map turns the rows of t into record inputs for imp.Model. scope holds fixed parent values (per: outlet).
 func Map(reg *meta.Registry, imp *meta.Import, t *Table, scope map[string]any, lk Lookup, now time.Time) *Mapping {
+	return MapWith(reg, imp, t, lk, now, MapOpts{Scope: scope})
+}
+
+// groupColumns are the columns rows are grouped by: group, else for an update or upsert with lines the match
+// field's column, so "parent key + row" lines update each parent once (contract 0132 §1).
+func groupColumns(imp *meta.Import) []string {
+	if len(imp.Group) > 0 || !imp.Updates() || imp.Lines == nil {
+		return imp.Group
+	}
+	if mv, ok := imp.Map[imp.Match]; ok && mv.CEL == "" && mv.Column != "" {
+		return []string{mv.Column}
+	}
+	return nil
+}
+
+// MapWith is Map with the per-upload options.
+func MapWith(reg *meta.Registry, imp *meta.Import, t *Table, lk Lookup, now time.Time, opts MapOpts) *Mapping {
 	out := &Mapping{}
 	if errs := checkColumns(imp, t); len(errs) > 0 {
 		out.Errors = errs
 		return out
 	}
-	mp := &mapper{reg: reg, lk: lk, now: now, found: map[lookupKey]lookupResult{}}
+	scope := opts.Scope
+	mp := &mapper{reg: reg, lk: lk, now: now, found: map[lookupKey]lookupResult{}, chosen: opts.Chosen,
+		targetIdx: map[lookupKey]int{}, unresIdx: map[string]int{}}
 	model, lineModel := models(reg, imp)
 	var linesField string
 	if imp.Lines != nil {
 		linesField = imp.Lines.Field
 	}
 	kr := newKeyer(reg, imp)
+	groupBy := groupColumns(imp)
 
 	var groups [][]Row
 	idx := map[string]int{}
 	for _, r := range t.Rows {
-		if len(imp.Group) == 0 {
+		if len(groupBy) == 0 {
 			groups = append(groups, []Row{r})
 			continue
 		}
-		k := joinCells(r, imp.Group)
+		k := joinCells(r, groupBy)
 		if i, ok := idx[k]; ok {
 			groups[i] = append(groups[i], r)
 			continue
@@ -92,7 +153,7 @@ func Map(reg *meta.Registry, imp *meta.Import, t *Table, scope map[string]any, l
 		}
 		first := g[0]
 		for _, name := range imp.MapOrder {
-			mp.setValue(p.Input, model, name, imp.Map[name], first)
+			mp.setValue(p.Input, model, name, name, imp.Map[name], first)
 		}
 		var lines []map[string]any
 		for _, r := range g {
@@ -109,9 +170,13 @@ func Map(reg *meta.Registry, imp *meta.Import, t *Table, scope map[string]any, l
 			if imp.Lines != nil {
 				line := map[string]any{}
 				for _, name := range imp.Lines.MapOrder {
-					mp.setValue(line, lineModel, name, imp.Lines.Map[name], r)
+					mp.setValue(line, lineModel, name, linesField+"."+name, imp.Lines.Map[name], r)
+				}
+				if len(line) == 0 && imp.Updates() {
+					continue // a row with only parent cells changes the parent, not its lines (contract 0132 §1)
 				}
 				lines = append(lines, line)
+				p.LineRows = append(p.LineRows, r.Num)
 			}
 		}
 		if imp.Lines != nil {
@@ -120,6 +185,8 @@ func Map(reg *meta.Registry, imp *meta.Import, t *Table, scope map[string]any, l
 		out.Records = append(out.Records, p)
 	}
 	out.Errors = mp.errs
+	out.Targets = mp.targets
+	out.Unresolved = mp.unresolved
 	return out
 }
 
@@ -260,8 +327,20 @@ func rowKeys(reg *meta.Registry, imp *meta.Import, t *Table) map[int]string {
 	return out
 }
 
-// setValue resolves one map entry for row r and stores it under name in dst; problems go to mp.errs.
-func (mp *mapper) setValue(dst map[string]any, model *meta.Model, name string, mv meta.MapValue, r Row) {
+// mapped applies a column's values: map (contract 0132 §1) to a trimmed cell; keys compare without case.
+func mapped(mv meta.MapValue, cell string) string {
+	if len(mv.Values) == 0 {
+		return cell
+	}
+	if v, ok := mv.Values[strings.ToLower(strings.TrimSpace(cell))]; ok {
+		return v
+	}
+	return cell
+}
+
+// setValue resolves one map entry for row r and stores it under name in dst; problems go to mp.errs. path names
+// the entry for chosen values, targets and unresolved values ("<field>" or "<lines field>.<field>").
+func (mp *mapper) setValue(dst map[string]any, model *meta.Model, name, path string, mv meta.MapValue, r Row) {
 	var f *meta.Field
 	if model != nil {
 		f = model.Field(name)
@@ -298,14 +377,17 @@ func (mp *mapper) setValue(dst map[string]any, model *meta.Model, name string, m
 			cell = fmt.Sprint(v)
 		}
 	}
+	if f.Type != "multilink" {
+		cell = mapped(mv, cell)
+	}
 	if f.Type == "multilink" { // names separated by commas, each found as a link's cell is (contract 0115 §6)
 		var out []any
 		seen := map[string]bool{}
 		for _, part := range strings.Split(cell, ",") {
-			if part = strings.TrimSpace(part); part == "" {
+			if part = strings.TrimSpace(mapped(mv, part)); part == "" {
 				continue
 			}
-			v, msg := mp.link(f, mv, part)
+			v, msg := mp.link(f, mv, part, path, column, r)
 			if msg != "" {
 				mp.fail(r, column, msg)
 				return
@@ -325,7 +407,7 @@ func (mp *mapper) setValue(dst map[string]any, model *meta.Model, name string, m
 		if cell == "" {
 			return
 		}
-		v, msg := mp.link(f, mv, cell)
+		v, msg := mp.link(f, mv, cell, path, column, r)
 		if msg != "" {
 			mp.fail(r, column, msg)
 			return
@@ -347,25 +429,63 @@ func (mp *mapper) fail(r Row, column, msg string) {
 	mp.errs = append(mp.errs, RowError{Row: r.Num, Column: column, Message: msg})
 }
 
-func (mp *mapper) link(f *meta.Field, mv meta.MapValue, cell string) (any, string) {
+// find runs (or reuses) one lookup of this Map call.
+func (mp *mapper) find(model, field, value string) ([]string, error) {
+	lk := lookupKey{model, field, value}
+	res, ok := mp.found[lk]
+	if !ok {
+		res.names, res.err = mp.lk.Find(model, field, value)
+		mp.found[lk] = res
+	}
+	return res.names, res.err
+}
+
+func addRow(rows []int, n int) []int {
+	if len(rows) >= maxUnresolvedRows || (len(rows) > 0 && rows[len(rows)-1] == n) {
+		return rows
+	}
+	return append(rows, n)
+}
+
+// link resolves one link value: the person's choice for it (contract 0132 §4), else the record whose match field (or
+// name) equals it; a value no record matches becomes a target when the column creates (create: true), else it is
+// listed as unresolved and fails the row.
+func (mp *mapper) link(f *meta.Field, mv meta.MapValue, cell, path, column string, r Row) (any, string) {
 	target := mp.reg.Models[f.To]
 	tname := f.To
 	if target != nil && target.Label["id"] != "" {
 		tname = target.Label["id"]
 	}
+	if name, ok := mp.chosen[path][cell]; ok {
+		names, err := mp.find(f.To, "name", name)
+		if err != nil {
+			return nil, fmt.Sprintf("Gagal mencari %s: %s", tname, err)
+		}
+		if len(names) != 1 {
+			return nil, fmt.Sprintf(`%s "%s" tidak ditemukan`, tname, name)
+		}
+		return names[0], ""
+	}
 	field := "name"
 	if mv.Match != "" {
 		field = mv.Match
 	}
-	lk := lookupKey{f.To, field, cell}
-	res, ok := mp.found[lk]
-	if !ok {
-		res.names, res.err = mp.lk.Find(f.To, field, cell)
-		mp.found[lk] = res
-	}
-	names, err := res.names, res.err
+	names, err := mp.find(f.To, field, cell)
 	if err != nil {
 		return nil, fmt.Sprintf("Gagal mencari %s: %s", tname, err)
+	}
+	if len(names) == 0 && mv.Create && mv.Match != "" && target != nil {
+		return mp.target(f, mv, target, tname, cell, path, column, r)
+	}
+	if len(names) == 0 {
+		k := path + "\x1f" + cell
+		i, seen := mp.unresIdx[k]
+		if !seen {
+			i = len(mp.unresolved)
+			mp.unresIdx[k] = i
+			mp.unresolved = append(mp.unresolved, Unresolved{Field: path, Column: column, Model: f.To, Match: field, Value: cell})
+		}
+		mp.unresolved[i].Rows = addRow(mp.unresolved[i].Rows, r.Num)
 	}
 	if mv.Match != "" {
 		mf := mv.Match
@@ -390,4 +510,27 @@ func (mp *mapper) link(f *meta.Field, mv meta.MapValue, cell string) (any, strin
 		return names[0], ""
 	}
 	return nil, fmt.Sprintf(`%s "%s" lebih dari satu`, tname, cell)
+}
+
+// target registers (or reuses) the creation of a missing link target: a new record of f.To with mv.Match set to the
+// cell, converted as that field's cell is.
+func (mp *mapper) target(f *meta.Field, mv meta.MapValue, tm *meta.Model, tname, cell, path, column string, r Row) (any, string) {
+	k := lookupKey{f.To, mv.Match, cell}
+	i, seen := mp.targetIdx[k]
+	if !seen {
+		var v any = cell
+		if tf := tm.Field(mv.Match); tf != nil {
+			cv, msg := Convert(tf, column, cell)
+			if msg != "" {
+				return nil, msg
+			}
+			v = cv
+		}
+		i = len(mp.targets)
+		mp.targetIdx[k] = i
+		mp.targets = append(mp.targets, Target{Field: path, Column: column, Model: f.To, Match: mv.Match, Value: cell,
+			Input: map[string]any{mv.Match: v}})
+	}
+	mp.targets[i].Rows = addRow(mp.targets[i].Rows, r.Num)
+	return engine.TargetRef(i), ""
 }

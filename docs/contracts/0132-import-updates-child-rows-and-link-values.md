@@ -64,7 +64,8 @@ lines:
 | `values` (on any column in object form) | A fixed map from cell text to the value used instead, applied to the trimmed cell before conversion or lookup (each name of a multilink cell on its own). Keys compare without case. |
 
 Grouping: with `mode: update` or `upsert`, `lines` and no `group`, rows are grouped by the `match` column, so a file of
-"parent key + row" lines updates each parent once. Two records of one file that find the same existing record, or
+"parent key + row" lines updates each parent once. In those modes a row whose child cells are all empty adds no line,
+and a record none of whose rows has child cells leaves its lines as they are (in every `lines.mode`). Two records of one file that find the same existing record, or
 carry the same `match` value, are an error on the later row ("Baris ganda: sama dengan baris 4").
 
 ### 2. Updates go through the save path
@@ -154,9 +155,10 @@ every `create` and `update` of the plan (`unchanged` records are not written), w
 hash in every mode, the row keys when `key` is set). Any row refused rolls everything back and answers 422
 `import_errors` with the rows (0012).
 
-- **Stale preview.** Each update carries the record's `modified_at` as previewed. A record saved since is refused under
-  its row lock and the commit answers 409 `import_stale` ("Sebagian data berubah sejak pratinjau, unggah ulang file");
-  nothing is written. The person re-uploads and sees the new diff.
+- **Stale preview.** Each update carries a fingerprint of the stored record as previewed (SHA-256 of its fields and
+  child rows; `modified_at` alone has whole seconds). A record saved since is refused under its row lock and the commit
+  answers 409 `import_stale` ("Sebagian data berubah sejak pratinjau, unggah ulang file"); nothing is written. The
+  person re-uploads and sees the new diff.
 - `records` lists every record created or updated, in plan order (link targets not included); `created`, `updated` and
   `unchanged` are those of the preview.
 - The same file committed twice is refused in every mode (0012 §4): a second identical upload would change nothing.
@@ -168,8 +170,8 @@ alter table rk_imports add column if not exists review jsonb not null default '{
 alter table rk_imports add column if not exists targets jsonb not null default '[]';  -- §4: link targets to create at commit
 ```
 
-Each planned record (`rk_imports.plan`) gains `name` (the record to update, empty for a create), `stamp` (its
-`modified_at`), `action` and `line_rows` (the sheet row of each line of the patch, 0 for a kept row). Entries from
+Each planned record (`rk_imports.plan`) gains `name` (the record to update, empty for a create), `stamp` (the record's
+fingerprint, §5), `action` and `line_rows` (the sheet row of each line of the patch, 0 for a kept row). Entries from
 before this contract have `review = {}` and read as `mode: create`. Row-level security, archives and the 7-day purge of
 previewed entries are 0012's.
 

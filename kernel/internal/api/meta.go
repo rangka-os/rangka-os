@@ -142,9 +142,23 @@ func (s *Server) metaFor(ctx context.Context, e *engine.Engine, a engine.Actor, 
 	}
 	imports := map[string]any{} // for the import wizard (contract 0012); site imports have app ""
 	for name, im := range reg.Imports {
-		if (im.App == "" || reg.IsInstalled(im.App)) && reg.Model(im.Model) != nil &&
-			e.Can(ctx, a, im.Model, "import", nil) && e.Can(ctx, a, im.Model, "create", nil) {
-			imports[name] = map[string]any{"name": name, "model": im.Model, "label": im.Label, "source": im.Source, "per": im.Per, "app": im.App}
+		// contract 0132 §2: create for a create import, write for an update, both for an upsert
+		if (im.App == "" || reg.IsInstalled(im.App)) && reg.Model(im.Model) != nil && e.Can(ctx, a, im.Model, "import", nil) &&
+			(!im.Creates() || e.Can(ctx, a, im.Model, "create", nil)) && (!im.Updates() || e.Can(ctx, a, im.Model, "write", nil)) {
+			def := map[string]any{"name": name, "model": im.Model, "label": im.Label, "source": im.Source, "per": im.Per, "app": im.App,
+				"mode": im.Mode}
+			if im.Updates() {
+				def["match"] = im.Match
+				col := im.Match // the file column the wizard names (a formula has none)
+				if mv := im.Map[im.Match]; mv.CEL == "" && mv.Column != "" {
+					col = mv.Column
+				}
+				def["match_column"] = col
+				if im.Lines != nil {
+					def["lines_mode"] = im.Lines.LinesMode()
+				}
+			}
+			imports[name] = def
 		}
 	}
 	roles := map[string]any{}

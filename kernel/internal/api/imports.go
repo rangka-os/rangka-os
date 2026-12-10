@@ -29,7 +29,9 @@ func (s *Server) previewImport(w http.ResponseWriter, r *http.Request, c *caller
 		uploadError(w, err)
 		return
 	}
-	e, err := s.Imports.Preview(r.Context(), c.actor, r.PathValue("import"), hdr.Filename, data, r.FormValue("outlet"))
+	// values: the person's mapping of unresolved link values (contract 0132 §4), checked after the permission
+	opts := imports.PreviewOpts{Outlet: r.FormValue("outlet"), ValuesJSON: r.FormValue("values")}
+	e, err := s.Imports.PreviewWith(r.Context(), c.actor, r.PathValue("import"), hdr.Filename, data, opts)
 	if err != nil {
 		fail(w, err)
 		return

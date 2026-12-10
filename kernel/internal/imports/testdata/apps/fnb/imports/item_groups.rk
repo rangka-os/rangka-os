@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/import.json
+name: item_groups
+label: {id: Grup barang}
+model: item_group
+mode: update
+match: group_name
+map:
+  group_name: Nama
+  parent_group: {value: Induk, match: group_name}

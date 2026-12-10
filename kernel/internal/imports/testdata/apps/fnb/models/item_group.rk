@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: item_group
+label: {id: Grup barang}
+naming: GRP-{##}
+title_field: group_name
+tree: {parent: parent_group, leaf_field: is_group}
+fields:
+  - {name: group_name, type: data, label: {id: Nama grup}, required: true}
+  - {name: parent_group, type: link, to: item_group, label: {id: Induk}}
+  - {name: is_group, type: check, label: {id: Grup induk}}

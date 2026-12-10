@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/import.json
+name: item_prices
+label: {id: Harga barang}
+model: item
+mode: update
+match: sku
+map:
+  sku: SKU
+  rate: Harga
+  tags: {value: Label, match: group_name}

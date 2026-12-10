@@ -110,7 +110,8 @@ func (e *Entry) MarshalJSON() ([]byte, error) {
 		return json.Marshal(struct {
 			*plain
 			Preview *struct{} `json:"preview,omitempty"`
-		}{(*plain)(e), nil})
+			Changes *struct{} `json:"changes,omitempty"`
+		}{(*plain)(e), nil, nil})
 	}
 	if e.order == nil {
 		return json.Marshal((*plain)(e))

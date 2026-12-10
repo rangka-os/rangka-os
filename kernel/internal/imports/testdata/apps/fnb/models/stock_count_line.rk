@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: stock_count_line
+is_child: true
+fields:
+  - {name: item, type: link, to: item, label: {id: Barang}, required: true}
+  - {name: qty, type: float, label: {id: Qty}, min: 0}

@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# contract 0132 tests: a submittable document with a workflow, read_only_if and child rows updated by key
+name: stock_count
+label: {id: Hitung stok}
+naming: HS-{####}
+title_field: code
+is_submittable: true
+fields:
+  - {name: code, type: data, label: {id: Kode}, required: true}
+  - {name: outlet, type: link, to: outlet, label: {id: Outlet}}
+  - {name: note, type: data, label: {id: Catatan}, read_only_if: "locked == true"}
+  - {name: locked, type: check, label: {id: Kunci catatan}}
+  - name: state
+    type: select
+    label: {id: Tahap}
+    options:
+      - {value: draft, label: {id: Draf}}
+      - {value: diperiksa, label: {id: Diperiksa}}
+      - {value: selesai, label: {id: Selesai}}
+  - {name: lines, type: table, of: stock_count_line, label: {id: Baris}}
+  - {name: total_qty, type: float, label: {id: Total qty}, compute: "lines.map(l, l.qty).sum()"}
+workflow:
+  field: state
+  initial: draft
+  states:
+    - {name: draft, label: Draf, docstatus: 0}
+    - {name: diperiksa, label: Diperiksa, docstatus: 0, editable: [note]}
+    - {name: selesai, label: Selesai, docstatus: 1}
+  transitions:
+    - {name: periksa, label: Periksa, from: [draft], to: diperiksa, roles: [owner]}
+    - {name: selesaikan, label: Selesaikan, from: [diperiksa], to: selesai, roles: [owner]}
+permissions:
+  - {role: counter, read: true, import: true}
+  - {role: counter, write: true, if: "locked != true"}

@@ -63,6 +63,7 @@ func (s *Server) portalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /p/{org}/{page}/order", s.portalCatalogueOrder) // …/{token}/order and /estimate: portalOrderRoutes
 	mux.HandleFunc("POST /p/{org}/{page}/estimate", s.portalCatalogueEstimate)
 	s.portalOrderRoutes(mux)
+	s.portalBookingRoutes(mux)
 }
 
 // ---- members ----
@@ -391,8 +392,9 @@ func (s *Server) portalResolve(r *http.Request) (*portalHit, int, error) {
 	row := res.Maps()[0]
 	id, kind, model, record := fmt.Sprint(row["id"]), fmt.Sprint(row["kind"]), fmt.Sprint(row["model"]), fmt.Sprint(row["record"])
 	receipt := kind == "receipt"
-	// a receipt names an order of a catalogue page's own model (contract 0109 §3); any other link names LinkModel
-	if (receipt && (p.Type != "catalogue" || model != p.Model)) || (!receipt && model != p.LinkModel()) {
+	// a receipt names a record of a catalogue's or booking page's own model (contract 0109 §3, 0130 §3); any other
+	// link names LinkModel
+	if (receipt && (!p.Receipts() || model != p.Model)) || (!receipt && model != p.LinkModel()) {
 		return nil, http.StatusNotFound, nil
 	}
 	expires, _ := row["expires_at"].(time.Time)
@@ -484,9 +486,15 @@ func (s *Server) portalData(w http.ResponseWriter, r *http.Request) {
 			s.portalIntakeData(w, r, hit)
 		case "catalogue":
 			s.portalCatalogueData(w, r, hit)
+		case "booking":
+			s.portalBookingData(w, r, hit)
 		default:
 			s.portalMiss(w, http.StatusNotFound, nil, nil)
 		}
+		return
+	}
+	if hit.kind == "receipt" && hit.page.Type == "booking" {
+		s.portalBookingReceipt(w, r, hit)
 		return
 	}
 	if hit.kind == "receipt" {

@@ -486,6 +486,10 @@ func (s *Server) portalReceiptCancel(w http.ResponseWriter, r *http.Request) {
 		s.portalMiss(w, http.StatusTooManyRequests, err, nil)
 		return
 	}
+	if hit.page.Type == "booking" { // contract 0130 §5
+		s.portalBookingCancel(w, r, hit)
+		return
+	}
 	order := hit.rec["name"]
 	s.portalCancel(w, r, hit, fmt.Sprint(order), func(rec store.Record) bool { return rec["name"] == order }, msgReceiptNotCancellable)
 }

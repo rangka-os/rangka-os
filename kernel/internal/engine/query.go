@@ -98,10 +98,10 @@ func (e *Engine) List(ctx context.Context, a Actor, model string, opts ListOpts)
 	if out == nil {
 		out = []store.Record{}
 	}
-	if hidden != nil || hasTable(m) || HasSecrets(e.Reg(), m) {
-		for _, r := range out {
-			e.Redact(a, m, r)
-		}
+	// every row goes through Redact: besides hidden fields and passwords it drops the row's incarnation id, which a
+	// model without either used to answer (found by the contract tests of 0133)
+	for _, r := range out {
+		e.Redact(a, m, r)
 	}
 	return out, total, nil
 }

@@ -20,8 +20,12 @@ type Access struct {
 	// Dashboard is the dashboard read (report, export): the target is dashboard/<name> and Models the sensitive models
 	// its widgets read
 	Dashboard string
-	Models    []string
-	// What is what a view opened: record (""), versions, timeline, trash, attachment; device for a device's copy
+	// Report is the report read (report, export; contract 0120): the target is report/<name> and Models the sensitive
+	// models it reads
+	Report string
+	Models []string
+	// What is what a view opened: record (""), versions, timeline, trash, attachment, message (a message preview's
+	// record), merge (the target a merge answers); device for a device's copy; bulk_edit for a bulk edit's result; pivot for a pivot (report, export)
 	What string
 	// Summary replaces the default words (a print keeps record.print's)
 	Summary string
@@ -44,6 +48,41 @@ const accessTextMax = 500
 func (e *Engine) Sensitive(model string) bool {
 	m := e.Reg().Model(model)
 	return m != nil && m.Sensitive
+}
+
+// PreviewAccess is the access entry of a message preview rendered with a stored record (contract 0123 x 0116): a view
+// of that record, what: message; a made-up sample is nobody's data and records nothing.
+func PreviewAccess(p *MessagePreview) Access {
+	if p == nil || p.Sample || p.Record == nil {
+		return Access{}
+	}
+	return Access{Action: "view", Model: p.Model, Name: *p.Record, What: "message", Data: map[string]any{"message": p.Message}}
+}
+
+// DashAccessData is the data of a dashboard's access entry: the period, and the date range and outlet the viewer
+// filtered it to (contract 0122 §4), as the result applied them.
+func DashAccessData(d map[string]any) map[string]any {
+	out := map[string]any{"period": d["period"]}
+	for _, k := range []string{"from", "to", "outlet"} {
+		if v, ok := d[k].(string); ok && v != "" {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// SensitiveModels is the sorted sensitive models among models, each once.
+func SensitiveModels(reg *meta.Registry, models []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, name := range models {
+		if m := reg.Model(name); m != nil && m.Sensitive && !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // SensitiveWidgets is the sorted sensitive models the shown widgets of a dashboard result read: widget i of out is
@@ -87,6 +126,12 @@ func (e *Engine) RecordAccess(ctx context.Context, a Actor, x Access) error {
 		}
 		target = "dashboard/" + x.Dashboard
 		what = "dasbor " + dashboardWord(reg, x.Dashboard)
+	} else if x.Report != "" {
+		if len(x.Models) == 0 {
+			return nil
+		}
+		target = "report/" + x.Report
+		what = "laporan " + reportWord(reg, x.Report)
 	} else {
 		m := reg.Model(x.Model)
 		if m == nil || !m.Sensitive {
@@ -172,14 +217,25 @@ func accessSummary(x Access, what string) string {
 		case "attachment":
 			file, _ := x.Data["file"].(string)
 			return "Membuka lampiran " + file + " dari " + what + " " + x.Name
+		case "message":
+			return "Membuka " + what + " " + x.Name + " untuk pratinjau pesan"
+		case "merge":
+			merged, _ := x.Data["merged"].(string)
+			return "Menggabungkan " + what + " " + merged + " ke " + x.Name
 		}
 		return "Membuka " + what + " " + x.Name
 	case "list":
+		if x.What == "bulk_edit" {
+			return "Membuka hasil ubah massal " + what
+		}
 		return "Melihat daftar " + what
 	case "export":
 		format, _ := x.Data["format"].(string)
-		if x.Dashboard != "" {
+		if x.Dashboard != "" || x.Report != "" {
 			return fmt.Sprintf("Mengekspor %s (%s)", what, format)
+		}
+		if x.What == "pivot" {
+			return fmt.Sprintf("Mengekspor pivot %s (%s)", what, format)
 		}
 		return fmt.Sprintf("Mengekspor %v baris %s (%s)", x.Data["rows"], what, format)
 	case "print":
@@ -187,6 +243,12 @@ func accessSummary(x Access, what string) string {
 	case "report":
 		if x.Dashboard != "" {
 			return "Membuka " + what
+		}
+		if x.Report != "" {
+			return "Menjalankan " + what
+		}
+		if x.What == "pivot" {
+			return "Menjalankan pivot " + what
 		}
 		return "Menjalankan laporan " + what
 	}
@@ -196,6 +258,13 @@ func accessSummary(x Access, what string) string {
 func dashboardWord(reg *meta.Registry, name string) string {
 	if d := reg.Dashboard(name); d != nil && d.Label.Text() != "" {
 		return d.Label.Text()
+	}
+	return name
+}
+
+func reportWord(reg *meta.Registry, name string) string {
+	if r := reg.Report(name); r != nil && r.Label.Text() != "" {
+		return r.Label.Text()
 	}
 	return name
 }

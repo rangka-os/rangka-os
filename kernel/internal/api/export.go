@@ -369,6 +369,11 @@ func (s *Server) exportRecords(w http.ResponseWriter, r *http.Request, c *caller
 // exportDashboard writes one block per widget (only widgets whose model the caller may export without an if:): a title line, then the widget's numbers. KPI: Nilai (and the
 // previous period); chart: Label, Nilai, Jumlah; list: the list's columns. A widget on a model the actor may not
 // export is left out with a line saying so; a hidden or failed widget is skipped.
+func withFormat(data map[string]any, format string) map[string]any {
+	data["format"] = format
+	return data
+}
+
 func (s *Server) exportDashboard(w http.ResponseWriter, r *http.Request, c *caller) {
 	if _, ok := exportFormat(r); !ok {
 		writeError(w, http.StatusBadRequest, "bad_request", "format harus csv atau xlsx")
@@ -384,7 +389,7 @@ func (s *Server) exportDashboard(w http.ResponseWriter, r *http.Request, c *call
 	def := reg.Dashboard(name)
 	format, _ := exportFormat(r)
 	if !s.access(w, r, c, engine.Access{Action: "export", Dashboard: name, Models: engine.SensitiveWidgets(reg, name, d),
-		Data: map[string]any{"format": format, "period": d["period"]}}) {
+		Data: withFormat(engine.DashAccessData(d), format)}) {
 		return
 	}
 	titles := s.Engine.Titles(r.Context(), c.actor)

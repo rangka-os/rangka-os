@@ -550,7 +550,7 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 		d, _, reg, err := e.DashboardWith(ctx, c.Actor, name, engine.DashFilter{Period: iarg(args, "period"), From: sarg(args, "from"), To: sarg(args, "to"), Outlet: sarg(args, "outlet")})
 		if err == nil {
 			err = e.RecordAccess(ctx, c.Actor, engine.Access{Action: "report", Dashboard: name, Models: engine.SensitiveWidgets(reg, name, d),
-				Data: map[string]any{"period": d["period"]}})
+				Data: engine.DashAccessData(d)})
 		}
 		if err != nil {
 			return nil, err
@@ -570,7 +570,15 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 				spec = view.Pivot
 			}
 		}
-		return e.Pivot(ctx, c.Actor, model, opts, spec)
+		res, err := e.Pivot(ctx, c.Actor, model, opts, spec)
+		if err == nil {
+			err = e.RecordAccess(ctx, c.Actor, engine.Access{Action: "report", Model: model, What: "pivot",
+				Data: map[string]any{"pivot": map[string]any{"rows": spec.Rows, "cols": spec.Cols, "values": spec.Values}, "filter": sarg(args, "filter"), "view": sarg(args, "view")}})
+		}
+		if err != nil {
+			return nil, err
+		}
+		return res, nil
 	case "rangka_report":
 		name := sarg(args, "name")
 		if name == "" {
@@ -580,16 +588,27 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 		if err != nil {
 			return nil, err
 		}
+		var res any
+		data := map[string]any{}
 		if r.Type == "pivot" {
-			return e.RunPivotReport(ctx, c.Actor, r, engine.ListOpts{})
-		}
-		params := map[string]string{}
-		if m, ok := args["params"].(map[string]any); ok {
-			for k, v := range m {
-				params[k] = fmt.Sprint(v)
+			res, err = e.RunPivotReport(ctx, c.Actor, r, engine.ListOpts{})
+		} else {
+			params := map[string]string{}
+			if m, ok := args["params"].(map[string]any); ok {
+				for k, v := range m {
+					params[k] = fmt.Sprint(v)
+				}
+				data["params"] = m
 			}
+			res, err = e.RunQueryReport(ctx, c.Actor, r, params)
 		}
-		return e.RunQueryReport(ctx, c.Actor, r, params)
+		if err == nil {
+			err = e.RecordAccess(ctx, c.Actor, engine.Access{Action: "report", Report: r.Name, Models: engine.SensitiveModels(e.Reg(), r.ReadModels()), Data: data})
+		}
+		if err != nil {
+			return nil, err
+		}
+		return res, nil
 	case "rangka_system_status":
 		return h.Status(ctx, c.Actor.Org), nil
 	case "rangka_catalogue":
@@ -688,7 +707,14 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 	case "rangka_message_preview":
 		in := engine.MessagePreviewInput{Record: sarg(args, "record"), Subject: meta.MessageText(args["subject"]), Body: meta.MessageText(args["body"]),
 			Language: sarg(args, "language")}
-		return e.PreviewMessage(ctx, c.Actor, sarg(args, "name"), in)
+		p, err := e.PreviewMessage(ctx, c.Actor, sarg(args, "name"), in)
+		if err == nil {
+			err = e.RecordAccess(ctx, c.Actor, engine.PreviewAccess(p))
+		}
+		if err != nil {
+			return nil, err
+		}
+		return p, nil
 	case "rangka_transitions":
 		list, err := e.Transitions(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"))
 		if err != nil {

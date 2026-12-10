@@ -92,3 +92,28 @@ test("Log audit: the route, the owner's menu entry, the API calls", async () => 
   assert.strictEqual(calls[0], "/api/v1/audit?actor=a%40b.id&kind=access.view&before=41&limit=50");
   assert.strictEqual(calls[1], "/api/v1/audit/export?model=payslip&from=2026-12-01&format=csv");
 });
+
+test("auditTarget: a report entry links its page (contract 0123 x 0120)", () => {
+  const meta = Object.assign({ reports: { umur_piutang: { label: { id: "Umur piutang" }, type: "query" } } }, META);
+  assert.deepStrictEqual(A.auditTarget({ target: "report/umur_piutang", model: "" }, meta), { label: "Laporan Umur piutang", href: "#/laporan/umur_piutang" });
+  assert.deepStrictEqual(A.auditTarget({ target: "report/gone", model: "" }, meta), { label: "Laporan gone", href: null });
+});
+
+test("the Log audit screen's words follow the person's language (contract 0123 x 0125)", () => {
+  const fs = require("fs"), path = require("path"), vm = require("vm");
+  const w = {};
+  const ctx = { window: w, Date, Intl };
+  for (const f of ["i18n.js", "i18n/en.js", "form.js", "audit.js"]) vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", f), "utf8"), ctx, { filename: f });
+  w.RangkaI18n.set({ language: "en" });
+  // the tables are built at load; reload audit.js now that the language is English
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "audit.js"), "utf8"), ctx, { filename: "audit.js" });
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "form.js"), "utf8"), ctx, { filename: "form.js" });
+  const RA = w.RangkaApp;
+  assert.strictEqual(RA.auditActionText("access.view"), "Opened a record");
+  assert.strictEqual(RA.auditActionText("auth.session_ended"), "Account security (session ended)");
+  assert.strictEqual(RA.AUDIT_ACTIONS[0].label, "All actions");
+  assert.strictEqual(RA.auditHow({ data: { via: "api", actor_kind: "person", ip: "203.0.113.7" } }), "in the app · from 203.0.113.7");
+  assert.strictEqual(RA.auditError({ status: 403 }), "Only the business owner can open the audit log.");
+  assert.strictEqual(RA.auditTarget({ target: "dashboard/crm_overview", model: "" }, META).label, "Dashboard Ringkasan CRM");
+  assert.ok(RA.SENSITIVE_NOTE.startsWith("Sensitive data:"));
+});

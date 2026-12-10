@@ -16,7 +16,8 @@ func (s *Server) listMessages(w http.ResponseWriter, r *http.Request, c *caller)
 }
 
 // previewMessage is POST /messages/{name}/preview: {record?, subject?, body?, language?} → the message rendered with a sample
-// record. subject and body are a text or a label ({id, en}); nothing is sent, stored or audited.
+// record. subject and body are a text or a label ({id, en}); nothing is sent or stored. A stored record of a
+// sensitive model is an access entry (contract 0123).
 func (s *Server) previewMessage(w http.ResponseWriter, r *http.Request, c *caller) {
 	body, ok := readObject(w, r)
 	if !ok {
@@ -58,6 +59,9 @@ func (s *Server) previewMessage(w http.ResponseWriter, r *http.Request, c *calle
 	out, err := s.Engine.PreviewMessage(r.Context(), c.actor, r.PathValue("name"), in)
 	if err != nil {
 		fail(w, err)
+		return
+	}
+	if !s.access(w, r, c, engine.PreviewAccess(out)) {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)

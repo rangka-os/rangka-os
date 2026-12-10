@@ -13,6 +13,7 @@
 
   var RA = global.RangkaApp = global.RangkaApp || {};
 
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
   function L(v) { return RA.L ? RA.L(v) : (v && typeof v === "object" ? v.id || v.en || "" : v == null ? "" : String(v)); }
   function enc(s) { return encodeURIComponent(s); }
 
@@ -20,29 +21,29 @@
 
   /** The Aksi filter: a value per option and the kinds (or kind prefixes) it asks the kernel for. */
   var AUDIT_ACTIONS = [
-    { value: "", label: "Semua aksi", kind: "" },
-    { value: "view", label: "Membuka data", kind: "access.view" },
-    { value: "list", label: "Melihat daftar", kind: "access.list" },
-    { value: "export", label: "Mengekspor", kind: "access.export" },
-    { value: "print", label: "Mencetak", kind: "access.print,record.print" },
-    { value: "report", label: "Menjalankan laporan", kind: "access.report" },
-    { value: "change", label: "Mengubah data", kind: "record.created,record.updated,record.submitted,record.cancelled,record.deleted,record.restored" },
-    { value: "auth", label: "Masuk dan keamanan", kind: "auth." },
-    { value: "audit", label: "Mengunduh log audit", kind: "audit.exported" }
+    { value: "", label: T("Semua aksi"), kind: "" },
+    { value: "view", label: T("Membuka data"), kind: "access.view" },
+    { value: "list", label: T("Melihat daftar"), kind: "access.list" },
+    { value: "export", label: T("Mengekspor"), kind: "access.export" },
+    { value: "print", label: T("Mencetak"), kind: "access.print,record.print" },
+    { value: "report", label: T("Menjalankan laporan"), kind: "access.report" },
+    { value: "change", label: T("Mengubah data"), kind: "record.created,record.updated,record.submitted,record.cancelled,record.deleted,record.restored" },
+    { value: "auth", label: T("Masuk dan keamanan"), kind: "auth." },
+    { value: "audit", label: T("Mengunduh log audit"), kind: "audit.exported" }
   ];
 
   var KIND_WORDS = {
-    "access.view": "Membuka data", "access.list": "Melihat daftar", "access.export": "Mengekspor", "access.print": "Mencetak",
-    "access.report": "Menjalankan laporan", "record.print": "Mencetak", "audit.exported": "Mengunduh log audit",
-    "record.created": "Membuat data", "record.updated": "Mengubah data", "record.submitted": "Mengajukan data",
-    "record.cancelled": "Membatalkan data", "record.deleted": "Menghapus data", "record.restored": "Memulihkan data",
-    "auth.login": "Masuk", "auth.logout": "Keluar", "auth.login_failed": "Gagal masuk"
+    "access.view": T("Membuka data"), "access.list": T("Melihat daftar"), "access.export": T("Mengekspor"), "access.print": T("Mencetak"),
+    "access.report": T("Menjalankan laporan"), "record.print": T("Mencetak"), "audit.exported": T("Mengunduh log audit"),
+    "record.created": T("Membuat data"), "record.updated": T("Mengubah data"), "record.submitted": T("Mengajukan data"),
+    "record.cancelled": T("Membatalkan data"), "record.deleted": T("Menghapus data"), "record.restored": T("Memulihkan data"),
+    "auth.login": T("Masuk"), "auth.logout": T("Keluar"), "auth.login_failed": T("Gagal masuk")
   };
 
   /** An entry's action in words; an unknown kind shows as it is. */
   function auditActionText(kind) {
     if (KIND_WORDS[kind]) return KIND_WORDS[kind];
-    if (/^auth\./.test(kind || "")) return "Keamanan akun (" + kind.slice(5).replace(/_/g, " ") + ")";
+    if (/^auth\./.test(kind || "")) return T("Keamanan akun ({what})", { what: kind.slice(5).replace(/_/g, " ") });
     return kind || "";
   }
 
@@ -69,7 +70,11 @@
     var head = i < 0 ? t : t.slice(0, i), rest = i < 0 ? "" : t.slice(i + 1);
     if (head === "dashboard" && rest) {
       var d = dashboards[rest];
-      return { label: "Dasbor " + (d ? L(d.label) || rest : rest), href: d ? "#/d/" + enc(rest) : null };
+      return { label: T("Dasbor {name}", { name: d ? L(d.label) || rest : rest }), href: d ? "#/d/" + enc(rest) : null };
+    }
+    if (head === "report" && rest) { // a report (contract 0120): its page
+      var rp = ((meta && meta.reports) || {})[rest];
+      return { label: T("Laporan {name}", { name: rp ? L(rp.label) || rest : rest }), href: rp ? "#/laporan/" + enc(rest) : null };
     }
     var m = e.model && models[e.model];
     if (m) {
@@ -85,23 +90,23 @@
   function auditHow(e) {
     var d = (e && e.data) || {};
     var out = [];
-    if (d.via === "device") out.push("salinan ke perangkat" + (d.device ? " " + d.device : ""));
-    else if (d.via === "mcp") out.push("lewat MCP");
-    else if (d.via === "notify_email") out.push("terlampir di e-mail");
-    else if (d.actor_kind === "token") out.push("lewat token API");
-    else if (d.actor_kind === "assistant") out.push("lewat asisten");
-    else if (d.via === "api") out.push("lewat aplikasi");
-    if (d.device && d.via !== "device") out.push("di perangkat " + d.device);
-    if (d.ip) out.push("dari " + d.ip);
+    if (d.via === "device") out.push(d.device ? T("salinan ke perangkat {device}", { device: d.device }) : T("salinan ke perangkat"));
+    else if (d.via === "mcp") out.push(T("lewat MCP"));
+    else if (d.via === "notify_email") out.push(T("terlampir di e-mail"));
+    else if (d.actor_kind === "token") out.push(T("lewat token API"));
+    else if (d.actor_kind === "assistant") out.push(T("lewat asisten"));
+    else if (d.via === "api") out.push(T("lewat aplikasi"));
+    if (d.device && d.via !== "device") out.push(T("di perangkat {device}", { device: d.device }));
+    if (d.ip) out.push(T("dari {ip}", { ip: d.ip }));
     return out.join(" · ");
   }
 
   /** What to tell the owner when the log does not load or download. */
   function auditError(e) {
     e = e || {};
-    if (e.status === 0) return "Tidak bisa terhubung ke server. Coba lagi.";
-    if (e.status === 403) return "Log audit hanya bisa dibuka pemilik usaha.";
-    return e.message || "Terjadi kesalahan. Coba lagi.";
+    if (e.status === 0) return T("Tidak bisa terhubung ke server. Coba lagi.");
+    if (e.status === 403) return T("Log audit hanya bisa dibuka pemilik usaha.");
+    return e.message || T("Terjadi kesalahan. Coba lagi.");
   }
 
   RA.AUDIT_ACTIONS = AUDIT_ACTIONS;
@@ -123,14 +128,14 @@
     var models = (meta && meta.models) || {};
     var opts = Object.keys(models).filter(function (k) { return !models[k].is_child; }).map(function (k) {
       var m = models[k];
-      return { value: k, label: (L(m.label) || k) + (m.sensitive ? " (sensitif)" : ""), sensitive: !!m.sensitive };
+      return { value: k, label: (L(m.label) || k) + (m.sensitive ? T(" (sensitif)") : ""), sensitive: !!m.sensitive };
     });
     // sensitive models first: they are what the access log is about
     opts.sort(function (a, b) {
       if (a.sensitive !== b.sensitive) return a.sensitive ? -1 : 1;
       return a.label < b.label ? -1 : a.label > b.label ? 1 : 0;
     });
-    return [{ value: "", label: "Semua jenis data" }].concat(opts.map(function (o) { return { value: o.value, label: o.label }; }));
+    return [{ value: "", label: T("Semua jenis data") }].concat(opts.map(function (o) { return { value: o.value, label: o.label }; }));
   }
 
   function AuditList(p) {
@@ -180,34 +185,34 @@
         a.click();
         global.document.body.removeChild(a);
         setTimeout(function () { global.URL.revokeObjectURL(href); }, 1000);
-        ctx.toast("ok", "Log audit diunduh", "Unduhan ini juga tercatat di log.");
+        ctx.toast("ok", T("Log audit diunduh"), T("Unduhan ini juga tercatat di log."));
         setTick(function (x) { return x + 1; });
-      }, function (e) { setDownloading(false); ctx.toast("bad", "Log audit tidak bisa diunduh", auditError(e)); });
+      }, function (e) { setDownloading(false); ctx.toast("bad", T("Log audit tidak bisa diunduh"), auditError(e)); });
     }
 
     var filtered = !!(f.actor || f.model || f.action || f.from || f.to);
     var body;
     if (s.error && s.items === null) {
       body = s.error.status === 403
-        ? h(R.EmptyState, { title: "Khusus pemilik usaha" }, "Log audit hanya bisa dibuka pemilik usaha.")
-        : h(R.Alert, { tone: "bad", title: "Log audit tidak bisa dimuat", actions: h(R.Button, { onClick: function () { setTick(tick + 1); } }, "Coba lagi") }, auditError(s.error));
+        ? h(R.EmptyState, { title: T("Khusus pemilik usaha") }, T("Log audit hanya bisa dibuka pemilik usaha."))
+        : h(R.Alert, { tone: "bad", title: T("Log audit tidak bisa dimuat"), actions: h(R.Button, { onClick: function () { setTick(tick + 1); } }, T("Coba lagi")) }, auditError(s.error));
     } else if (s.items === null) {
-      body = h(React.Fragment, null, h(R.Skeleton, { variant: "card", height: 160 }), h("span", { className: "rk-sr", role: "status" }, "Memuat…"));
+      body = h(React.Fragment, null, h(R.Skeleton, { variant: "card", height: 160 }), h("span", { className: "rk-sr", role: "status" }, T("Memuat…")));
     } else if (!s.items.length) {
       body = filtered
-        ? h(R.EmptyState, { title: "Tidak ada yang cocok" }, "Ubah atau hapus filternya.")
-        : h(R.EmptyState, { title: "Log audit masih kosong" }, "Perubahan data, masuk, dan akses ke data sensitif tercatat di sini.");
+        ? h(R.EmptyState, { title: T("Tidak ada yang cocok") }, T("Ubah atau hapus filternya."))
+        : h(R.EmptyState, { title: T("Log audit masih kosong") }, T("Perubahan data, masuk, dan akses ke data sensitif tercatat di sini."));
     } else {
       body = h(React.Fragment, null,
-        h("p", { className: "rk-sr", role: "status" }, s.items.length + " catatan ditampilkan"),
-        h("ul", { className: "ap-inbox ap-audit-list", "aria-label": "Catatan log audit" }, s.items.map(function (e) {
+        h("p", { className: "rk-sr", role: "status" }, T("{n} catatan ditampilkan", { n: s.items.length })),
+        h("ul", { className: "ap-inbox ap-audit-list", "aria-label": T("Catatan log audit") }, s.items.map(function (e) {
           var tg = auditTarget(e, ctx.meta), how = auditHow(e);
           var sensitive = /^access\./.test(e.kind);
           return h("li", { key: e.id, className: "ap-inbox-row ap-audit-row" },
             h("div", { className: "ap-inbox-main" },
               h("div", { className: "ap-inbox-head" },
                 h("span", { className: "ap-inbox-party" }, auditActionText(e.kind)),
-                sensitive ? h(R.Lozenge, { tone: "warn" }, "Data sensitif") : null),
+                sensitive ? h(R.Lozenge, { tone: "warn" }, T("Data sensitif")) : null),
               h("div", { className: "ap-inbox-sub" },
                 tg.href ? h("a", { href: tg.href, className: "ap-inbox-doc" }, tg.label) : h("span", { className: "ap-inbox-doc" }, tg.label)),
               e.summary && e.summary !== tg.label ? h("span", { className: "ap-audit-summary" }, e.summary) : null,
@@ -215,24 +220,24 @@
                 " · " + when(e.at) + (how ? " · " + how : ""))));
         })),
         s.error ? h(R.Alert, { tone: "bad", title: auditError(s.error) }) : null,
-        s.next ? h("div", { className: "ap-hist-more" }, h(R.Button, { variant: "quiet", disabled: s.busy, onClick: function () { load(s.next); } }, s.busy ? "Memuat…" : "Muat lebih banyak")) : null);
+        s.next ? h("div", { className: "ap-hist-more" }, h(R.Button, { variant: "quiet", disabled: s.busy, onClick: function () { load(s.next); } }, s.busy ? T("Memuat…") : T("Muat lebih banyak"))) : null);
     }
 
     var noAccess = s.error && s.error.status === 403;
     return h(React.Fragment, null,
-      h(R.PageHeader, { title: "Log audit", actions: noAccess ? null : h(R.Button, { icon: "download", disabled: downloading, loading: downloading, onClick: download }, "Unduh CSV") }),
+      h(R.PageHeader, { title: T("Log audit"), actions: noAccess ? null : h(R.Button, { icon: "download", disabled: downloading, loading: downloading, onClick: download }, T("Unduh CSV")) }),
       h("div", { className: "rk-shell-content" },
-        h("p", { className: "ap-muted" }, "Siapa melakukan apa, kapan, dan dari mana. Akses ke data sensitif (dibuka, dicetak, diekspor, dilaporkan) ikut tercatat."),
-        noAccess ? null : h("div", { className: "ap-cat-tools ap-audit-tools", role: "group", "aria-label": "Filter log audit" },
-          h(R.Field, { id: "ap-audit-actor", className: "ap-audit-actor", label: "Pengguna", type: "search", placeholder: "Semua pengguna", value: actorDraft, autoComplete: "off",
+        h("p", { className: "ap-muted" }, T("Siapa melakukan apa, kapan, dan dari mana. Akses ke data sensitif (dibuka, dicetak, diekspor, dilaporkan) ikut tercatat.")),
+        noAccess ? null : h("div", { className: "ap-cat-tools ap-audit-tools", role: "group", "aria-label": T("Filter log audit") },
+          h(R.Field, { id: "ap-audit-actor", className: "ap-audit-actor", label: T("Pengguna"), type: "search", placeholder: T("Semua pengguna"), value: actorDraft, autoComplete: "off",
             list: members.length ? "ap-audit-members" : undefined, onChange: function (e) { setActorDraft(e.target.value); } }),
           members.length ? h("datalist", { id: "ap-audit-members" }, members.map(function (m) { return h("option", { key: m, value: m }); })) : null,
-          h(R.NativeSelect, { id: "ap-audit-model", className: "ap-audit-select", label: "Jenis data", value: f.model, options: modelOptions(ctx.meta), onChange: set("model") }),
-          h(R.NativeSelect, { id: "ap-audit-action", className: "ap-audit-select", label: "Aksi", value: f.action,
+          h(R.NativeSelect, { id: "ap-audit-model", className: "ap-audit-select", label: T("Jenis data"), value: f.model, options: modelOptions(ctx.meta), onChange: set("model") }),
+          h(R.NativeSelect, { id: "ap-audit-action", className: "ap-audit-select", label: T("Aksi"), value: f.action,
             options: AUDIT_ACTIONS.map(function (a) { return { value: a.value, label: a.label }; }), onChange: set("action") }),
-          h(R.Field, { id: "ap-audit-from", className: "ap-audit-date", label: "Dari", type: "date", value: f.from, max: f.to || undefined, onChange: set("from") }),
-          h(R.Field, { id: "ap-audit-to", className: "ap-audit-date", label: "Sampai", type: "date", value: f.to, min: f.from || undefined, onChange: set("to") }),
-          filtered ? h(R.Button, { variant: "quiet", onClick: function () { setActorDraft(""); setF({ actor: "", model: "", action: "", from: "", to: "" }); } }, "Hapus filter") : null),
+          h(R.Field, { id: "ap-audit-from", className: "ap-audit-date", label: T("Dari"), type: "date", value: f.from, max: f.to || undefined, onChange: set("from") }),
+          h(R.Field, { id: "ap-audit-to", className: "ap-audit-date", label: T("Sampai"), type: "date", value: f.to, min: f.from || undefined, onChange: set("to") }),
+          filtered ? h(R.Button, { variant: "quiet", onClick: function () { setActorDraft(""); setF({ actor: "", model: "", action: "", from: "", to: "" }); } }, T("Hapus filter")) : null),
         body));
   }
 

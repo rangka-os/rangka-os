@@ -81,6 +81,11 @@ func (s *Server) getBulkEdit(w http.ResponseWriter, r *http.Request, c *caller) 
 		fail(w, err)
 		return
 	}
+	// its result names the records it changed and those it could not (contract 0123 x 0119)
+	if !s.access(w, r, c, engine.Access{Action: "list", Model: out.Model, What: "bulk_edit",
+		Data: map[string]any{"bulk_edit": out.ID, "total": out.Total, "failed": out.Failed}}) {
+		return
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 

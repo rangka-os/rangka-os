@@ -130,7 +130,7 @@ func AuditOnce(ctx context.Context, q pg.Querier, org, actor, kind, target, what
 type AuditQuery struct {
 	Org   string
 	Actor string   // exact
-	Model string   // the target's first segment, or a dashboard entry whose data.models has it
+	Model string   // the target's first segment, or a dashboard or report entry whose data.models has it
 	Kinds []string // kinds or kind prefixes (each matches kind like <k>%)
 	// From and To bound at (From inclusive, To exclusive); zero = open
 	From, To time.Time
@@ -164,7 +164,7 @@ func QueryAudit(ctx context.Context, q pg.Querier, f AuditQuery) ([]AuditRow, er
 	}
 	res, err := q.Query(ctx, `select id, at, actor, kind, target, summary, data from rk_audit
 		where org_id = $1 and ($2 = '' or actor = $2)
-		and ($3 = '' or split_part(target, '/', 1) = $3 or (target like 'dashboard/%' and coalesce(data->'models', '[]'::jsonb) ? $3))
+		and ($3 = '' or split_part(target, '/', 1) = $3 or ((target like 'dashboard/%' or target like 'report/%') and coalesce(data->'models', '[]'::jsonb) ? $3))
 		and (cardinality($4::text[]) = 0 or kind like any($4::text[]))
 		and ($5 = '' or at >= $5::timestamptz) and ($6 = '' or at < $6::timestamptz)
 		and ($7::bigint = 0 or id < $7::bigint)

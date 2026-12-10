@@ -301,6 +301,7 @@ func (s *Server) lifecycle(w http.ResponseWriter, r *http.Request, c *caller) {
 	model, name := r.PathValue("model"), r.PathValue("name")
 	var res *engine.Result
 	var err error
+	merged := false
 	switch r.PathValue("verb") {
 	case "submit":
 		body, ok := readObject(w, r)
@@ -328,6 +329,7 @@ func (s *Server) lifecycle(w http.ResponseWriter, r *http.Request, c *caller) {
 			return
 		}
 		res, err = s.Engine.Rename(r.Context(), c.actor, model, name, to, merge)
+		merged = merge
 	case "cancel":
 		res, err = s.Engine.Cancel(r.Context(), c.actor, model, name)
 	case "amend":
@@ -347,6 +349,13 @@ func (s *Server) lifecycle(w http.ResponseWriter, r *http.Request, c *caller) {
 	if res.Held {
 		writeHeld(w, c.actor, res.Approvals, res.Record)
 		return
+	}
+	// a merge answers the target record, which the caller may not have opened (contract 0123 x 0124)
+	if merged {
+		if to, _ := res.Record["name"].(string); !s.access(w, r, c, engine.Access{Action: "view", Model: model, Name: to, What: "merge",
+			Data: map[string]any{"merged": name}}) {
+			return
+		}
 	}
 	writeJSON(w, 200, recordOut(res))
 }
@@ -427,7 +436,7 @@ func (s *Server) getDashboard(w http.ResponseWriter, r *http.Request, c *caller)
 		return
 	}
 	if !s.access(w, r, c, engine.Access{Action: "report", Dashboard: name, Models: engine.SensitiveWidgets(reg, name, d),
-		Data: map[string]any{"period": d["period"]}}) {
+		Data: engine.DashAccessData(d)}) {
 		return
 	}
 	if cached {

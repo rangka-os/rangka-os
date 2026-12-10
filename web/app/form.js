@@ -44,7 +44,7 @@
 
   var RA = global.RangkaApp = global.RangkaApp || {};
   // contract 0123 §4.2: the line a sensitive model's form shows
-  RA.SENSITIVE_NOTE = "Data sensitif: membuka, mencetak, dan mengekspor data ini tercatat di log audit.";
+  RA.SENSITIVE_NOTE = T("Data sensitif: membuka, mencetak, dan mengekspor data ini tercatat di log audit.");
 
   /* ================================================================ pure helpers */
 

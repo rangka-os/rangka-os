@@ -57,7 +57,39 @@ func (s *Server) pivotRecords(w http.ResponseWriter, r *http.Request, c *caller)
 		fail(w, err)
 		return
 	}
+	if !s.access(w, r, c, pivotAccess("report", r, spec)) {
+		return
+	}
 	writeJSON(w, 200, res)
+}
+
+// pivotAccess is the access entry of a pivot of a model (contract 0123 x 0120): a report, or an export with its format.
+func pivotAccess(action string, r *http.Request, spec engine.PivotSpec) engine.Access {
+	q := r.URL.Query()
+	data := map[string]any{"pivot": map[string]any{"rows": spec.Rows, "cols": spec.Cols, "values": spec.Values},
+		"filter": q.Get("filter"), "q": q.Get("q"), "view": q.Get("view")}
+	if action == "export" {
+		data["format"], _ = reportFormat(r)
+	}
+	return engine.Access{Action: action, Model: r.PathValue("model"), What: "pivot", Data: data}
+}
+
+// reportAccess is the access entry of a report (contract 0123 x 0120): target report/<name>, the sensitive models
+// it reads; nothing is recorded when it reads none.
+func (s *Server) reportAccess(action string, r *http.Request, rep *meta.ReportDef) engine.Access {
+	q := r.URL.Query()
+	data := map[string]any{"filter": q.Get("filter"), "q": q.Get("q")}
+	if p := reportParams(r); len(p) > 0 {
+		params := map[string]any{}
+		for k, v := range p {
+			params[k] = v
+		}
+		data["params"] = params
+	}
+	if action == "export" {
+		data["format"], _ = reportFormat(r)
+	}
+	return engine.Access{Action: action, Report: rep.Name, Models: engine.SensitiveModels(s.Engine.Reg(), rep.ReadModels()), Data: data}
 }
 
 func (s *Server) listReports(w http.ResponseWriter, r *http.Request, c *caller) {
@@ -94,6 +126,9 @@ func (s *Server) runReport(w http.ResponseWriter, r *http.Request, c *caller) {
 	rep, res, err := s.reportResult(r, c)
 	if err != nil {
 		fail(w, err)
+		return
+	}
+	if !s.access(w, r, c, s.reportAccess("report", r, rep)) {
 		return
 	}
 	if p, ok := res.(*engine.PivotResult); ok {
@@ -460,6 +495,9 @@ func (s *Server) exportPivot(w http.ResponseWriter, r *http.Request, c *caller) 
 		fail(w, err)
 		return
 	}
+	if !s.access(w, r, c, pivotAccess("export", r, spec)) {
+		return
+	}
 	title := "Pivot " + m.Label.Text()
 	if m.Label.Text() == "" {
 		title = "Pivot " + model
@@ -489,6 +527,9 @@ func (s *Server) exportReport(w http.ResponseWriter, r *http.Request, c *caller)
 	rep, res, err := s.reportResult(r, c)
 	if err != nil {
 		fail(w, err)
+		return
+	}
+	if !s.access(w, r, c, s.reportAccess("export", r, rep)) {
 		return
 	}
 	title := rep.Label.Text()

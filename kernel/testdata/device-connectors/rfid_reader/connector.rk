@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# a device connector the test site does not install (contract 0138 §3: its reads are refused)
+name: rfid_reader
+label: {id: Pembaca RFID}
+summary: {id: Pembaca kartu RFID di outlet.}
+version: 0.1.0
+auth: {type: none}
+triggers:
+  - {name: rfid.tag_read, via: device, emit: {tag: tag}}

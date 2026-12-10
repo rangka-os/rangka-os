@@ -252,7 +252,7 @@ func TestEventsUnknownKind(t *testing.T) {
 	)
 	wantResult(t, res[0], "k-1", "rejected", "unknown_kind")
 	wantResult(t, res[1], "k-2", "accepted", "")
-	wantResult(t, res[2], "k-3", "accepted", "")
+	wantResult(t, res[2], "k-3", "rejected", "payload_invalid") // device.read needs {connector, trigger, data} (contract 0138 §3)
 	wantResult(t, res[3], "k-4", "rejected", "payload_invalid")
 }
 

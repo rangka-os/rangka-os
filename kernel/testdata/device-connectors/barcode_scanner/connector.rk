@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# Barcode scanner at the outlet: a device connector (via: device, rangka-os contracts 0003 §1 and 0138). rangka-edge
+# reads the scanner on the outlet's PC (serial, USB HID POS, a keyboard-mode scanner's HID reports, or a
+# serial-to-network converter) and sends every scan as a device.read event; the kernel starts the flows with
+# on: barcode_scanner.scanner.scanned. Which port the scanner is on lives on the PC (rangka-edge devices.json), never
+# here. A scanner runs on an Edge only while this connector is installed on the site.
+# - code: the scanned text as the scanner sent it, without the CR/LF suffix. GS1 codes keep their AIM prefix
+#   (]C1, ]d2) so the cashier screen's GS1 parser can split them.
+# - symbology: the AIM symbology identifier when the scanner sends one (]E0 is EAN-13), else null.
+# fixtures/ are synthetic: the data of a device.read as rangka-edge sends it.
+name: barcode_scanner
+label: {id: Pemindai barcode, en: Barcode scanner}
+summary:
+  id: Pindai barcode di kasir lewat rangka-edge, juga saat internet putus.
+  en: Scan barcodes at the till through rangka-edge, also while the internet is down.
+category: sales
+icon: barcode-line
+version: 0.1.0
+docs: https://github.com/rangka-os/rangka-edge#scanners-and-scales-devices
+auth: {type: none}
+triggers:
+  - name: scanner.scanned
+    label: {id: Barcode dipindai, en: Barcode scanned}
+    via: device
+    emit:
+      code: code
+      symbology: symbology

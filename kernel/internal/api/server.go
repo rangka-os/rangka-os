@@ -539,6 +539,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/devices/codes", a(s.createPairingCode))
 	mux.HandleFunc("GET /api/v1/devices", a(s.listDevices))
 	mux.HandleFunc("DELETE /api/v1/devices/{id}", a(s.revokeDevice))
+	// rangka-edge self-update per outlet (contract 0138 §2): rollout or hold
+	mux.HandleFunc("GET /api/v1/devices/updates", a(s.listEdgeUpdates))
+	mux.HandleFunc("PUT /api/v1/devices/updates/{outlet}", a(s.putEdgeUpdate))
+	mux.HandleFunc("DELETE /api/v1/devices/updates/{outlet}", a(s.deleteEdgeUpdate))
 	// head-office exceptions (contract 0058 §10): owner and head office
 	mux.HandleFunc("GET /api/v1/exceptions", a(s.listExceptions))
 	mux.HandleFunc("POST /api/v1/exceptions/{id}/resolve", a(s.resolveException))

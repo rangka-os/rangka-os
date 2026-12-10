@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
+	"github.com/rangka-os/rangka-os/kernel/internal/connectors"
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
+	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
@@ -36,6 +38,9 @@ import (
 //     name the device got online
 //   - cancel {model, name}
 //   - action {model, name, action, args?}
+//
+// device.read {device, connector, trigger, data} (contract 0138 §3): a read of a scanner or scale rangka-edge runs
+// for an installed device connector; it starts the flows with on: <connector>.<trigger> once (edgeDeviceRead).
 
 const (
 	edgeSyncHeader  = "Rangka-Edge-Sync"
@@ -44,8 +49,11 @@ const (
 	edgeMaxKey      = 200
 )
 
-// edgeAckKinds are stored and acknowledged only; their handling is later work.
-var edgeAckKinds = map[string]bool{"print.done": true, "print.failed": true, "device.read": true}
+// edgeAckKinds are stored and acknowledged only; their handling is later work. device.read starts the flows of the
+// installed device connector's trigger (contract 0138 §3, edgeDeviceRead).
+var edgeAckKinds = map[string]bool{"print.done": true, "print.failed": true}
+
+const edgeDeviceReadKind = "device.read"
 
 type edgeEventIn struct {
 	Key        string          `json:"key"`
@@ -237,7 +245,7 @@ func (s *Server) edgeEvent(ctx context.Context, d *auth.Device, ev edgeEventIn) 
 	if ev.Seq == nil || seq < 0 {
 		return reject("payload_invalid", "Nomor urut (seq) wajib diisi, bilangan bulat 0 atau lebih.")
 	}
-	if ev.Kind != "screen.write" && !edgeAckKinds[ev.Kind] {
+	if ev.Kind != "screen.write" && ev.Kind != edgeDeviceReadKind && !edgeAckKinds[ev.Kind] {
 		return reject("unknown_kind", "Jenis kejadian \""+ev.Kind+"\" tidak dikenal.")
 	}
 	now := s.Engine.Now()
@@ -247,7 +255,16 @@ func (s *Server) edgeEvent(ctx context.Context, d *auth.Device, ev edgeEventIn) 
 	if at.Before(now.Add(-occurredBack)) {
 		return reject("occurred_at_too_old", "Kejadian ini lebih dari 30 hari yang lalu; kantor pusat yang memutuskan.")
 	}
-	if edgeAckKinds[ev.Kind] {
+	if ev.Kind == edgeDeviceReadKind {
+		code, msg, err := s.edgeDeviceRead(ctx, d, key, ev.Payload)
+		if err != nil {
+			return res, err
+		}
+		if code != "" {
+			return reject(code, msg)
+		}
+	}
+	if edgeAckKinds[ev.Kind] || ev.Kind == edgeDeviceReadKind {
 		x := base
 		x.Status = "accepted"
 		if err := store.InsertEdgeEvent(ctx, s.DB, x); errors.Is(err, store.ErrEdgeKeyTaken) {
@@ -551,4 +568,64 @@ func str(v any) string {
 		return strconv.FormatFloat(x, 'f', -1, 64)
 	}
 	return ""
+}
+
+// Device reads (contract 0138 §3).
+const (
+	edgeMaxDeviceName = 64
+	edgeMaxDeviceData = 8 << 10
+)
+
+// edgeDeviceRead maps a device.read {device, connector, trigger, data} to the installed device connector's trigger and
+// starts its flows once (the event key dedupes). A read whose connector is not an installed device connector, or whose
+// trigger is not one of its device triggers, is refused (code, msg). An error is a failure of the moment or a fault the
+// caller answers as internal_error.
+func (s *Server) edgeDeviceRead(ctx context.Context, d *auth.Device, key string, payload json.RawMessage) (code, msg string, err error) {
+	var in struct {
+		Device    *string         `json:"device"`
+		Connector string          `json:"connector"`
+		Trigger   string          `json:"trigger"`
+		Data      json.RawMessage `json:"data"`
+	}
+	if json.Unmarshal(payload, &in) != nil {
+		return "payload_invalid", "Isi device.read harus {device, connector, trigger, data}.", nil
+	}
+	var data map[string]any
+	if len(in.Data) > edgeMaxDeviceData || json.Unmarshal(in.Data, &data) != nil || data == nil {
+		return "payload_invalid", "data di device.read harus objek JSON, paling besar 8 KB.", nil
+	}
+	device := ""
+	if in.Device != nil {
+		device = strings.TrimSpace(*in.Device)
+	}
+	if len(device) > edgeMaxDeviceName {
+		return "payload_invalid", "Nama perangkat di device.read paling panjang 64 karakter.", nil
+	}
+	reg := s.Engine.Reg()
+	doc := reg.Connectors[in.Connector]
+	if in.Connector == "" || doc == nil || !meta.IsDeviceConnector(meta.AsMap(doc.Data)) || !slices.Contains(InstalledConnectors(reg), in.Connector) {
+		return "unknown_connector", "Konektor perangkat \"" + in.Connector + "\" tidak terpasang di situs ini.", nil
+	}
+	if s.Connectors == nil {
+		if !deviceTriggerOf(meta.AsMap(doc.Data), in.Trigger) {
+			return "unknown_trigger", "Konektor " + in.Connector + " tidak punya pemicu perangkat \"" + in.Trigger + "\".", nil
+		}
+		return "", "", nil // no connector runtime on this kernel: stored, nothing starts
+	}
+	extra := map[string]any{"device": device, "outlet": d.Outlet, "edge": d.Code}
+	_, err = s.Connectors.DeviceRead(ctx, d.Org, in.Connector, in.Trigger, key, data, extra)
+	if errors.Is(err, connectors.ErrDeviceTrigger) {
+		return "unknown_trigger", "Konektor " + in.Connector + " tidak punya pemicu perangkat \"" + in.Trigger + "\".", nil
+	}
+	return "", "", err
+}
+
+// deviceTriggerOf reports whether connector c has a device trigger named trigger.
+func deviceTriggerOf(c map[string]any, trigger string) bool {
+	for _, x := range meta.AsList(c["triggers"]) {
+		if t := meta.AsMap(x); meta.Str(t, "name") == trigger && meta.Str(t, "via") == "device" {
+			return true
+		}
+	}
+	return false
 }

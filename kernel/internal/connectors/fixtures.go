@@ -67,8 +67,13 @@ type Event struct {
 	Errs   map[string]error
 }
 
-// Events is what a webhook body or a poll answer becomes: the trigger's for_each walk, then emit for each item.
+// Events is what a webhook body or a poll answer becomes: the trigger's for_each walk, then emit for each item; a
+// device read's data becomes one event (DeviceEmit).
 func Events(t map[string]any, body any, extra map[string]any) []Event {
+	if meta.Str(t, "via") == "device" { // one read, one event (contract 0138 §3)
+		v, errs := DeviceEmit(t, meta.AsMap(body), extra)
+		return []Event{{Values: v, Errs: errs}}
+	}
 	var out []Event
 	for _, it := range forEach(body, meta.Str(t, "for_each")) {
 		v, errs := EmitChecked(meta.AsMap(t["emit"]), body, it.value, it.scope, extra)

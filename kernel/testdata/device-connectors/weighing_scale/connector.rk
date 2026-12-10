@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# Weighing scale at the outlet: a device connector (via: device, rangka-os contracts 0003 §1 and 0138). rangka-edge
+# reads the scale on the outlet's PC (ascii indicators such as CAS and A&D, Mettler Toledo MT-SICS and 8217, NCI, USB
+# HID scales) and sends a device.read event for every weight the cashier takes into a sale line; the kernel starts
+# the flows with on: weighing_scale.scale.weighed. Settled weights nobody took stay on the PC. Which port and protocol
+# the scale uses lives on the PC (rangka-edge devices.json), never here. A scale runs on an Edge only while this
+# connector is installed on the site.
+# - mg: the weight in milligrams, a whole number (rangka-edge keeps weights exact, never as floats).
+# - value and unit: the number and unit as the scale sent them ("1.234", kg | g | lb | oz).
+# - stable: the scale said the weight had settled (rangka-edge only hands settled weights to a sale).
+# - item, qty, uom: the sale line the weight went into, when the cashier weighed an item: qty in the item's selling
+#   unit (Kg 3 decimals, Ons 2, Gram whole grams); null for a weight read without an item.
+# fixtures/ are synthetic: the data of a device.read as rangka-edge sends it.
+name: weighing_scale
+label: {id: Timbangan, en: Weighing scale}
+summary:
+  id: Timbang barang di kasir lewat rangka-edge; beratnya langsung jadi jumlah di baris penjualan.
+  en: Weigh goods at the till through rangka-edge; the weight becomes the sale line's quantity.
+category: sales
+icon: scales-3-line
+version: 0.1.0
+docs: https://github.com/rangka-os/rangka-edge#scanners-and-scales-devices
+auth: {type: none}
+triggers:
+  - name: scale.weighed
+    label: {id: Barang ditimbang, en: Item weighed}
+    via: device
+    emit:
+      mg: int(mg)
+      value: value
+      unit: unit
+      stable: stable == true
+      item: item
+      qty: double(qty)
+      uom: uom

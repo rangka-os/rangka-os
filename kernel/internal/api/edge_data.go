@@ -20,7 +20,7 @@ import (
 
 // Config and reference data for paired devices (contract 0058 §7, kernel side of 0006 §4).
 //
-// GET /api/v1/edge/config answers {version, outlet, device, screens, data_sets, sync}; version is a hash of the rest
+// GET /api/v1/edge/config answers {version, outlet, device, screens, data_sets, sync, connectors, update?}; version is a hash of the rest
 // and the ETag, so If-None-Match with it answers 304. GET /api/v1/edge/data/<set>?cursor= answers
 // {items: [{name, deleted, row}], next_cursor, done} in pages of edgePage rows ordered by name; a missing cursor
 // starts a full copy. Every pull is a full copy, so deleted is always false: the device swaps its copy of a set only
@@ -265,7 +265,18 @@ func (s *Server) edgeConfig(w http.ResponseWriter, r *http.Request, d *auth.Devi
 			}
 		}
 	}
+	// the site's installed device connectors (0006 §4, contract 0138 §2): rangka-edge runs a scanner or a scale only when
+	// its connector is listed, so the list is always sent (empty when none is installed)
+	conns := []map[string]any{}
+	reg := s.Engine.Reg()
+	for _, n := range InstalledConnectors(reg) {
+		doc := reg.Connectors[n]
+		if c := meta.AsMap(doc.Data); meta.IsDeviceConnector(c) {
+			conns = append(conns, map[string]any{"name": n, "version": meta.Str(c, "version"), "rk": doc.Text})
+		}
+	}
 	body := map[string]any{
+		"connectors":     conns,
 		"receipt_header": header,
 		"naming":         naming,
 		"numbers":        numbers,
@@ -274,6 +285,13 @@ func (s *Server) edgeConfig(w http.ResponseWriter, r *http.Request, d *auth.Devi
 		"screens":        p.screens,
 		"data_sets":      p.sets,
 		"sync":           edgeSync,
+	}
+	// how the outlet's Edge devices update themselves (contract 0138 §2): sent only once the owner set it
+	if u, err := store.EdgeUpdateOf(ctx, s.DB, d.Org, d.Outlet); err != nil {
+		fail(w, err)
+		return
+	} else if u != nil {
+		body["update"] = map[string]any{"manifest_url": u.ManifestURL, "version": u.Version}
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {

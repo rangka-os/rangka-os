@@ -422,6 +422,17 @@ create unique index if not exists rk_devices_code on rk_devices (org_id, outlet,
 -- the last heartbeat of the device (contract 0058 §11): version, queue, last push and pull, shift open, printers
 alter table rk_devices add column if not exists status jsonb;
 alter table rk_devices add column if not exists status_at timestamptz;
+-- rangka-edge self-update per outlet (contract 0138 §2): the owner rolls releases out (version '') or holds the outlet at
+-- one version; manifest_url '' leaves the Edge's own source (update.json, the release build's default)
+create table if not exists rk_edge_updates (
+  org_id       text not null,
+  outlet       text not null,
+  manifest_url text not null default '',
+  version      text not null default '',
+  updated_by   text not null default '',
+  updated_at   timestamptz not null default now(),
+  primary key (org_id, outlet)
+);
 -- pairing codes: 8 characters, single use, 15 minutes; stored as sha256
 create table if not exists rk_device_codes (
   code_hash  text primary key,

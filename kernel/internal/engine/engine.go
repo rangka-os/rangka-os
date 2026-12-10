@@ -68,6 +68,9 @@ type Engine struct {
 	Queue     Enqueuer
 	// Notices is how notices leave the kernel beyond its inbox (contract 0066 §3, §4.2).
 	Notices NoticeConfig
+	// NextRun is the first time after t a cron spec matches, in system.rk scheduler.timezone (the server sets it from
+	// the scheduler); nil = schedules cannot be saved (contract 0121 §4).
+	NextRun func(spec string, t time.Time) (time.Time, error)
 	// CallTarget resolves a flow's call: (connector.action or a port) to the connector, the action and the job
 	// options (retry.max, idempotency); nil = calls are only recorded (no connector runtime).
 	CallTarget func(reg *meta.Registry, call string, input map[string]any) (connector, action string, opts EnqueueOpts, err error)

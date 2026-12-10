@@ -3791,6 +3791,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
     portals, mappings, reports = [], [], []
     messages, msg_overlays = [], {}  # contract 0116 §5, §7
     translations = []  # contract 0125 §4
+    patches = []  # contract 0134
     for name, a in apps.items():
         for st, p in rkfile.listdir(os.path.join(a["dir"], "flows")):
             f = rep.load(p)
@@ -3814,6 +3815,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
         load_messages(rep, messages, name, a["dir"])
         load_reports(rep, reports, name, a["dir"])
         load_translations(rep, translations, name, a["dir"])
+        load_patches(rep, patches, name, a["dir"])  # contract 0134 §1
     if site:
         for stem in ("system", "features", "config"):
             p = rkfile.find(site, stem)
@@ -3970,6 +3972,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
     check_messages(rep, V, allmodels, only, messages, prints, msg_overlays, site)  # contract 0116 §5, §7
     check_reports(rep, V, allmodels, only, reports)
     check_translations(rep, V, only, translations)  # contract 0125 §4
+    check_patches(rep, V, apps, allmodels, only, patches, conns, mapping_by, flows)  # contract 0134
 
 
 MEMBER_OWNED = ("email", "role", "outlets", "access", "account_id")
@@ -4416,6 +4419,65 @@ def check_translations(rep, V, only, translations):
             if want != got:
                 rep.add("error", p, "texts", "translation_placeholders",
                         f'the translation of "{k}" must keep its placeholders ({" ".join(want) or "none"}), not ({" ".join(got) or "none"})')
+
+
+PATCH_REFUSED_STEPS = ("notify", "call", "emit", "wait", "approve", "run_flow", "transition")
+
+
+def load_patches(rep, patches, app, root):
+    """Data patches (contract 0134 §1) in <root>/patches of a module or an app."""
+    for st, p in rkfile.listdir(os.path.join(root, "patches")):
+        d = rep.load(p)
+        if d is not None:
+            patches.append((app, st, p, d))
+
+
+def patch_owns(apps, unit, owner):
+    """A patch of unit may write the models of owner: its own, or for an app its modules' (contract 0134 §3)."""
+    if owner == unit:
+        return True
+    man = apps.get(unit, {}).get("manifest")
+    mods = man.get("modules") if isinstance(man, dict) else None
+    return isinstance(mods, dict) and owner in mods
+
+
+def check_patch_steps(rep, p, apps, unit, at, steps, allmodels):
+    """The steps a patch may not use (patch_step) and a create of a model the unit does not own (patch_model)."""
+    if not isinstance(steps, list):
+        return
+    for i, st in enumerate(steps):
+        if not isinstance(st, dict):
+            continue
+        w = f"{at}/{i}"
+        for k in PATCH_REFUSED_STEPS:
+            if k in st:
+                rep.add("error", p, f"{w}/{k}", "patch_step", f"a patch cannot use {k}: it runs inside the migration, once per organisation, and writes only records (contract 0134 §3)")
+        mn = st.get("create")
+        if isinstance(mn, str) and mn in allmodels and not patch_owns(apps, unit, allmodels[mn][0]):
+            rep.add("error", p, f"{w}/create", "patch_model", f'"{mn}" is a model of {allmodels[mn][0]}; a patch of {unit} writes only its own unit\'s models (contract 0134 §3)')
+        for k in ("then", "else", "do"):
+            check_patch_steps(rep, p, apps, unit, f"{w}/{k}", st.get(k), allmodels)
+
+
+def check_patches(rep, V, apps, allmodels, only, patches, conns, mapping_by, flows):
+    """Data patches (contract 0134): schema, name against the file name, since against the unit's version, the steps a
+    patch may not use and the models it may create, then the flow step checks."""
+    for app, stem, p, d in patches:
+        if only and app not in only:
+            continue
+        schema_errors(rep, V, "patch", p, d)
+        if not isinstance(d, dict):
+            continue
+        if not isinstance(d.get("name"), str) or d.get("name") != stem:
+            rep.add("error", p, "name", "name_mismatch", f'patch name "{pystr(d.get("name"))}" must match the file name "{stem}"')
+        man = apps.get(app, {}).get("manifest")
+        ver = man.get("version") if isinstance(man, dict) else None
+        since, v = parse_version(d.get("since")), parse_version(ver)
+        if since is not None and v is not None and v < since:
+            rep.add("error", p, "since", "patch_since", f"since {pystr(d.get('since'))} is above {app}'s version {pystr(ver)}; a patch names the version that ships it (contract 0134 §1)")
+        check_patch_steps(rep, p, apps, app, "steps", d.get("steps"), allmodels)
+        conditional_as(rep, p, d.get("steps"))
+        check_steps(rep, p, "steps", d.get("steps"), allmodels, conns, mapping_by, "", flows)
 
 
 def message_bases(messages):

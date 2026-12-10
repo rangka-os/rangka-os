@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/patch.json
+name: langkah_terlarang
+since: 1.1.0
+steps:
+  - {notify: sales_rep, template: "Perbaikan data dimulai"}
+  - {find_all: customer, as: rows}
+  - for_each: rows
+    as: c
+    do:
+      - {call: wa.send, with: {to: c.phone}}
+      - {create: deal, set: {deal_name: "c.customer_name", customer: "c.name"}}
+      - {update: c, set: {kota: "'Bandung'"}}
+  - {run_flow: tidak_ada}
+  - if: "size(rows) > 0"
+    then:
+      - {wait: 1h}

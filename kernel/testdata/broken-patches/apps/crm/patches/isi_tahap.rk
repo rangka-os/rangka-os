@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/patch.json
+name: isi_tahap
+since: 1.0.0
+label: {id: Isi tahap peluang lama, en: Fill the stage of old deals}
+steps:
+  - {find_all: deal, where: "stage == ''", as: rows}
+  - for_each: rows
+    as: d
+    do:
+      - {update: d, set: {stage: "'prospect'"}}
+  - {create: customer, set: {customer_name: "'Umum'"}}

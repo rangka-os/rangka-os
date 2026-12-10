@@ -52,6 +52,7 @@ type Registry struct {
 	messageFiles     []*Message     // every loaded message file, units first, then the site (validation)
 	reportFiles      []*ReportDef   // every loaded report file, units first, then the site (validation)
 	translationFiles []*Translation // every loaded translation file, units first, then the site (contract 0125 §4)
+	patchFiles       []*Patch       // every loaded patch file of a module or an app (contract 0134 §1)
 }
 
 // AppOrder returns installed app names in a stable order (dependencies first).
@@ -331,6 +332,7 @@ func LoadOpts(o Options, rep *Report) *Registry {
 		r.loadMessages(ld, a.Name, a.Dir, a.Prefix+"/")
 		r.loadReports(ld, a.Name, a.Dir, a.Prefix+"/")
 		r.loadTranslations(ld, a.Name, a.Dir, a.Prefix+"/")
+		r.loadPatches(ld, a) // contract 0134 §1
 	}
 	if siteDir != "" {
 		r.Site = loadSite(siteDir, ld, r)

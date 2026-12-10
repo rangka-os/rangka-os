@@ -1,0 +1,5 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/patch.json
+name: dari_masa_depan
+since: 2.0.0
+steps:
+  - {find_all: customer, where: "city == ''", as: rows}

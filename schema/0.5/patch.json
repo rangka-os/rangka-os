@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rangka-os.github.io/rangka-os/schema/0.5/patch.json",
+  "title": "Rangka data patch",
+  "description": "A data patch (contract 0134): patches/<name>.rk in a module or an app. Flow steps the kernel runs once per seeded organisation, inside the migration, to bring old records in line with the version that ships it. No notify, call, emit, wait, approve, run_flow or transition steps (validator patch_step).",
+  "type": "object",
+  "required": [
+    "name",
+    "since",
+    "steps"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "name": {
+      "$ref": "model.json#/$defs/name",
+      "description": "The file name; the patch's id within its unit. A patch runs once per organisation by this name."
+    },
+    "label": {
+      "$ref": "model.json#/$defs/label",
+      "description": "What the owner reads in the upgrade plan and on Paket"
+    },
+    "description": {
+      "$ref": "model.json#/$defs/description"
+    },
+    "since": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "description": "The unit version that ships the patch (x.y.z), at most the unit's own version; patches of a unit run in since, then name order"
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": {
+        "$ref": "flow.json#/$defs/step"
+      }
+    }
+  }
+}

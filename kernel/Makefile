@@ -116,6 +116,7 @@ compare-python: build
 	            "testdata/broken-calendar-gantt/apps --site testdata/broken-calendar-gantt/site" \
 	            "testdata/rename/apps --site testdata/rename/site" \
 	            "testdata/broken-rename/apps --site testdata/broken-rename/site" \
+	            "testdata/broken-patches/apps --site testdata/broken-patches/site" \
 	            "testdata/modules-apps/apps --site testdata/maps/site" \
 	            "testdata/modules-apps/apps --site testdata/broken-maps/site" \
 	            "testdata/modules-apps/apps --site testdata/broken-maps/site-subdomains" \

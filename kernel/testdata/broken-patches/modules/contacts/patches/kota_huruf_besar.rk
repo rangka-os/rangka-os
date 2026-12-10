@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/patch.json
+name: kota_huruf_besar
+since: 1.2.0
+label: {id: Kota ditulis dengan huruf besar}
+steps:
+  - {find_all: customer, where: "city != '' && city != city.upperAscii()", as: rows}
+  - for_each: rows
+    as: c
+    do:
+      - {update: c, set: {city: "c.city.upperAscii()"}}

@@ -1,0 +1,14 @@
+../modules/contacts/patches/bentuk_salah.rk:1:1  error  schema  (root)  Additional properties are not allowed ('owner' was unexpected)
+../modules/contacts/patches/bentuk_salah.rk:3:8  error  schema  since  '1.x' does not match '^[0-9]+\\.[0-9]+\\.[0-9]+$'
+../modules/contacts/patches/bentuk_salah.rk:5:8  error  schema  steps  [] should be non-empty
+../modules/contacts/patches/dari_masa_depan.rk:3:8  error  patch_since  since  since 2.0.0 is above contacts's version 1.2.0; a patch names the version that ships it (contract 0134 §1)
+../modules/contacts/patches/langkah_terlarang.rk:5:14  error  patch_step  steps/0/notify  a patch cannot use notify: it runs inside the migration, once per organisation, and writes only records (contract 0134 §3)
+../modules/contacts/patches/langkah_terlarang.rk:10:16  error  patch_step  steps/2/do/0/call  a patch cannot use call: it runs inside the migration, once per organisation, and writes only records (contract 0134 §3)
+../modules/contacts/patches/langkah_terlarang.rk:11:18  error  patch_model  steps/2/do/1/create  "deal" is a model of pipeline; a patch of contacts writes only its own unit's models (contract 0134 §3)
+../modules/contacts/patches/langkah_terlarang.rk:13:16  error  patch_step  steps/3/run_flow  a patch cannot use run_flow: it runs inside the migration, once per organisation, and writes only records (contract 0134 §3)
+../modules/contacts/patches/langkah_terlarang.rk:16:16  error  patch_step  steps/4/then/0/wait  a patch cannot use wait: it runs inside the migration, once per organisation, and writes only records (contract 0134 §3)
+../modules/contacts/patches/langkah_terlarang.rk:13:16  error  run_flow_unknown  steps/3/run_flow  "tidak_ada" is not a flow
+../modules/contacts/patches/salah_nama.rk:2:7  error  name_mismatch  name  patch name "nama_lain" must match the file name "salah_nama"
+crm/patches/isi_tahap.rk:11:14  error  patch_model  steps/2/create  "customer" is a model of contacts; a patch of crm writes only its own unit's models (contract 0134 §3)
+
+12 error(s), 0 warning(s)

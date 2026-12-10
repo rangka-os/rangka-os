@@ -407,6 +407,7 @@ func (s *Server) portalBookingData(w http.ResponseWriter, r *http.Request, hit *
 		}
 		out["resources"] = list
 		out["any"] = b.ResourceAny
+		out["resource_label"] = s.bookingResourceNoun(hit)
 	}
 	s.portalViewed(ctx, r, hit, "page")
 	writeJSON(w, http.StatusOK, out)

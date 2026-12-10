@@ -106,7 +106,7 @@ share: [kasir]
 
 - `GET {base}` the shell; `GET {base}/data` the page: `org`, `page`, `anchor {title}` when anchored, `services
   [{name, title, duration, price?}]` (at most 100 that pass `filter`, sorted by title, a duration outside 5 to 720
-  minutes left out), `resources [{name, title}]` and `any` (at most 100, sorted by title, only the anchor's when
+  minutes left out), `resources [{name, title}]`, `any` and `resource_label` (the resource model's label) (at most 100, sorted by title, only the anchor's when
   `resource.anchor` is declared), `slots {length, step, days: [YYYY-MM-DD], timezone}` (`days` are the dates of the
   window with opening hours and not closed), `visitor`, `fields {note}`, `cancel_before`, `currency`, `form`, `limits`.
 - `GET {base}/slots?date=YYYY-MM-DD&service=&resource=` the starts of one day: `{date, length, slots: [{start, end,

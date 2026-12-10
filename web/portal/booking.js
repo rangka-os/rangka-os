@@ -251,7 +251,7 @@
       if (S.data.resources) {
         var items = S.data.resources.map(function (r) { return { value: r.name, title: r.title }; });
         if (S.data.any) items.unshift({ value: "", title: "Siapa saja yang kosong" });
-        portal.appendChild(radios("Pilih", items, S.c.resource, function (v) { pick("resource", v); }));
+        portal.appendChild(radios(S.data.resource_label ? "Pilih " + String(S.data.resource_label).toLowerCase() : "Pilih", items, S.c.resource, function (v) { pick("resource", v); }));
       }
       // days
       var dc = el("section", "card");

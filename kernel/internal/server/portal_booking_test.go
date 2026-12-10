@@ -102,7 +102,7 @@ func (f *bookingFix) reservasi() []any {
 func TestPortalBookingFlow(t *testing.T) {
 	f := bookingEnv(t)
 	d := f.at("10.1.0.1").must(200, "GET", bookingPage+"/data", nil).JSON
-	if get(d, "page", "type") != "booking" || get(d, "anchor", "title") != "Blok M" || d["any"] != true ||
+	if get(d, "page", "type") != "booking" || get(d, "anchor", "title") != "Blok M" || d["any"] != true || d["resource_label"] != "Kursi" ||
 		get(d, "fields", "note") != true || d["cancel_before"] != 120.0 || get(d, "slots", "length") != 60.0 || get(d, "slots", "step") != 30.0 ||
 		get(d, "slots", "timezone") != "Asia/Jakarta" || get(d, "visitor", "phone", "required") != true || d["form"] == "" || d["currency"] != "IDR" {
 		t.Fatalf("data = %v", d)

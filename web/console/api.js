@@ -663,6 +663,110 @@
       }
     };
 
+    /* ---------- error log and job monitor (contract 0131): groups seeded from the demo jobs, owner only */
+    var JOB_STATES = ["available", "running", "retryable", "completed", "discarded", "cancelled"];
+    /** A request id for demo rows: 32 hex characters from n (a small LCG, so different n give different ids). */
+    function demoRid(n) { var x = (n * 2654435761) >>> 0, h = ""; for (var i = 0; i < 32; i++) { x = (Math.imul(x, 1103515245) + 12345) >>> 0; h += "0123456789abcdef".charAt(x >>> 28); } return h; }
+    db.jobs.forEach(function (j, i) {
+      if (j.request_id == null) j.request_id = j.kind === "flow" || /^action\./.test(j.kind) ? demoRid(j.id) : "";
+      if (j.attempted_at === undefined) j.attempted_at = j.attempt ? j.scheduled_at : null;
+      if (j.error && !j.errors) j.errors = [{ at: j.finished_at || j.scheduled_at, attempt: j.attempt || 1, error: j.error }];
+      if (j.state === "retryable" && !j.error) { j.error = "connector answered 503 Service Unavailable"; j.errors = [{ at: j.scheduled_at, attempt: j.attempt || 1, error: j.error }]; }
+    });
+    var errGroups = (function () {
+      var ago = function (min) { return new Date(Date.now() - min * 60000).toISOString().replace(/\.\d{3}Z$/, "Z"); }, out = [], seq = 0;
+      function g(source, kind, level, code, message, count, firstMin, lastMin, occ) {
+        var id = ++seq, rid = demoRid(id * 31);
+        out.push({ id: id, source: source, kind: kind, level: level, code: code, message: message, count: count, first_seen: ago(firstMin), last_seen: ago(lastMin),
+          last_request_id: rid, state: "open", resolved_at: null, resolved_by: "", occurrences: (occ || []).map(function (o, i) {
+            return Object.assign({ id: id * 100 + i, at: ago(lastMin + i * 7), level: level, message: message, request_id: i ? demoRid(id * 31 + i) : rid, trace_id: "", job_id: null, attempt: null, flow: "", model: "", record: "", actor: "", status: null }, o);
+          }) });
+      }
+      g("flow", "whatsapp_to_lead", "error", "validation_failed", "flow whatsapp_to_lead: Nomor WhatsApp wajib diisi", 3, 600, 12,
+        [{ flow: "whatsapp_to_lead", job_id: 1287, actor: "flow:whatsapp_to_lead" }, { flow: "whatsapp_to_lead", job_id: 1281, actor: "flow:whatsapp_to_lead" }, { flow: "whatsapp_to_lead", job_id: 1270, actor: "flow:whatsapp_to_lead" }]);
+      db.jobs.filter(function (j) { return j.state === "discarded" || j.state === "retryable"; }).forEach(function (j, i) {
+        g("job", j.kind, j.state === "discarded" ? "error" : "warn", "", j.error || "job failed", j.attempt || 1, 300 + i * 30, 40 + i * 5, [{ job_id: j.id, attempt: j.attempt || 1, request_id: j.request_id || demoRid(j.id + 5) }]);
+      });
+      g("http", "POST /api/v1/r/{model}/{name}/{verb}", "error", "internal", "database: connection reset by peer", 1, 1440, 1440,
+        [{ status: 500, model: "sales_invoice", actor: "kasir@kopisenja.id" }]);
+      out[out.length - 1].state = "resolved"; out[out.length - 1].resolved_at = ago(1300); out[out.length - 1].resolved_by = "ceo@saga.co.id";
+      return out;
+    })();
+    function errPublic(g, full) { var c = clone(g); if (!full) delete c.occurrences; return c; }
+    function openErrors() { var o = { http: 0, flow: 0, job: 0 }; errGroups.forEach(function (g) { if (g.state === "open") o[g.source]++; }); return o; }
+    function syncObservability() {
+      var caps = (db.status.capabilities = db.status.capabilities || {}), o = openErrors();
+      caps.observability = Object.assign({}, caps.observability || {}, { ok: true, log_level: (caps.observability || {}).log_level || "info", metrics: false,
+        otlp: { enabled: false, traces: false, metrics: false }, errors_open: o.http + o.flow + o.job });
+    }
+    syncObservability();
+    var ERRORS_FORBIDDEN = "Log galat hanya bisa dibuka pemilik usaha.";
+    var demoErrors = {
+      list: function (q) {
+        q = q || {};
+        if (db.role !== "owner") return fail(403, "forbidden", ERRORS_FORBIDDEN);
+        var text = String(q.q || "").toLowerCase();
+        var rows = errGroups.filter(function (g) {
+          return (!q.source || g.source === q.source) && (!q.state || g.state === q.state) && (!q.level || g.level === q.level) &&
+            (!text || (g.message + " " + g.kind + " " + g.code).toLowerCase().indexOf(text) >= 0) &&
+            (!q.request_id || g.occurrences.some(function (o) { return o.request_id === q.request_id; }));
+        }).sort(function (a, b) { return a.last_seen < b.last_seen ? 1 : -1; });
+        return reply({ data: rows.slice(0, q.limit || 50).map(function (g) { return errPublic(g); }), open: openErrors() });
+      },
+      get: function (id) {
+        if (db.role !== "owner") return fail(403, "forbidden", ERRORS_FORBIDDEN);
+        var g = errGroups.filter(function (x) { return String(x.id) === String(id); })[0];
+        return g ? reply(errPublic(g, true)) : fail(404, "not_found", "error group not found");
+      },
+      resolve: function (id, resolved) {
+        if (db.role !== "owner") return fail(403, "forbidden", ERRORS_FORBIDDEN);
+        var g = errGroups.filter(function (x) { return String(x.id) === String(id); })[0];
+        if (!g) return fail(404, "not_found", "error group not found");
+        g.state = resolved ? "resolved" : "open"; g.resolved_at = resolved ? nowIso() : null; g.resolved_by = resolved ? me().user.email : "";
+        audit(me().user.email, resolved ? "error.resolved" : "error.reopened", "error/" + id, resolved ? "galat ditandai selesai" : "galat dibuka lagi", "kopi-senja");
+        syncObservability();
+        return reply(errPublic(g, true));
+      }
+    };
+    var demoJobs = {
+      page: function (q) {
+        q = q || {};
+        if (q.state && JOB_STATES.indexOf(q.state) < 0) return fail(400, "bad_filter", "state must be one of " + JOB_STATES.join(", "));
+        var text = String(q.q || "").toLowerCase(), limit = Math.min(+q.limit || 50, 500);
+        var rows = db.jobs.filter(function (j) {
+          return (!q.state || j.state === q.state) && (!q.kind || j.kind === q.kind) && (!q.queue || j.queue === q.queue) && (!q.request_id || j.request_id === q.request_id) &&
+            (!q.before || j.id < +q.before) && (!text || (String(j.id) + " " + j.kind + " " + (j.error || "")).toLowerCase().indexOf(text) >= 0);
+        }).sort(function (a, b) { return b.id - a.id; });
+        var out = { data: rows.slice(0, limit).map(function (j) { var c = clone(j); delete c.errors; return c; }), next: rows.length > limit ? rows[limit - 1].id : null };
+        if (q.facets) {
+          var counts = {}, kinds = [], queues = [];
+          JOB_STATES.forEach(function (s) { counts[s] = 0; });
+          db.jobs.forEach(function (j) { counts[j.state] = (counts[j.state] || 0) + 1; if (kinds.indexOf(j.kind) < 0) kinds.push(j.kind); if (queues.indexOf(j.queue) < 0) queues.push(j.queue); });
+          out.counts = counts; out.kinds = kinds.sort(); out.queues = queues.sort();
+        }
+        return reply(out);
+      },
+      get: function (id) {
+        var j = db.jobs.filter(function (x) { return String(x.id) === String(id); })[0];
+        if (!j) return fail(404, "not_found", "job not found");
+        var c = clone(j); c.errors = c.errors || []; return reply(c);
+      },
+      replay: function (id) {
+        if (db.role !== "owner") return fail(403, "forbidden", "Tugas yang gagal hanya bisa diulang oleh pemilik atau peran yang diberi izin connector_auth");
+        var j = db.jobs.filter(function (x) { return String(x.id) === String(id); })[0];
+        if (!j) return fail(404, "not_found", "job not found");
+        if (j.state !== "discarded") return fail(409, "job_not_dead", "Hanya tugas yang gagal permanen (dead letter) yang bisa diulang");
+        var dup = db.jobs.filter(function (x) { return x.replay_of === j.id; })[0];
+        if (dup) return reply({ id: dup.id, replay_of: j.id });
+        var nid = Math.max.apply(null, db.jobs.map(function (x) { return x.id; })) + 1, args = Object.assign({}, j.args, { replay_of: j.id });
+        db.jobs.unshift({ id: nid, kind: j.kind, queue: j.queue, state: "available", attempt: 0, max_attempts: j.max_attempts, created_at: nowIso(), scheduled_at: nowIso(),
+          attempted_at: null, finished_at: null, error: null, errors: [], org: j.org, args: args, result: null, request_id: demoRid(nid), replay_of: j.id });
+        audit(me().user.email, "job.replay", "job/" + j.id, "job " + j.id + " diulang sebagai job " + nid, j.org);
+        emit("job", { id: nid, kind: j.kind, state: "available" });
+        return reply({ id: nid, replay_of: j.id });
+      }
+    };
+
     function fileList() { return Object.keys(db.files).sort().map(function (k) { var f = db.files[k], o = { path: f.path, kind: f.kind, layer: f.layer, lines: f.lines, sha: f.sha }; if (f.app) o.app = f.app; return o; }); }
     function prefixMatch(kind, q) { return !q || kind === q || kind.indexOf(q + ".") === 0 || kind.indexOf(q) === 0; }
 
@@ -671,6 +775,8 @@
       meta: function () { var m = clone(db.meta), u = me().user; m.user = { email: u.email, name: u.full_name, roles: u.roles }; return reply(m); },
       status: function () { var s = db.status; s.uptime_s = Math.round(seed.status.uptime_s + (Date.now() - started) / 1000); return reply(s); },
       jobs: function (q) { return reply({ data: db.jobs.filter(function (j) { return !q.state || j.state === q.state; }) }); },
+      jobsPage: demoJobs.page, job: demoJobs.get, replayJob: demoJobs.replay,
+      errors: demoErrors.list, errorGroup: demoErrors.get, resolveError: demoErrors.resolve,
       audit: function (q) {
         if (q.org && ["kopi-senja", "cv-maju-jaya"].indexOf(q.org) < 0) return fail(403, "forbidden", "you are not a member of " + q.org);
         return reply({ data: db.audit.filter(function (a) { return prefixMatch(a.kind, q.kind) && (!q.actor || a.actor === q.actor) && (!q.org || a.org === q.org); }).slice(0, q.limit || 50) });
@@ -1077,6 +1183,20 @@
       disconnectConnectorOAuth: pick(function (name) { return http("DELETE", "/api/v1/connectors/" + encodeURIComponent(name) + "/oauth"); },
         function (name) { return demo.disconnectConnectorOAuth(name); }),
       jobs: pick(function (state) { return get("/api/v1/system/jobs" + qs({ state: state, limit: 200 })).then(list); }, function (state) { return demo.jobs({ state: state }).then(list); }),
+      /** The job monitor (contract 0131 §2). q: {state, kind, queue, request_id, q, before, since, limit, facets: 1}
+       *  → {data, next, counts?, kinds?, queues?}. */
+      jobsPage: pick(function (q) { return get("/api/v1/system/jobs" + qs(q)); }, function (q) { return demo.jobsPage(q); }),
+      /** GET /api/v1/system/jobs/{id} → the job with errors (every attempt, redacted). */
+      job: pick(function (id) { return get("/api/v1/system/jobs/" + encodeURIComponent(id)); }, function (id) { return demo.job(id); }),
+      /** POST /api/v1/system/jobs/{id}/replay → {id, replay_of}; only a discarded job (409 job_not_dead), owner or connector_auth. */
+      replayJob: pick(function (id) { return post("/api/v1/system/jobs/" + encodeURIComponent(id) + "/replay"); }, function (id) { return demo.replayJob(id); }),
+      /** The error log (contract 0131 §1), owner only. q: {source, state, level, q, request_id, limit} → {data: [group], open: {http, flow, job}}. */
+      errors: pick(function (q) { return get("/api/v1/system/errors" + qs(q)); }, function (q) { return demo.errors(q); }),
+      /** GET /api/v1/system/errors/{id} → the group with its newest occurrences. */
+      errorGroup: pick(function (id) { return get("/api/v1/system/errors/" + encodeURIComponent(id)); }, function (id) { return demo.errorGroup(id); }),
+      /** POST /api/v1/system/errors/{id}/resolve or /reopen → the group. */
+      resolveError: pick(function (id, resolved) { return post("/api/v1/system/errors/" + encodeURIComponent(id) + (resolved ? "/resolve" : "/reopen")); },
+        function (id, resolved) { return demo.resolveError(id, resolved); }),
       /** q: {limit, kind (prefix), actor, org} */
       audit: pick(function (q) { return get("/api/v1/system/audit" + qs(q || { limit: 50 })).then(list); }, function (q) { return demo.audit(q || {}).then(list); }),
 

@@ -219,6 +219,14 @@
   .cn-count:hover { background: var(--soft); }
   .cn-count.on { background: var(--selected); border-color: var(--selected-ink); }
   .cn-count:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  /* error log and job monitor (contract 0131) */
+  .cn-searchbox { display: flex; align-items: flex-end; gap: 8px; margin-bottom: 16px; max-width: 640px; }
+  .cn-searchbox > :first-child { flex: 1 1 auto; min-width: 0; }
+  .cn-more { display: flex; justify-content: center; margin-top: 16px; }
+  .cn-err-msg { margin: 0 0 12px; padding: 12px; border-radius: var(--r-md); background: var(--soft); color: var(--ink); font: 13px/20px var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .cn-attempts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+  .cn-attempts li { border-left: 2px solid var(--bad); padding-left: 12px; }
+  .cn-attempts p { margin: 4px 0 0; overflow-wrap: anywhere; }
 
   /* model views, flows, capabilities */
   .cn-form-prev { display: flex; flex-direction: column; gap: 16px; }

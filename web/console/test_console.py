@@ -41,7 +41,8 @@ REACT = {"react.production.min.js": os.path.join(args.react_dir, "react.producti
          "react-dom.production.min.js": os.path.join(args.react_dir, "react-dom.production.min.js")}
 ROUTES = ["ringkasan", "system", "system/source", "connectors", "webhooks", "webhooks/wh_3b1f0a9c2d4e", "webhooks/site.data_harian", "webhooks/site.laporan_harian", "mappings", "mappings/hubspot_deal", "orgs", "orgs/cv-maju-jaya", "sso", "apps", "apps/model/deal", "apps/model/deal/views",
           "apps/model/deal/rules", "apps/model/lead/caps", "apps/model/sales_invoice/source", "apps/model/customer", "apps/model/customer/views", "apps/model/customer/source", "apps/dashboard/crm_overview", "apps/flow/whatsapp_to_lead",
-          "apps/app/crm", "processes", "catalogue", "packages", "processes/lead_to_cash", "processes/quote_to_cash", "appearance", "changesets", "changesets/cs_ai7k2p9q", "changesets/cs_sy9q4w2e", "changesets/cs_tm3x8a1b", "changesets/cs_ai2r7d4n", "changesets/cs_ai5ig3wq", "audit", "sampah"]
+          "apps/app/crm", "processes", "catalogue", "packages", "processes/lead_to_cash", "processes/quote_to_cash", "appearance", "changesets", "changesets/cs_ai7k2p9q", "changesets/cs_sy9q4w2e", "changesets/cs_tm3x8a1b", "changesets/cs_ai2r7d4n", "changesets/cs_ai5ig3wq", "audit", "sampah",
+          "jobs", "jobs/1284", "errors", "errors/1"]
 failures, notes = [], []
 
 
@@ -502,6 +503,70 @@ with sync_playwright() as pw:
         fail("webhooks: Buat webhook offered to a sales manager")
     if errs:
         fail(f"webhooks non-owner: console errors {errs[:3]}")
+    ctx.close()
+
+    # 1e. Log galat and Monitor job (contract 0131): open groups by source, a group's occurrences link to their job,
+    #     Tandai selesai; the monitor filters by state, a dead-lettered job is replayed after a confirmation; a
+    #     non-owner gets the owner-only notice on the error log; at both widths
+    for width in (1440, 390):
+        ctx, page, errs = new_page(browser, width, "light")
+        page.goto(BASE + "?demo=1#/errors")
+        page.wait_for_function("document.querySelector('.cn-main') && document.querySelector('.cn-main').innerText.includes('Nomor WhatsApp wajib diisi')", timeout=15000)
+        txt = page.locator(".cn-main").inner_text()
+        if "Nomor WhatsApp wajib diisi" not in txt or "connection reset" in txt:
+            fail(f"{width} errors: open list {txt[:300]!r}")
+        page.locator(".rk-table tbody tr", has_text="Nomor WhatsApp wajib diisi").first.click()
+        page.wait_for_selector(".rk-drawer .rk-table tbody tr", timeout=5000)
+        if "whatsapp_to_lead" not in page.locator(".rk-drawer").inner_text():
+            fail(f"{width} errors: drawer {page.locator('.rk-drawer').inner_text()[:200]!r}")
+        page.locator(".rk-drawer").get_by_role("button", name="Tandai selesai").click()
+        page.wait_for_selector(".rk-drawer button:has-text('Buka lagi')", timeout=5000)
+        ov = page.evaluate(OVERFLOW_JS)
+        if ov["doc"] > ov["W"] + 1 or ov["out"]:
+            fail(f"{width} errors drawer: overflow {ov}")
+        page.get_by_role("button", name="Tutup").first.click()
+        page.wait_for_function("!document.querySelector('.cn-main').innerText.includes('Nomor WhatsApp wajib diisi')", timeout=5000)
+        # a request id typed in the search finds its group
+        g = page.evaluate("RangkaConsole.api.errors({state: 'open'}).then(r => r.data[r.data.length - 1])")
+        rid = g["last_request_id"]
+        page.get_by_label("Cari pesan, flow, rute atau request id").fill(rid)
+        page.get_by_role("search").get_by_role("button", name="Cari").click()
+        page.wait_for_selector(".cn-note:has-text('request id')", timeout=5000)
+        page.wait_for_function("(m) => { const rows = [...document.querySelectorAll('.cn-main .rk-table tbody tr')]; return rows.length === 1 && rows[0].innerText.includes(m); }", arg=g["message"][:30], timeout=5000)
+        if args.shots:
+            page.screenshot(path=os.path.join(args.shots, f"errors-{width}.png"))
+        # the monitor: filter by Dibuang, open the dead-lettered job, replay it
+        page.goto(BASE + "?demo=1#/jobs")
+        page.wait_for_selector(".cn-count", timeout=15000)
+        page.locator(".cn-count", has_text="Dibuang").first.click()
+        page.wait_for_function("document.querySelectorAll('.rk-table tbody tr').length === 1", timeout=5000)
+        page.locator(".rk-table tbody tr").first.click()
+        page.wait_for_selector(".rk-drawer .rk-alert:has-text('dead letter')", timeout=5000)
+        page.locator(".rk-drawer").get_by_role("button", name="Ulangi job").click()
+        page.get_by_role("alertdialog").get_by_role("button", name="Ulangi").click()
+        try:
+            page.wait_for_function("location.hash === '#/jobs/1291' && document.querySelector('.rk-drawer').innerText.includes('Job #1284')", timeout=5000)
+        except Exception:
+            fail(f"{width} jobs: replay did not open the new job ({page.url})")
+        ov = page.evaluate(OVERFLOW_JS)
+        if ov["doc"] > ov["W"] + 1 or ov["out"]:
+            fail(f"{width} jobs drawer: overflow {ov}")
+        r = page.evaluate("RangkaConsole.api.replayJob(1285).then(() => 'ok', e => e.status + ' ' + e.code)")
+        if r != "409 job_not_dead":
+            fail(f"{width} jobs: replaying a retryable job gave {r}")
+        if args.shots:
+            page.screenshot(path=os.path.join(args.shots, f"jobs-{width}.png"))
+        if errs:
+            fail(f"{width} errors/jobs: console errors {errs[:3]}")
+        ctx.close()
+    ctx, page, errs = new_page(browser, 1440, "light")  # the error log is the owner's
+    page.goto(BASE + "?demo=1#/errors")
+    page.wait_for_selector(".cn-count", timeout=15000)
+    page.locator(".cn-demo-note .rk-seg button", has_text="Manajer sales").click()
+    page.locator(".cn-main").get_by_role("button", name="Muat ulang").click()
+    page.wait_for_selector(".rk-alert:has-text('Hanya pemilik usaha')", timeout=5000)
+    if errs:
+        fail(f"errors non-owner: console errors {errs[:3]}")
     ctx.close()
 
     # 2. no ?demo=1: the static server has no kernel, so the adapter falls back to demo

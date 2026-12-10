@@ -219,6 +219,8 @@
   var SCREENS = [
     { id: "ringkasan", label: "Ringkasan", icon: "dashboard", group: "Ikhtisar" },
     { id: "system", label: "Kapabilitas sistem", icon: "settings", group: "Lapis 0–2 · Kernel dan sistem" },
+    { id: "jobs", label: "Monitor job", icon: "time", group: "Lapis 0–2 · Kernel dan sistem" },
+    { id: "errors", label: "Log galat", icon: "warning", group: "Lapis 0–2 · Kernel dan sistem" },
     { id: "connectors", label: "Konektor", icon: "plug", group: "Lapis 3 · Integrasi" },
     { id: "webhooks", label: "Webhook keluar", icon: "send", group: "Lapis 3 · Integrasi" },
     { id: "orgs", label: "Organisasi & member", icon: "building", group: "Lapis 4 · Organisasi" },
@@ -237,7 +239,7 @@
   var SUB_SCREENS = { mappings: { id: "mappings", label: "Pemetaan data", icon: "switch", group: "Lapis 3 · Integrasi", parent: "connectors" } };
   function screenOf(id) { return SUB_SCREENS[id] || SCREENS.filter(function (s) { return s.id === id; })[0] || SCREENS[0]; }
   function parseRoute() {
-    var p = (location.hash || "#/ringkasan").replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+    var p = (location.hash || "#/ringkasan").split("?")[0].replace(/^#\/?/, "").split("/").map(decodeURIComponent); // ?query is read by the screen
     return { screen: p[0] || "ringkasan", parts: p.slice(1) };
   }
 
@@ -355,7 +357,8 @@
             }))))), 1),
         h(R.Card, { className: "cn-span2", title: h("span", { className: "cn-cap-title", id: "cap-queue" }, "Antrean", queue.driver ? mono(queue.driver) : null), extra: head("queue") },
           h(R.Descriptions, { column: 4, items: [["Worker", num(queue.busy_workers) + " sibuk / " + num(queue.workers)], ["Coba ulang", num(queue.retries) + "×"], ["Dead letter", queue.dead_letter_after || "—"], ["Selesai", num((queue.counts || {}).completed)]] }),
-          h(JobsTable, { counts: queue.counts || {}, csRev: ctx.csRev, live: ctx.live })),
+          h(JobsTable, { counts: queue.counts || {}, csRev: ctx.csRev, live: ctx.live }),
+          h("div", { className: "cn-more" }, h(R.Button, { size: "sm", icon: "time", onClick: function () { ctx.nav("/jobs"); } }, "Buka monitor job"))),
         h(R.Card, { className: "cn-span2", title: h("span", { className: "cn-cap-title", id: "cap-scheduler" }, "Penjadwal", sch.driver ? mono(sch.driver) : null), extra: head("scheduler") },
           h(R.Descriptions, { column: 3, items: [["Zona waktu", sch.timezone || (sysrk.scheduler || {}).timezone || "—"], ["Leader", sch.leader === false ? "Bukan node ini" : "Node ini"], ["Jadwal", num((sch.schedules || []).length)]] }),
           h("div", { className: "cn-sub" }, h(R.Table, { card: false, searchPlaceholder: "Cari jadwal…", rows: (sch.schedules || []).map(function (x) { return Object.assign({ id: x.name }, x); }), emptyText: "Tidak ada jadwal",
@@ -378,7 +381,9 @@
         capCard("files", "Berkas", [["Lokasi", (caps.files || {}).path ? mono(caps.files.path) : (caps.files || {}).bucket || "—"], ["Objek", num((caps.files || {}).objects)], ["Terpakai", num((caps.files || {}).used_mb) + " MB"], ["Unggah maks", num((caps.files || {}).max_upload_mb) + " MB"]], null, 1),
         capCard("search", "Pencarian", [["Dokumen", num((caps.search || {}).documents)], ["Vektor", (caps.search || {}).vectors ? "pgvector aktif" : "Mati"]]),
         capCard("secrets", "Rahasia", [["Sumber ${VAR}", (caps.secrets || {}).driver || (sysrk.secrets || {}).driver || "—"], ["Belum diisi", ((caps.secrets || {}).missing || []).length ? h("span", { className: "cn-chips" }, caps.secrets.missing.map(function (x) { return h("span", { key: x, className: "cn-chip" }, mono(x)); })) : "Tidak ada"]], null, 1),
-        capCard("audit", "Audit dan observabilitas", [["Retensi", num((caps.audit || {}).retention_days) + " hari"], ["Entri", num((caps.audit || {}).entries)], ["Log level", ((caps.observability || {}).log_level) || "—"], ["Metrik", (caps.observability || {}).metrics ? "Aktif" : "Mati"]]));
+        capCard("audit", "Audit dan observabilitas", [["Retensi", num((caps.audit || {}).retention_days) + " hari"], ["Entri", num((caps.audit || {}).entries)], ["Log level", ((caps.observability || {}).log_level) || "—"],
+          ["Metrik Prometheus", (caps.observability || {}).metrics ? "Aktif di /metrics" : "Mati"], ["Ekspor OTLP", ((caps.observability || {}).otlp || {}).enabled ? "Aktif" : "Mati"],
+          ["Galat terbuka", (caps.observability || {}).errors_open != null ? h(R.Button, { size: "sm", variant: "quiet", onClick: function () { ctx.nav("/errors"); } }, num(caps.observability.errors_open)) : "—"]]));
     return h(React.Fragment, null,
       h(R.PageHeader, { title: "Kapabilitas sistem", breadcrumb: ["Rangka Console", "Lapis 0–2", "Kapabilitas sistem"], onNavigate: function () {},
         subtitle: "Driver dari system.rk dan kesehatannya saat ini",
@@ -2053,6 +2058,166 @@
             { key: "target", label: "Target", render: function (v) { return mono(v); } },
             { key: "summary", label: "Ringkasan", render: function (v) { return h("span", { className: "cn-wrap" }, v); } }] })));
   }
+  /* ================================================================ Log galat (contract 0131 §1) */
+  var ERR_SOURCE = { http: ["bad", "Permintaan"], flow: ["warn", "Flow"], job: ["info", "Job"] };
+  var ERR_LEVEL = { error: ["bad", "Galat"], warn: ["warn", "Peringatan"] };
+  function errSourceLoz(s) { var x = ERR_SOURCE[s] || ["default", s]; return h(R.Lozenge, { tone: x[0] }, x[1]); }
+  function errStateLoz(s) { return s === "resolved" ? h(R.Lozenge, { tone: "ok" }, "Selesai") : h(R.Lozenge, { tone: "bad", bold: true }, "Terbuka"); }
+  function errLevelLoz(l) { var x = ERR_LEVEL[l] || ["default", l]; return h(R.Lozenge, { tone: x[0] }, x[1]); }
+  /** A search box that asks the kernel (Enter or the button), not a filter over the rows already loaded. */
+  function SearchBox(p) {
+    var vs = useState(p.value || ""), v = vs[0], setV = vs[1];
+    return h("form", { className: "cn-searchbox", role: "search", onSubmit: function (e) { e.preventDefault(); p.onSearch(v.trim()); } },
+      h(R.Field, { label: p.label, type: "search", value: v, placeholder: p.placeholder, onChange: function (e) { setV(e.target.value); if (!e.target.value) p.onSearch(""); } }),
+      h(R.Button, { type: "submit", icon: "search" }, "Cari"));
+  }
+  function readQuery() { var q = {}; (location.hash.split("?")[1] || "").split("&").forEach(function (kv) { var p = kv.split("="); if (p[0]) q[decodeURIComponent(p[0])] = decodeURIComponent(p[1] || ""); }); return q; }
+  function ErrorsScreen(ctx) {
+    var init = readQuery();
+    var fs = useState({ state: ["open"] }), f = fs[0], setF = fs[1], qs = useState(init.request_id || ""), text = qs[0], setText = qs[1];
+    function one(k) { return (f[k] || []).length === 1 ? f[k][0] : undefined; }
+    var rid = /^[A-Za-z0-9._:-]{8,128}$/.test(text) && !/\s/.test(text) && /\d/.test(text) ? text : "";
+    var q = { source: one("source"), state: one("state"), level: one("level"), q: rid ? undefined : text || undefined, request_id: rid || undefined, limit: 200 };
+    var list = useLoad(function () { return api.errors(q); }, [ctx.csRev, q.source, q.state, q.level, q.q, q.request_id]);
+    var open = ctx.route.parts[0] || null;
+    var data = list.data || {}, groups = data.data || [], counts = data.open || {};
+    var filters = h(R.FilterBar, { key: "fb", search: false, value: f, onChange: setF, filters: [
+      { key: "state", label: "Status", options: [{ value: "open", label: "Terbuka", tone: "bad" }, { value: "resolved", label: "Selesai", tone: "ok" }] },
+      { key: "source", label: "Sumber", options: Object.keys(ERR_SOURCE).map(function (k) { return { value: k, label: ERR_SOURCE[k][1], count: counts[k] }; }) },
+      { key: "level", label: "Tingkat", options: [{ value: "error", label: "Galat" }, { value: "warn", label: "Peringatan" }] }] });
+    var head = h(R.PageHeader, { title: "Log galat", breadcrumb: ["Rangka Console", "Lapis 0–2", "Log galat"], onNavigate: function () {},
+      subtitle: "Permintaan yang gagal, flow yang gagal jalan dan job yang gagal, dikelompokkan per penyebab. Rahasia dan alamat email disamarkan sebelum disimpan.",
+      extra: [h(R.Button, { key: "r", icon: "refresh", onClick: list.reload }, "Muat ulang")] });
+    var body;
+    if (list.error && list.error.status === 403) body = h(R.Alert, { tone: "warn", title: "Hanya pemilik usaha" }, "Log galat bisa memuat isi data usaha, jadi hanya pemilik usaha yang bisa membukanya.");
+    else if (list.error) body = h(ErrorBox, { error: list.error, onRetry: list.reload });
+    else body = h(React.Fragment, null,
+      h("div", { className: "cn-counts", role: "list", "aria-label": "Galat terbuka per sumber" }, Object.keys(ERR_SOURCE).map(function (k) {
+        var on = one("source") === k;
+        return h("button", { key: k, type: "button", role: "listitem", "aria-pressed": on, className: cx("cn-count", on && "on"), onClick: function () { setF(Object.assign({}, f, { source: on ? [] : [k], state: ["open"] })); } },
+          h("b", null, num(counts[k] || 0)), h("span", null, ERR_SOURCE[k][1] + " terbuka"));
+      })),
+      h(SearchBox, { label: "Cari pesan, flow, rute atau request id", placeholder: "Contoh: stok kurang, kirim_tagihan, 7f3c9a…", value: text, onSearch: setText }),
+      rid ? h("p", { className: "cn-note", role: "status" }, "Menampilkan galat dengan request id ", mono(rid), ".") : null,
+      h(R.Table, { key: "eg" + groups.length + JSON.stringify(f) + text, card: false, loading: list.loading && !list.data, loadingRows: 6, filters: filters, searchPlaceholder: "Saring di hasil…",
+        emptyText: (f.state || [])[0] === "open" && !text ? "Tidak ada galat terbuka. Semua berjalan normal." : "Tidak ada galat dengan filter ini",
+        rows: groups.map(function (g) { return Object.assign({}, g, { id: String(g.id) }); }), onOpen: function (r) { ctx.nav("/errors/" + r.id); },
+        columns: [{ key: "message", label: "Galat", render: function (v, r) { return h("span", { className: "cn-cell-title" }, h("b", { className: "cn-wrap" }, v), h("small", null, mono(r.kind || "—"), r.code ? " · " + r.code : "")); } },
+          { key: "source", label: "Sumber", render: function (v) { return errSourceLoz(v); } },
+          { key: "count", label: "Kejadian", numeric: true, render: function (v) { return num(v); } },
+          { key: "last_seen", label: "Terakhir", render: function (v, r) { return h("span", { className: "cn-cell-title" }, h("b", { className: "cn-nowrap", title: dt(v) }, rel(v)), h("small", null, "pertama " + rel(r.first_seen))); } },
+          { key: "state", label: "Status", render: function (v, r) { return h("span", { className: "cn-chips" }, errStateLoz(v), r.level === "warn" ? errLevelLoz("warn") : null); } }] }));
+    return h(React.Fragment, null, head, h("div", { className: "rk-shell-content" }, body),
+      open ? h(ErrorDetail, { key: open, ctx: ctx, id: open, onClose: function () { ctx.nav("/errors"); }, onChanged: list.reload }) : null);
+  }
+  function ErrorDetail(p) {
+    var ctx = p.ctx, g = useLoad(function () { return api.errorGroup(p.id); }, [p.id]);
+    var bs = useState(false), busy = bs[0], setBusy = bs[1];
+    function setResolved(on) {
+      setBusy(true);
+      api.resolveError(p.id, on).then(function () { setBusy(false); ctx.toast("ok", on ? "Ditandai selesai" : "Dibuka lagi", on ? "Galat ini terbuka lagi sendiri kalau terjadi lagi." : ""); g.reload(); p.onChanged(); },
+        function (e) { setBusy(false); ctx.toast("bad", e.status === 403 ? "Tidak ada akses" : "Tidak berhasil", e.message); });
+    }
+    var d = g.data;
+    var content = g.error ? h(R.DrawerSection, null, h(ErrorBox, { error: g.error, onRetry: g.reload })) : !d ? h(R.DrawerSection, null, h(Loading)) : h(React.Fragment, null,
+      h(R.DrawerSection, { title: "Ringkasan" },
+        h("p", { className: "cn-err-msg" }, d.message),
+        h(R.Descriptions, { column: 2, items: [["Sumber", errSourceLoz(d.source)], [d.source === "http" ? "Rute" : d.source === "flow" ? "Flow" : "Jenis job", mono(d.kind || "—")],
+          ["Kode", d.code ? mono(d.code) : "—"], ["Tingkat", errLevelLoz(d.level)], ["Kejadian", num(d.count)], ["Pertama", dt(d.first_seen)], ["Terakhir", dt(d.last_seen) + " · " + rel(d.last_seen)],
+          ["Request id terakhir", d.last_request_id ? mono(d.last_request_id) : "—"], ["Status", d.state === "resolved" ? h("span", null, errStateLoz("resolved"), " oleh " + (d.resolved_by || "—") + ", " + rel(d.resolved_at)) : errStateLoz("open")]] }),
+        h("div", { className: "cn-hook-acts", style: { marginTop: "12px" } },
+          d.state === "open" ? h(R.Button, { size: "sm", variant: "primary", icon: "check", disabled: busy, onClick: function () { setResolved(true); } }, "Tandai selesai")
+            : h(R.Button, { size: "sm", disabled: busy, onClick: function () { setResolved(false); } }, "Buka lagi"),
+          d.source === "flow" && (ctx.meta.flows || {})[d.kind] ? h(R.Button, { size: "sm", variant: "quiet", icon: "time", onClick: function () { ctx.nav("/apps/flow/" + d.kind); } }, "Lihat flow") : null),
+        h("p", { className: "cn-note" }, "Cari request id ini di log kernel (field request_id) untuk melihat baris log lengkapnya. Jumlah kejadian tetap naik meski satu menit sudah tercatat 10 kali; yang disimpan per kelompok hanya 100 kejadian terbaru selama 30 hari.")),
+      h(R.DrawerSection, { title: "Kejadian terbaru" },
+        (d.occurrences || []).length ? h(R.Table, { card: false, searchPlaceholder: "Cari kejadian…", rows: d.occurrences.map(function (o) { return Object.assign({}, o, { id: String(o.id) }); }),
+          onOpen: function (r) { if (r.job_id) ctx.nav("/jobs/" + r.job_id); },
+          columns: [{ key: "at", label: "Waktu", render: function (v) { return h("span", { className: "cn-cell-title" }, h("b", { className: "cn-nowrap" }, dt(v)), h("small", null, rel(v))); } },
+            { key: "request_id", label: "Request id", render: function (v) { return v ? mono(v) : "—"; } },
+            { key: "job_id", label: "Job", render: function (v, r) { return v ? h("span", { className: "cn-cell-title" }, h("b", null, "#" + v), h("small", null, r.attempt ? "percobaan " + r.attempt : "buka job")) : r.status ? mono(String(r.status)) : "—"; } },
+            { key: "record", label: "Data", render: function (v, r) { return v ? h("span", { className: "cn-cell-title" }, h("b", null, mono(v)), h("small", null, r.model)) : "—"; } },
+            { key: "actor", label: "Pelaku", render: function (v) { return v || "—"; } },
+            { key: "message", label: "Pesan", render: function (v) { return h("span", { className: "cn-err" }, v); } }] })
+          : h("p", { className: "cn-empty-line" }, "Kejadian lama sudah dibersihkan (disimpan 30 hari).")));
+    return h(R.Drawer, { title: d ? (ERR_SOURCE[d.source] || [0, d.source])[1] + " · " + (d.kind || "galat") : "Galat", subtitle: d ? num(d.count) + " kejadian" : null, icon: "warning", wide: true, onClose: p.onClose,
+      headerActions: d ? errStateLoz(d.state) : null }, content);
+  }
+
+  /* ================================================================ Monitor job (contract 0131 §2) */
+  function JobsScreen(ctx) {
+    var init = readQuery();
+    var fs = useState({}), f = fs[0], setF = fs[1], ts = useState(""), text = ts[0], setText = ts[1];
+    var ps = useState([]), pages = ps[0], setPages = ps[1]; // the "before" cursors of the pages loaded after the first
+    function one(k) { return (f[k] || []).length === 1 ? f[k][0] : undefined; }
+    var base = { state: one("state"), kind: one("kind"), queue: one("queue"), q: text || undefined, request_id: init.request_id || undefined, limit: 50 };
+    var key = JSON.stringify(base);
+    var first = useLoad(function () { return api.jobsPage(Object.assign({ facets: 1 }, base)); }, [key, ctx.csRev, Math.floor(ctx.live.length / 3)]);
+    var more = useLoad(function () {
+      return Promise.all(pages.map(function (b) { return api.jobsPage(Object.assign({}, base, { before: b })); }));
+    }, [key, pages.join(",")]);
+    useEffect(function () { setPages([]); }, [key]);
+    var d = first.data || {}, counts = d.counts || {};
+    var rows = (d.data || []).concat.apply(d.data || [], (more.data || []).map(function (x) { return x.data || []; }));
+    var next = pages.length ? ((more.data || [])[pages.length - 1] || {}).next : d.next;
+    var open = ctx.route.parts[0] || null;
+    var filters = h(R.FilterBar, { key: "fb", search: false, value: f, onChange: setF, filters: [
+      { key: "state", label: "Status", options: Object.keys(JOB_STATE).filter(function (k) { return counts[k] != null; }).map(function (k) { return { value: k, label: JOB_STATE[k][1], tone: JOB_STATE[k][0] === "default" ? undefined : JOB_STATE[k][0], count: counts[k] }; }) },
+      { key: "kind", label: "Jenis", options: (d.kinds || []).map(function (k) { return { value: k, label: k }; }) },
+      { key: "queue", label: "Antrean", options: (d.queues || []).map(function (k) { return { value: k, label: k }; }) }] });
+    var head = h(R.PageHeader, { title: "Monitor job", breadcrumb: ["Rangka Console", "Lapis 0–2", "Monitor job"], onNavigate: function () {},
+      subtitle: "Setiap job di antrean: statusnya, percobaannya, galatnya, dan request yang membuatnya. Job yang dibuang (dead letter) bisa diulang.",
+      extra: [h(R.Button, { key: "r", icon: "refresh", onClick: function () { first.reload(); more.reload(); } }, "Muat ulang")] });
+    var body = first.error ? h(ErrorBox, { error: first.error, onRetry: first.reload }) : h(React.Fragment, null,
+      init.request_id ? h(R.Alert, { tone: "info", title: "Job dari satu permintaan", actions: h(R.Button, { size: "sm", onClick: function () { ctx.nav("/jobs"); } }, "Tampilkan semua") }, "Hanya job yang dibuat request ", mono(init.request_id), ".") : null,
+      h("div", { className: "cn-counts", role: "list", "aria-label": "Jumlah job per status" }, Object.keys(JOB_STATE).filter(function (k) { return counts[k] != null; }).map(function (k) {
+        var on = one("state") === k;
+        return h("button", { key: k, type: "button", role: "listitem", "aria-pressed": on, className: cx("cn-count", on && "on"), onClick: function () { setF(Object.assign({}, f, { state: on ? [] : [k] })); } },
+          h("b", null, num(counts[k])), jobLoz(k));
+      })),
+      h(SearchBox, { label: "Cari nomor job, jenis atau galat", placeholder: "Contoh: 1287, xendit, timeout", value: text, onSearch: setText }),
+      h(R.Table, { key: "jm" + rows.length + key, card: false, loading: first.loading && !first.data, loadingRows: 8, filters: filters, searchPlaceholder: "Saring di hasil…", emptyText: "Tidak ada job dengan filter ini",
+        rows: rows.map(function (j) { return Object.assign({}, j, { id: String(j.id) }); }), onOpen: function (r) { ctx.nav("/jobs/" + r.id); },
+        columns: [{ key: "id", label: "Job", render: function (v, r) { return h("span", { className: "cn-cell-title" }, h("b", null, mono(r.kind)), h("small", null, "#" + v + " · " + (r.queue || "default") + (r.replay_of ? " · ulangan #" + r.replay_of : ""))); } },
+          { key: "state", label: "Status", render: function (v) { return jobLoz(v); } },
+          { key: "attempt", label: "Percobaan", numeric: true, render: function (v, r) { return num(v) + "/" + num(r.max_attempts); } },
+          { key: "error", label: "Galat terakhir", render: function (v) { return v ? h("span", { className: "cn-err" }, v) : h("span", { className: "cn-faint" }, "—"); } },
+          { key: "created_at", label: "Waktu", render: function (v, r) { var w = r.state === "available" || r.state === "retryable" ? r.scheduled_at : r.finished_at || v; return h("span", { className: "cn-cell-title" }, h("b", { className: "cn-nowrap", title: dt(w) }, rel(w)), h("small", null, r.state === "available" || r.state === "retryable" ? "jadwal" : r.finished_at ? "selesai" : "dibuat")); } }] }),
+      next ? h("div", { className: "cn-more" }, h(R.Button, { disabled: more.loading, onClick: function () { setPages(pages.concat([next])); } }, more.loading ? "Memuat…" : "Muat lebih banyak")) : null);
+    return h(React.Fragment, null, head, h("div", { className: "rk-shell-content" }, body),
+      open ? h(JobDetail, { key: open, ctx: ctx, id: open, onClose: function () { ctx.nav("/jobs"); }, onChanged: function () { first.reload(); more.reload(); } }) : null);
+  }
+  function JobDetail(p) {
+    var ctx = p.ctx, j = useLoad(function () { return api.job(p.id); }, [p.id, Math.floor(ctx.live.length / 3)]);
+    var bs = useState(false), busy = bs[0], setBusy = bs[1], dg = useState(false), dlg = dg[0], setDlg = dg[1];
+    var owner = ((ctx.me || {}).roles || []).indexOf("owner") >= 0;
+    function replay() {
+      setDlg(false); setBusy(true);
+      api.replayJob(p.id).then(function (r) { setBusy(false); ctx.toast("ok", "Job diulang", "Job baru #" + r.id + " sudah di antrean."); p.onChanged(); ctx.nav("/jobs/" + r.id); },
+        function (e) { setBusy(false); ctx.toast("bad", e.status === 403 ? "Tidak ada akses" : e.code === "job_not_dead" ? "Belum bisa diulang" : "Tidak berhasil", e.message); });
+    }
+    var d = j.data;
+    var content = j.error ? h(R.DrawerSection, null, h(ErrorBox, { error: j.error, onRetry: j.reload })) : !d ? h(R.DrawerSection, null, h(Loading)) : h(React.Fragment, null,
+      d.state === "discarded" ? h(R.DrawerSection, null, h(R.Alert, { tone: "bad", title: "Job ini gagal permanen (dead letter)",
+        actions: h(R.Button, { size: "sm", variant: "primary", icon: "refresh", disabled: busy || !owner, onClick: function () { setDlg(true); } }, "Ulangi job") },
+        owner ? "Perbaiki penyebabnya dulu (misalnya kunci konektor), lalu ulangi. Job lama tetap tersimpan sebagai catatan." : "Hanya pemilik atau peran yang diberi izin connector_auth yang bisa mengulang job.")) : null,
+      h(R.DrawerSection, { title: "Ringkasan" },
+        h(R.Descriptions, { column: 2, items: [["Status", jobLoz(d.state)], ["Jenis", mono(d.kind)], ["Antrean", mono(d.queue || "default")], ["Percobaan", num(d.attempt) + " dari " + num(d.max_attempts)],
+          ["Dibuat", dt(d.created_at)], ["Dijadwalkan", dt(d.scheduled_at)], ["Terakhir dicoba", dt(d.attempted_at)], ["Selesai", dt(d.finished_at)],
+          ["Request id", d.request_id ? mono(d.request_id) : "Dibuat kernel atau penjadwal"], ["Ulangan dari", d.replay_of ? h(R.Button, { size: "sm", variant: "quiet", onClick: function () { ctx.nav("/jobs/" + d.replay_of); } }, "Job #" + d.replay_of) : "—"]] }),
+        d.request_id && owner ? h("div", { className: "cn-hook-acts", style: { marginTop: "12px" } },
+          h(R.Button, { size: "sm", variant: "quiet", icon: "warning", onClick: function () { location.hash = "#/errors?request_id=" + encodeURIComponent(d.request_id); } }, "Galat dari request ini")) : null),
+      h(R.DrawerSection, { title: "Percobaan yang gagal" },
+        (d.errors || []).length ? h("ol", { className: "cn-attempts" }, d.errors.slice().reverse().map(function (e, i) {
+          return h("li", { key: i }, h("div", { className: "cn-cell-title" }, h("b", null, "Percobaan " + (e.attempt || "?")), h("small", null, e.at ? dt(e.at) + " · " + rel(e.at) : "")), h("p", { className: "cn-err" }, e.error));
+        })) : h("p", { className: "cn-empty-line" }, "Belum ada percobaan yang gagal.")),
+      h(R.DrawerSection, { title: "Argumen" }, h(CodeView, { text: JSON.stringify(d.args || {}, null, 2), label: "Argumen job " + d.id, maxHeight: "240px" })),
+      d.result != null ? h(R.DrawerSection, { title: "Hasil" }, h(CodeView, { text: JSON.stringify(d.result, null, 2), label: "Hasil job " + d.id, maxHeight: "240px" })) : null);
+    return h(R.Drawer, { title: d ? d.kind : "Job", subtitle: "Job #" + p.id, icon: "time", wide: true, onClose: p.onClose, headerActions: d ? jobLoz(d.state) : null }, content,
+      dlg ? h(R.Dialog, { variant: "confirm", icon: "refresh", title: "Ulangi job #" + p.id + "?", confirmLabel: "Ulangi", cancelLabel: "Batal", onClose: function () { setDlg(false); }, onConfirm: replay },
+        "Job baru dibuat dengan argumen yang sama. Panggilan konektor dikirim lagi dengan kunci yang berlaku sekarang, jadi pastikan pembayaran atau pesan tidak terkirim dua kali.") : null);
+  }
+
   /* ================================================================ Sampah (contract 0104) */
   /** Deleted records waiting in the restore bin, newest first. Restore and purge happen in the app, where the record's
    *  fields and the person's permissions are at hand: a row opens /app/#/sampah/<model>/<uid>. */
@@ -2180,7 +2345,8 @@
     // Ringkasan, Change set and Audit log are pinned above the layer groups
     var pinned = [], groups = [];
     SCREENS.forEach(function (s) {
-      var it = { id: s.id, label: s.label, icon: s.icon, count: s.id === "changesets" ? pending || null : null };
+      var errOpen = (capGet(status, "observability") || {}).errors_open; // contract 0131 §5
+      var it = { id: s.id, label: s.label, icon: s.icon, count: s.id === "changesets" ? pending || null : s.id === "errors" ? errOpen || null : null };
       if (PINNED.indexOf(s.id) >= 0) { pinned.push(it); return; }
       var g = groups.filter(function (x) { return x.label === s.group; })[0]; if (!g) groups.push(g = { label: s.group, items: [] });
       g.items.push(it);
@@ -2203,6 +2369,8 @@
     else if (screen === "appearance") body = h(AppearanceScreen, ctx);
     else if (screen === "changesets") body = h(ChangesetList, ctx);
     else if (screen === "audit") body = h(AuditScreen, ctx);
+    else if (screen === "jobs") body = h(JobsScreen, ctx);
+    else if (screen === "errors") body = h(ErrorsScreen, ctx);
     else if (screen === "sampah") body = h(TrashScreen, ctx);
     else body = h(Overview, ctx);
 

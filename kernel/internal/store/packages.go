@@ -225,6 +225,10 @@ func checkStepRegistry(reg *meta.Registry, unit string, s meta.DataStep) error {
 var modelKeyed = []string{"rk_approvals", "rk_attachments", "rk_portal_links", "rk_record_versions", "rk_deleted_records",
 	"rk_comments", "rk_assignments", "rk_bulk_edits", "rk_views", "rk_view_defaults"}
 
+// modelRenamed are modelKeyed plus the tables a rename_model moves but a purge keeps: the register of personal data
+// requests (contract 0128 §2) is kept for good, whatever happens to the model.
+var modelRenamed = append(append([]string{}, modelKeyed...), "rk_data_requests")
+
 // DataStepSQL is the forward and reverse SQL of one step and its risk (medium), compiled against the live schema and
 // the desired tables (Tables of the version being installed). A step whose source is not in the live schema (a fresh
 // install, or a step already done by hand) has nothing to do: its Step has no SQL. A rename whose source and target
@@ -317,7 +321,7 @@ func dataStep(s meta.DataStep, live *Live, desired []Table, apply bool) (Step, e
 		rev = append(rev, fmt.Sprintf("alter table %s rename to %s", toq, fq))
 		// both names passed stepName, so the literals hold only [a-z0-9_]
 		fl, tl := pg.QuoteLiteral(mv.From), pg.QuoteLiteral(mv.To)
-		for _, kt := range modelKeyed {
+		for _, kt := range modelRenamed {
 			fwd = append(fwd, fmt.Sprintf("update %s set model = %s where model = %s", kt, tl, fl))
 			rev = append(rev, fmt.Sprintf("update %s set model = %s where model = %s", kt, fl, tl))
 		}

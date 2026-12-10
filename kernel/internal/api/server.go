@@ -324,6 +324,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/trash/{model}/{uid}/restore", a(s.restoreTrash))
 	mux.HandleFunc("DELETE /api/v1/trash/{model}/{uid}", a(s.purgeTrash))
 	mux.HandleFunc("POST /api/v1/r/{model}/{name}/attachments", s.recordGuard("write", s.uploadAttachment))
+	// personal data requests under UU PDP (contract 0128 §5): the owner's register; the copy and completing need a person
+	mux.HandleFunc("GET /api/v1/data-requests", a(s.listDataRequests))
+	mux.HandleFunc("POST /api/v1/data-requests", a(s.createDataRequest))
+	mux.HandleFunc("GET /api/v1/data-requests/{id}", a(s.getDataRequest))
+	mux.HandleFunc("GET /api/v1/data-requests/{id}/export", a(s.exportDataRequest))
+	mux.HandleFunc("POST /api/v1/data-requests/{id}/complete", a(s.completeDataRequest))
+	mux.HandleFunc("POST /api/v1/data-requests/{id}/reject", a(s.rejectDataRequest))
+	mux.HandleFunc("POST /api/v1/data-requests/{id}/notified", a(s.notifiedDataRequest))
+
 	// comments and @mentions on records (contract 0103 §8)
 	// the record timeline (contract 0105)
 	mux.HandleFunc("GET /api/v1/r/{model}/{name}/timeline", a(s.recordTimeline))

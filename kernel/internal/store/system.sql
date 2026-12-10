@@ -1284,3 +1284,38 @@ create table if not exists rk_passkey_challenges (
 create index if not exists rk_passkey_challenges_expires on rk_passkey_challenges (expires_at);
 -- the passkey that opened a session or passed its second step: removing the passkey ends it (contract 0127 §5)
 alter table rk_sessions add column if not exists passkey_id text not null default '';
+-- personal data requests (contract 0128 §2): a person's request under UU PDP to get a copy of their data, correct it
+-- or erase it, with its deadline and what was done. The register is kept for good (accountability); after an erasure
+-- it names the subject by model and name only. No foreign keys; created_by and closed_by are actor ids (e-mails), as
+-- rk_comments keeps them. RLS like the model tables; in both archives.
+create table if not exists rk_data_requests (
+  id          text primary key,              -- pdr_<random>
+  org_id      text not null,
+  kind        text not null,                 -- access | correction | erasure
+  state       text not null default 'open',  -- open | done | rejected
+  model       text not null,
+  record      text not null,
+  rid         uuid,                          -- the subject's incarnation (r_<model>._rid, or its Sampah entry's)
+  requester   text not null default '',
+  notes       text not null default '',
+  corrections jsonb not null default '{}',
+  received_at timestamptz not null,
+  due_at      timestamptz not null,
+  due_basis   text not null default '',      -- uu_pdp_32_2 | uu_pdp_30_1 | target
+  created_by  text not null default '',
+  created_at  timestamptz not null default now(),
+  exported_at timestamptz,
+  closed_by   text not null default '',
+  closed_at   timestamptz,
+  outcome     jsonb not null default '{}',
+  reason      text not null default '',
+  notified_at timestamptz,
+  seq         bigserial
+);
+create index if not exists rk_data_requests_list_idx on rk_data_requests (org_id, seq desc);
+create index if not exists rk_data_requests_due_idx on rk_data_requests (org_id, state, due_at);
+create index if not exists rk_data_requests_subject_idx on rk_data_requests (org_id, model, record);
+alter table rk_data_requests enable row level security;
+alter table rk_data_requests force row level security;
+drop policy if exists rk_org on rk_data_requests;
+create policy rk_org on rk_data_requests using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));

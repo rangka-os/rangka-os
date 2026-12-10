@@ -219,6 +219,23 @@ Made while implementing, with the option most consistent with the existing contr
 13. **The member-leaves rule deletes the schedules they own** (their personal routine, like personal views) and takes
     them out of recipient lists; a team schedule a view manager made for others survives a recipient leaving.
 
+## As built (10 Dec 2026)
+
+- `store/delivery.go` holds the tables' reads and writes, `engine/delivery.go` the rules of §2, §4 and §5 and the
+  recipient actor (`MemberActor`, `MemberPhone`, `SourceSkip`), `jobs/delivery.go` the due runs of §6 in the
+  scheduler's tick, `api/delivery.go` the routes and the rendering (`RenderDelivery`, one `deliveryDashboard` call),
+  `server/delivery.go` the `delivery` job, `web/app/kiriman.js` the dialog and Kiriman terjadwal.
+- `GET /schedules` also answers `timezone`, `email_available` (`notify.email` is `smtp`) and `whatsapp_available`
+  (`notify.whatsapp.call` is set), so the dialog can say when a channel only logs. `POST /schedules/preview` takes an
+  optional `name` (the subject's first part) and, for `pdf` or `xlsx`, answers `warning` when the caller could not
+  receive the file.
+- A WhatsApp `call` job carries `delivery: <schedule id>` in its args, where a notify step's carries `flow`.
+- Audit kinds: `delivery.created`, `delivery.updated`, `delivery.deleted`, `delivery.unsubscribed`, `delivery.run_now`
+  (as the person) and `delivery.run` (as `system`, once per run when every recipient has an outcome).
+- A run whose report parameters no longer fit the report (422 from the report) claims the recipient `failed` with the
+  report's message; retrying would not help.
+- The cron's time zone and the scheduler's are read at start (`system.rk` `scheduler.timezone`), as for flows.
+
 ## Limits
 
 20 recipients, 20 schedules per owner, 200 per organisation, 80 characters of name, one run an hour, 3,500 characters

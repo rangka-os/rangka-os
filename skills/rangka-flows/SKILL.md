@@ -98,6 +98,19 @@ steps: [...]
   `on_delete`), `set` (variables: `{name: CEL}`), `run_flow` (`with:` is the other flow's `event`, `as:` its `return`)
   and `return` (ends the flow). Every step takes `if:`. `wait` and `approve` only at the top level;
   inside `for_each` they are `for_each_pause`.
+- **A connector's answer: `call` with `answer:`** (contract 0139). `call: biteship.get_rates`, `with:`, `answer:
+  rates` makes the run wait: the steps after it read `rates.<field>`, only the fields the action declares in
+  `output:` (`call_answer_output` otherwise), and write them back with `update`/`create` like any value. Put it at the
+  top level or directly under `do` of a top-level `for_each` (one call per item, in turn), never in `then`/`else`/
+  `on_fail` (`call_answer_nested`); not with `as:` (`call_answer_keys`). Add `on_fail:` (the variable is then
+  `{error: {code, message, status}}`) to record why it failed; without it a failed call fails the run. What the flow
+  wrote before the call is committed either way, so check first, call after. `timeout:` (2s–15s, default 8s) is how
+  long a person waits.
+- **A button that asks a connector: a flow action** (contract 0139). On the model, `actions: [{name: cek_ongkir,
+  label: {id: Cek ongkir}, flow: shipment_rates}]` runs a flow without `on:` with the pressed record as `event`
+  (`event.name` finds it again), as the person, who sees the answer on the record (and the flow's `return` text) when
+  the press returns. Not with `hook:` or `queue:` (`action_flow_queue`), never a flow with `on:` (`action_flow_event`).
+  Rates before booking, an account holder check before paying: one flow action each.
 - **Reuse with `run_flow`, not copies** (contract 0117). Steps two flows share go into a flow without `on:` (no
   `never_runs` once something runs it) that reads `event.<key>` and ends with `return`. It runs in the caller's
   transaction: no `on:`, `wait`, `approve` or `idempotency:` in it (`run_flow_event`, `run_flow_pause`,

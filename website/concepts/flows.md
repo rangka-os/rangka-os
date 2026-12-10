@@ -33,10 +33,10 @@ idempotency: event.message_id
 | `create`, `update` | Write a record with `set:` values (CEL) |
 | `notify` | Tell people ([contract 0066](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0066-kernel-notices.md)): a role (or `owner`) gets a notice in the app's notifications (kind `app.<module>.<flow>`, or `site.<flow>` for a company flow); a target that resolves to field values or a variable tells the members those values name (their email or user record). Also written to the audit log as `notify.<channel>` Email also goes out over SMTP when `notify.email` sets `driver: smtp` (queued, with retries). |
 | `map` | Apply a connector field mapping (`mappings/<name>.rk`, [contract 0081](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0081-connector-field-mapping.md)) to `event` (or `from:`): the target record whose `key` field matches is updated, else one is created; value maps translate vendor values (`closedwon` → `won`). Owners see and adjust mappings in the Console under Konektor → Pemetaan data, through change sets |
-| `call` | Call a connector action (recorded in the audit log in v0; the connector runtime is not built yet) |
+| `call` | Send a connector action: `call: biteship.create_order`, `with:` (input → CEL). It is queued and sent after the flow's transaction commits; `as:` holds the queued call. With `answer:` the run waits for the answer instead (see [Waiting for an answer](#waiting-for-an-answer)) |
 | `emit` | Offer a custom event to the org's outbound webhooks ([contract 0092](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0092-outbound-webhooks.md)): `emit: pesanan_siap` with `values:` (field → CEL). Subscriptions that name `custom:pesanan_siap` get a signed POST; nothing is sent when nobody subscribes. Its values leave the kernel as written, so a change set with an `emit` step is high risk |
 | `if` / `then` / `else` | Branch; every step may also carry an `if:` guard |
-| `for_each` / `as` / `do` | Run the steps under `do` once per item of a list (a `find_all` variable), at most 2000 items, no `wait` or `approve` inside ([contract 0031](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0031-recurring-documents.md)) |
+| `for_each` / `as` / `do` | Run the steps under `do` once per item of a list (a `find_all` variable), at most 2000 items, no `wait` or `approve` inside ([contract 0031](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0031-recurring-documents.md)). A `call` with `answer:` directly under `do` of a top-level `for_each` waits per item, one after the other (at most 200 items) |
 | `wait` | Wait for a duration (`wait: 2h`) or until a condition holds (`wait: {until: …}`, checked every minute); the rest of the flow runs later from the queue. `wait: {until: …, timeout: 3d}` gives up at a deadline counted from when the wait starts: the run ends there (audit `flow.timed_out`, the steps after the wait never run), like a rejected approval. Without `timeout` the wait has no end. Top level only |
 | `approve` | Stop until a person with one of the `approvers` roles approves; reject ends the flow ([contract 0007](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0007-document-approvals.md)). Top level only |
 | `delete` | Delete the record a variable holds (`delete: p`), exactly as a delete by hand: the flow's actor needs the `delete` grant, a submitted document is refused, links apply their `on_delete` (restrict refuses, cascade deletes too, set_null empties) and each removed record goes to Sampah when its model keeps a bin, so it can be restored. The variable is null afterwards. A flow a save started cannot delete the record being saved ([contract 0117](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0117-flow-steps.md)) |
@@ -46,6 +46,60 @@ idempotency: event.message_id
 
 `on:` takes a connector trigger (`whatsapp_business.message_received`) or a model event (`deal.updated`);
 `schedule:` takes a cron. A scheduled flow runs once per due time for every organisation on the host (not sandboxes), even with several kernel nodes; with several organisations their runs are spread over `scheduler.stagger_s`, never past the end of the day (contract 0010 §9).
+
+## Waiting for an answer
+
+A `call` with `answer:` waits for the connector action's answer ([contract 0139](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0139-action-calls.md)).
+The run commits at the call, the call is sent after the commit, and the steps after it run in a new transaction with
+the variable holding the action's declared `output:` fields (scrubbed of secrets, at most 64 KB):
+
+```yaml
+# modules/shipping/flows/shipment_rates.rk: the "Cek ongkir" button of a shipment
+name: shipment_rates
+steps:
+  - call: biteship.get_rates
+    with:
+      destination_postal_code: int(event.destination_postal_code)
+      items: "[{'name': 'Paket ' + event.name, 'value': int(event.package_value), 'quantity': 1, 'weight': event.parcel_weight}]"
+    answer: rates
+    timeout: 10s                     # a person waits at most this long (2s–15s, default 8s)
+    on_fail:                         # the call failed for good: rates holds {error: {code, message, status}}
+      - {find: shipment, where: name == event.name, as: s}
+      - update: s
+        set: {rates_error: rates.error.message}
+  - {find: shipment, where: name == event.name, as: s}
+  - update: s
+    set:
+      rates: "rates.pricing.map(p, {'courier_company': p.courier_code, 'courier_service': p.courier_service_code, 'price': p.price})"
+  - return: "'Ada ' + string(size(rates.pricing)) + ' pilihan kurir'"
+```
+
+- The action must declare `output:` (`call_answer_output`); `answer:` does not go with `as:` (`call_answer_keys`).
+- A call may wait at the top level, or directly under `do` of a top-level `for_each` (one call per item, in turn); not
+  in `then`, `else`, `on_fail` or a flow `run_flow` runs (`call_answer_nested`, `run_flow_pause`).
+- When the call fails for good (refused, or its retries ran out), `on_fail` runs in place of the rest of its list:
+  the flow ends after it, or, in a `for_each`, the next item goes on. Without `on_fail` the run fails
+  (`flow.call_failed` in the audit log, an entry in the error log).
+- Written back with `update` or `create`, an answer meets the field's type and rules like any value.
+- A run a person started (a flow action's button, `POST /api/v1/flows/{name}/run`) waits for the answer within the
+  request, at most `timeout`; a slower vendor answers `waiting_call` and the call goes on in the background. Runs
+  started by events and schedules continue on the queue.
+
+## Flow actions
+
+A model action can run a flow instead of a hook, so a module can ship a button that asks a connector and shows the
+answer on the record before the person goes on:
+
+```yaml
+actions:
+  - {name: cek_ongkir, label: {id: Cek ongkir}, icon: truck, flow: shipment_rates, if: "shipment_ref == ''"}
+  - {name: pesan_kurir, label: {id: Pesan kurir}, flow: shipment_book, if: "courier_company != '' && shipment_ref == ''"}
+```
+
+The flow has no `on:` (`action_flow_event`); its event is the pressed record (as the person may see it) with `model`,
+`name`, `op: action` and `action`. It runs as the person, who needs write on the record; `queue:` does not apply
+(`action_flow_queue`). The press answers `{record, flow, message}` (`message` is the flow's `return` text), or 202
+with `waiting_call` while a call has not answered.
 
 ## Notices
 

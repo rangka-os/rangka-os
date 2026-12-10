@@ -31,6 +31,10 @@ actions:
     queue: {retries: 3, backoff: 30s}   # optional: run in the background, returns 202
 ```
 
+An action can run a flow instead of a hook (`flow: shipment_rates`, a flow without `on:`): the person waits while it
+runs, including for a connector's answer, and sees the result on the record. See
+[Flow actions](./flows#flow-actions) ([contract 0139](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0139-action-calls.md)).
+
 ## Hooks and automations
 
 Hooks are named Go functions in the kernel (`crm.convert_lead`, `crm.mark_won`, `stock.post_moves`,

@@ -37,7 +37,13 @@ type viewsWorld struct {
 // viewsEnv: the owner, outlet staff at OUT-01 and at OUT-02, a sales rep and head office; crew members at both outlets.
 func viewsEnv(t *testing.T) *viewsWorld {
 	t.Helper()
-	owner, staff1 := scopedEnv(t, []string{"OUT-01"}, func(apps, site string) {
+	return viewsEnvWith(t)
+}
+
+// viewsEnvWith is viewsEnv with more changes to the site (scheduled delivery adds its mail server, contract 0121).
+func viewsEnvWith(t *testing.T, more ...func(apps, site string)) *viewsWorld {
+	t.Helper()
+	owner, staff1 := scopedEnv(t, []string{"OUT-01"}, append([]func(apps, site string){func(apps, site string) {
 		for p, c := range map[string]string{
 			filepath.Join(apps, "crm", "models", "crew.rk"):        crewOutletModel,
 			filepath.Join(apps, "core", "roles", "head_office.rk"): headOfficeRole,
@@ -46,7 +52,7 @@ func viewsEnv(t *testing.T) *viewsWorld {
 				t.Fatal(err)
 			}
 		}
-	})
+	}}, more...)...)
 	ctx := context.Background()
 	add := func(email, role string, outlets []string) *env {
 		id, err := auth.EnsureUser(ctx, owner.s.DB, email, "Anggota", "rangka-demo", "kopi-senja", role, "")

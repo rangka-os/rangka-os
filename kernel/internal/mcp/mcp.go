@@ -287,7 +287,7 @@ var assistantTools = map[string]bool{
 	"rangka_changeset_preview": true, "rangka_changeset_status": true, "rangka_approvals_list": true,
 	"rangka_catalogue": true, "rangka_skills": true, "rangka_skill": true, "rangka_skill_file": true,
 	"rangka_onboarding": true, "rangka_notices": true, "rangka_comments": true, "rangka_comment_add": true, "rangka_tasks": true, "rangka_assign": true, "rangka_task_done": true, "rangka_transitions": true, "rangka_views": true, "rangka_packages": true, "rangka_pivot": true, "rangka_report": true,
-	"rangka_message_preview": true,
+	"rangka_message_preview": true, "rangka_schedules": true,
 }
 
 // ToolNames returns the names of every tool this server lists (rangka skills check rejects others).
@@ -325,6 +325,8 @@ func tools() []any {
 				"language": map[string]any{"type": "string", "enum": []string{"id", "en"}, "description": "render in this language (optional; the business's by default, contract 0125)"}}, "name"), "annotations": ro},
 		map[string]any{"name": "rangka_views", "title": "Saved views", "description": "The saved views of a model the caller sees (contract 0102): their own and the team's, each with filter, filter_rows, columns, sort, group_by, view_type, usable and problems, plus the caller's default view. Apply one with rangka_query view.",
 			"inputSchema": obj(map[string]any{"model": strp("model name")}, "model"), "annotations": ro},
+		map[string]any{"name": "rangka_schedules", "title": "Scheduled deliveries", "description": "The delivery schedules the caller sees (contract 0121): those they own or receive (every one for the owner and head office). Each sends a dashboard, report or saved view on a cron (scheduler time zone) by email or WhatsApp as PDF, XLSX or a summary text, to members, each recipient's copy computed with that recipient's own rights. Read only: a person creates and changes schedules in the app (Kiriman terjadwal).",
+			"inputSchema": obj(map[string]any{}), "annotations": ro},
 		map[string]any{"name": "rangka_get_record", "title": "Read a record", "description": "One record with its child rows. A single (settings) model's record is named after the model (contract 0112).", "inputSchema": obj(map[string]any{"model": strp("model name"), "name": strp("record name")}, "model", "name"), "annotations": ro},
 		map[string]any{"name": "rangka_record_versions", "title": "Record history", "description": "Who changed a record, when, through what, and each field's old and new value, newest first (contract 0101). Fields hidden from the caller are left out. Page with before = the next of the previous answer.", "inputSchema": obj(map[string]any{
 			"model": strp("model name"), "name": strp("record name"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}, "before": strp("cursor: next of the previous page")}, "model", "name"), "annotations": ro},
@@ -481,6 +483,8 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 		return out, nil
 	case "rangka_views":
 		return e.ListViews(ctx, c.Actor, sarg(args, "model"))
+	case "rangka_schedules":
+		return e.ListSchedules(ctx, c.Actor)
 	case "rangka_get_record":
 		if model := sarg(args, "model"); e.IsSingle(model) && sarg(args, "name") == model { // contract 0112 §5: defaults before the first save
 			rec, saved, err := e.Single(ctx, c.Actor, model)

@@ -160,6 +160,7 @@ type table struct {
 	foot    []string
 	numeric []bool
 	money   []bool
+	total   int // lines the source had, when body holds only the first ones (a delivery's summary, contract 0121)
 }
 
 func valueLabel(m *meta.Model, v string) string {

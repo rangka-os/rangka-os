@@ -377,6 +377,8 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	// scheduled flows run for every org on the host, not only the default one (rangka-os#263 slice a)
 	s.Sched.Orgs = s.listOrgs
 	s.Sched.DigestDue = e.ExceptionDigestDue
+	s.Sched.Deliveries = true // contract 0121 §6
+	e.NextRun = jobs.NextRun(loc)
 	s.Sched.Stagger = time.Duration(intCfg(reg, "scheduler.stagger_s", 300)) * time.Second
 	s.Sched.SetFlows(reg, cfg.Org)
 	s.Hub = realtime.NewHub()
@@ -556,6 +558,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	}
 	s.Queue.Handlers["call"] = s.runCallJob
 	s.Queue.Handlers[engine.NotifyEmailJob] = s.runNotifyEmailJob
+	s.Queue.Handlers[engine.DeliveryJob] = s.runDeliveryJob // contract 0121 §6
 	s.mailControl = egress.Control()
 	s.Push = newPush(cfg, reg, egress) // contract 0098
 	s.API.Push = s.Push

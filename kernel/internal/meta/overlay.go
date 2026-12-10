@@ -7,7 +7,7 @@ import (
 )
 
 // applyOverlays merges company overlays (<site>/custom/<model>.rk) onto app models: the overlay's label and field
-// labels replace the app's (0049 §5), fields, rules and approvals are appended, select options are appended, checks are added to the fields they name (0111 §7), form layout and list columns are replaced before view additions
+// labels replace the app's (0049 §5), overrides set properties of the app's fields (0126), fields, rules and approvals are appended, select options are appended, checks are added to the fields they name (0111 §7), form layout and list columns are replaced before view additions
 // are placed after the named field or column, and the kanban column order is set. App files are never changed.
 func (r *Registry) applyOverlays() {
 	for _, st := range sortedKeysM(r.Overlays) {
@@ -45,9 +45,10 @@ func (r *Registry) applyOverlays() {
 				}
 			}
 		}
+		// overrides of the app's field properties (contract 0126); an override's label counts as a word of labels
+		labels := applyOverrides(fields, asMap(o["overrides"]), asMap(o["labels"]))
 		// the IDR twin of a relabelled money field follows the new word, "<label> (IDR)" as WithTwins names it, unless
 		// labels names the twin itself (contract 0013; audit overlay label N1)
-		labels := asMap(o["labels"])
 		for _, fn := range sortedKeys(labels) {
 			l := asMap(labels[fn])
 			if l == nil {
@@ -172,6 +173,46 @@ func addChecks(fields []any, checks map[string]any) {
 			}
 		}
 	}
+}
+
+// applyOverrides sets an overlay's overrides on the fields they name (contract 0126) and returns the overlay's labels
+// with the overrides' labels added (labels wins where both name a field; validation reports it as override_conflict).
+// A locked field keeps the app's value for an override that would loosen it, and a computed field takes no default
+// (validation reports field_locked and override_key), so a site loaded despite its errors still never loosens one.
+func applyOverrides(fields []any, overrides, labels map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, x := range labels {
+		out[k] = x
+	}
+	byName := map[string]map[string]any{}
+	for _, f := range fields {
+		if fm := asMap(f); fm != nil {
+			byName[pyStr(fm["name"])] = fm
+		}
+	}
+	for _, fn := range sortedKeys(overrides) {
+		c, fm := asMap(overrides[fn]), byName[fn]
+		if c == nil || fm == nil {
+			continue
+		}
+		locked := LockReason(fn, byName) != ""
+		for _, k := range sortedKeys(c) {
+			x := c[k]
+			switch {
+			case !OverrideKeys[k]:
+			case k == "default" && fm["compute"] != nil:
+			case locked && OverrideLoosens(k, x, fm):
+			case k == "label":
+				if _, both := labels[fn]; !both {
+					fm["label"] = deepCopy(x)
+					out[fn] = x
+				}
+			default:
+				fm[k] = deepCopy(x)
+			}
+		}
+	}
+	return out
 }
 
 // checkKey are the keys an overlay's checks may put on a field (contract 0111 §7).

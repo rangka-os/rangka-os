@@ -213,6 +213,75 @@ func TestUpgradeOverlayOnChangedField(t *testing.T) {
 	}
 }
 
+// Contract 0126 §6, the acceptance of #366: the app changes fields a company overrides. pipeline 1.1.0 locks
+// lead.budget, which the overlay made writable (read_only: false): a conflict, so the plan is invalid. With that
+// override dropped, 1.1.0 retypes lead.phone, which the overlay hides: the override still applies, reported as
+// overlay_field_changed, and survives the upgrade.
+func TestUpgradeOverlayOverridesOnChangedFields(t *testing.T) {
+	overlay := func(budget string) string {
+		return "model: lead\nlabels: {lead_name: {id: Nama calon}}\nfields:\n  - {name: x_referrer, type: data, label: {id: Direferensikan oleh}}\n" +
+			"overrides:\n  phone: {hidden: true, help: {id: Diisi kasir}}\n  budget: " + budget + "\n"
+	}
+	f := newAcceptServer(t, func(site string) {
+		if err := os.WriteFile(filepath.Join(site, "custom", "lead.rk"), []byte(overlay("{read_only: false}")), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	e := f.e
+	e.login()
+	// at 1.0.0 the overrides apply: budget is writable, phone hidden
+	lead := e.must(201, "POST", "/api/v1/r/lead", map[string]any{"lead_name": "Bu Sri", "budget": 5000000, "phone": "0812"}).JSON
+	if lead["budget"] != float64(5000000) {
+		t.Fatalf("read_only: false does not apply: %v", lead)
+	}
+
+	// 1. 1.1.0 locks budget: the override that loosens it is a conflict, and nothing changes
+	lock0 := f.lockText()
+	cs := e.must(201, "POST", "/api/v1/packages/plan", map[string]any{"upgrade": []string{"pipeline"}}).JSON
+	if cs["status"] != "invalid" {
+		t.Fatalf("plan 1.1.0 with a loosening override: status %v", cs["status"])
+	}
+	if conflicts := items(get(cs, "preview", "packages", "conflicts")); !hasLine(conflicts, "custom/lead.rk overrides/budget/read_only field_locked") {
+		t.Fatalf("conflicts: %v", conflicts)
+	}
+	if f.lockText() != lock0 || moduleVersion(e, "pipeline") != "1.0.0" {
+		t.Fatal("an invalid plan changed the lock or the live version")
+	}
+
+	// 2. the company keeps budget as the app has it: the plan is valid, and the retyped phone is a warning
+	proposeFile(e, "custom/lead.rk", overlay("{in_list: true}"))
+	cs = e.must(201, "POST", "/api/v1/packages/plan", map[string]any{"upgrade": []string{"pipeline"}}).JSON
+	if cs["status"] != "previewed" {
+		t.Fatalf("plan 1.1.0: status %v %v", cs["status"], get(cs, "preview", "packages", "conflicts"))
+	}
+	changed := items(get(cs, "preview", "packages", "changed"))
+	for _, want := range []string{"custom/lead.rk overrides/phone overlay_field_changed", "custom/lead.rk overrides/budget overlay_field_changed"} {
+		if !hasLine(changed, want) {
+			t.Errorf("changed lacks %q: %v", want, changed)
+		}
+	}
+	approveApply(e, cs["id"].(string))
+	if v := moduleVersion(e, "pipeline"); v != "1.1.0" {
+		t.Fatalf("after apply: %s", v)
+	}
+	fields := map[string]any{}
+	for _, fl := range get(e.must(200, "GET", "/api/v1/meta", nil).JSON, "models", "lead", "fields").([]any) {
+		fields[get(fl, "name").(string)] = fl
+	}
+	if get(fields["phone"], "type") != "phone" || get(fields["phone"], "hidden") != true || get(fields["phone"], "help", "id") != "Diisi kasir" {
+		t.Errorf("phone after the upgrade: %v", fields["phone"])
+	}
+	if get(fields["budget"], "read_only") != true || get(fields["budget"], "locked") != true || get(fields["budget"], "in_list") != true {
+		t.Errorf("budget after the upgrade: %v", fields["budget"])
+	}
+	// the stored value stays; a client can no longer change it
+	name := lead["name"].(string)
+	e.must(200, "PATCH", "/api/v1/r/lead/"+name, map[string]any{"budget": 1})
+	if got := e.must(200, "GET", "/api/v1/r/lead/"+name, nil).JSON; got["budget"] != float64(5000000) || got["phone"] != "0812" {
+		t.Fatalf("lead after the upgrade: %v", got)
+	}
+}
+
 // Contract 0004 §5: an install is undone by uninstalling it; reverting the install change set is refused with the
 // bad_lock item, and the uninstall that replaces it keeps the tables.
 func TestRevertInstallRefusedUninstallWorks(t *testing.T) {

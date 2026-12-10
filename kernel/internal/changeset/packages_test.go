@@ -1139,3 +1139,25 @@ func TestDiscardOnlyProposed(t *testing.T) {
 		t.Fatalf("a previewed change set was discarded: %v", err)
 	}
 }
+
+// Contract 0126 §6: an override (and a check, contract 0111) on a field the upgrade changes still applies and is
+// reported as overlay_field_changed, naming what changed; a field the upgrade leaves alone is not reported.
+func TestOverlayOverridesFieldChanged(t *testing.T) {
+	e := newPkgEnv(t, false, map[string]string{"custom/deal.rk": "model: deal\noverrides: {value: {required: true, help: {id: Wajib}}}\nchecks: {title: {max_length: 80}}\n"})
+	cs := e.mustPreview(e.upgrade("1.1.0", ""))
+	if cs.Status != "previewed" {
+		t.Fatalf("status %s: %+v", cs.Status, cs.Preview.Packages.Conflicts)
+	}
+	var found *meta.Item
+	for i, it := range cs.Preview.Packages.Changed {
+		if it.File == "custom/deal.rk" && it.Where == "overrides/value" && it.Code == "overlay_field_changed" {
+			found = &cs.Preview.Packages.Changed[i]
+		}
+		if it.Where == "checks/title" {
+			t.Errorf("an unchanged field is reported: %+v", it)
+		}
+	}
+	if found == nil || found.Level != "warn" || !strings.Contains(found.Message, "(type, options)") {
+		t.Fatalf("changed: %+v", cs.Preview.Packages.Changed)
+	}
+}

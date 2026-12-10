@@ -5,3 +5,5 @@ title_field: lead_name
 fields:
   - {name: lead_name, type: data, label: {id: Nama}, required: true}
   - {name: contact, type: link, to: contact, label: {id: Kontak}}
+  - {name: phone, type: phone, label: {id: Telepon}}
+  - {name: budget, type: int, label: {id: Anggaran}, read_only: true, locked: true}

@@ -150,6 +150,7 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 			}
 			assessOverlay(a, p, old, existed, nw, target)
 			assessCopies(a, p, name, old, nw, env)
+			assessOverrideCopies(a, p, name, old, nw, target, env) // contract 0126
 		case strings.HasPrefix(p, "models/") && existed: // the company's own table: judged like an overlay
 			assessModel(a, p, old, nw)
 			assessCopies(a, p, strings.TrimSuffix(strings.TrimPrefix(p, "models/"), ".rk"), old, nw, env)
@@ -698,6 +699,8 @@ func assessOverlay(a *Assessment, p string, old map[string]any, existed bool, nw
 	// field and its old and new word, so the change set's history reads what a total or a stock field is now called
 	// (audit overlay label N3 a)
 	relabels(a, p, old, nw, target)
+	// the company's overrides of the app's field properties (contract 0126 §5)
+	assessOverrides(a, p, old, nw, target, submittable)
 }
 
 // relabels raises low for each label an overlay changes: `relabels <model>: "old" -> "new"` for the model and

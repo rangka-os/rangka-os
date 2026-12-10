@@ -722,3 +722,53 @@ func TestRelItemsConnectorPaths(t *testing.T) {
 		}
 	}
 }
+
+// Contract 0126 §5: an overlay's overrides are rated by what they change and on which field.
+func TestAssessOverrides(t *testing.T) {
+	inv := map[string]any{"name": "sales_invoice", "is_submittable": true,
+		"fields": []any{map[string]any{"name": "grand_total", "type": "currency"}, map[string]any{"name": "notes", "type": "text"}}}
+	cust := map[string]any{"name": "customer",
+		"fields": []any{map[string]any{"name": "phone", "type": "data"}, map[string]any{"name": "tax_id", "type": "data", "hidden_for": []any{"kasir"}},
+			map[string]any{"name": "code", "type": "data", "locked": true}, map[string]any{"name": "secret", "type": "data", "hidden_for": []any{"kasir"}}}}
+	model := func(n string) map[string]any {
+		return map[string]map[string]any{"sales_invoice": inv, "customer": cust}[n]
+	}
+	for _, c := range []struct {
+		name, path string
+		over       map[string]any
+		risk, why  string
+	}{
+		{"display only", "custom/customer.rk", map[string]any{"phone": map[string]any{"label": map[string]any{"id": "HP"}, "in_list": true}},
+			"low", "changes how field phone of customer is shown (in_list, label)"},
+		{"required on a plain field", "custom/customer.rk", map[string]any{"phone": map[string]any{"required": true}},
+			"medium", "overrides field phone of customer (required)"},
+		{"a role-limited field", "custom/customer.rk", map[string]any{"tax_id": map[string]any{"hidden": true}},
+			"high", "overrides field tax_id of customer, which some roles may not change or see (hidden)"},
+		{"a locked field made stricter", "custom/customer.rk", map[string]any{"code": map[string]any{"read_only": true}},
+			"high", "overrides locked field code of customer (read_only) [locked: true]"},
+		{"a money field", "custom/sales_invoice.rk", map[string]any{"grand_total": map[string]any{"required": true}},
+			"high", "overrides locked field grand_total of sales_invoice (required) [a money field]"},
+		{"a submittable model", "custom/sales_invoice.rk", map[string]any{"notes": map[string]any{"default": "'-'"}},
+			"high", "overrides field notes of a submittable model sales_invoice (default)"},
+		{"a default copying a hidden field", "custom/customer.rk", map[string]any{"phone": map[string]any{"default": "secret"}},
+			"high", "field phone of custom/customer.rk copies customer.secret (hidden from some roles) through its default override"},
+	} {
+		mn := strings.TrimSuffix(strings.TrimPrefix(c.path, "custom/"), ".rk")
+		before := func(p string) (map[string]any, bool) {
+			if p == c.path {
+				return map[string]any{"model": mn, "views": map[string]any{}}, true
+			}
+			return nil, false
+		}
+		after := func(p string) (map[string]any, bool) {
+			if p == c.path {
+				return map[string]any{"model": mn, "views": map[string]any{}, "overrides": c.over}, true
+			}
+			return nil, false
+		}
+		a := AssessWith([]Op{{Op: "replace", Path: c.path}}, before, after, Env{Model: model})
+		if a.Risk != c.risk || !strings.Contains(strings.Join(a.Reasons, "\n"), c.why) {
+			t.Errorf("%s: risk %s, reasons %v; want %s with %q", c.name, a.Risk, a.Reasons, c.risk, c.why)
+		}
+	}
+}

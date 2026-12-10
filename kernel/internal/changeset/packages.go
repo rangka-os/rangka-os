@@ -235,8 +235,9 @@ func conflicts(live, after []meta.Item, units []UnitChange, unitOf func(model st
 	return out
 }
 
-// fieldChanges returns overlay_field_changed warnings: overlay-named fields (labels, options) whose type, options, to
-// or required changed between the before and the after model, and which both versions still have.
+// fieldChanges returns overlay_field_changed warnings: overlay-named fields (labels, options, checks, overrides) whose
+// type, options, to, required or locked changed between the before and the after model, or for checks and overrides a
+// key they set (and compute for overrides), and which both versions still have (contract 0004 §6.2, 0126 §6).
 func fieldChanges(before, after *meta.Registry) []meta.Item {
 	out := []meta.Item{}
 	if before == nil || after == nil {
@@ -254,14 +255,28 @@ func fieldChanges(before, after *meta.Registry) []meta.Item {
 			continue
 		}
 		bf, af := ownFields(bm), ownFields(am)
-		for _, sec := range []string{"labels", "options"} {
+		for _, sec := range []string{"labels", "options", "checks", "overrides"} {
 			for _, fn := range sortedKeysAny(meta.AsMap(o[sec])) {
 				b, a := bf[fn], af[fn]
 				if b == nil || a == nil {
 					continue
 				}
+				// what the overlay relies on: the field's kind and required, whether the app locks it (contract
+				// 0126 §3), and for checks and overrides each key they set (and compute, which refuses a default)
+				watch := []string{"type", "options", "to", "required", "locked"}
+				if sec == "checks" || sec == "overrides" {
+					watch = append(watch, sortedKeysAny(meta.AsMap(meta.AsMap(o[sec])[fn]))...)
+					if sec == "overrides" {
+						watch = append(watch, "compute")
+					}
+				}
 				var what []string
-				for _, k := range []string{"type", "options", "to", "required"} {
+				seen := map[string]bool{}
+				for _, k := range watch {
+					if seen[k] {
+						continue
+					}
+					seen[k] = true
 					if !reflect.DeepEqual(normalize(b[k]), normalize(a[k])) {
 						what = append(what, k)
 					}

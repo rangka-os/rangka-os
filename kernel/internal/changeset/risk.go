@@ -216,6 +216,8 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 			assessReport(a, p, old, nw)
 		case strings.HasPrefix(p, "portal/"): // contract 0129 §1
 			assessSitePortal(a, p, existed, nw)
+		case strings.HasPrefix(p, "print/"): // contract 0135 §2
+			assessSitePrint(a, p, old, nw)
 		case strings.HasPrefix(p, "mappings/"): // contract 0081 §4: what vendor data writes into records, like a flow
 			a.raise("medium", "connector field mapping "+p)
 			assessMapping(a, p, nw, env)
@@ -1292,6 +1294,25 @@ func assessSitePortal(a *Assessment, p string, existed bool, nw map[string]any) 
 		}
 	}
 	a.raise("low", "new public form "+p+" (closed until the owner opens it)")
+}
+
+// assessSitePrint rates a site print format file (contract 0135 §2). A template or a format is low: the record, its
+// links and its related lists are read as the person printing (contract 0008 §5), so a format only changes how data
+// its reader may open looks. A format that loads other records (related added or changed) or makes a tax export file
+// (output: xml, contract 0029) is medium. A delete is high like every delete.
+func assessSitePrint(a *Assessment, p string, old, nw map[string]any) {
+	if !strings.HasSuffix(p, ".rk") {
+		a.raise("low", "print template "+p)
+		return
+	}
+	switch {
+	case nw["output"] == "xml":
+		a.raise("medium", "XML export format "+p+" (a file for the tax office)")
+	case !reflect.DeepEqual(normalize(old["related"]), normalize(nw["related"])):
+		a.raise("medium", "print format "+p+" loads other records (related)")
+	default:
+		a.raise("low", "print format "+p)
+	}
 }
 
 // assessMapping rates a mapping file (contract 0081 §4): as the create: it runs, and high when a site file replaces a

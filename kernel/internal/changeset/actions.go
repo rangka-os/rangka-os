@@ -114,7 +114,10 @@ func (s *Service) ProposeFrom(ctx context.Context, a Actor, body map[string]any,
 	cs.Org = a.Org
 	for i, op := range cs.Ops {
 		if (op.Op == "create" || op.Op == "replace") && op.Content == "" {
-			return nil, &Error{422, "invalid_changeset", fmt.Sprintf("ops/%d: %s needs content (the full .rk text)", i, op.Op), nil}
+			return nil, &Error{422, "invalid_changeset", fmt.Sprintf("ops/%d: %s needs content (the full file text)", i, op.Op), nil}
+		}
+		if op.Op == "patch" && !strings.HasSuffix(op.Path, ".rk") { // contract 0135 §2: JSON Patch needs a parsed document
+			return nil, &Error{422, "invalid_changeset", fmt.Sprintf("ops/%d: patch works on .rk files only; use replace for %s", i, op.Path), nil}
 		}
 		if op.Op == "patch" && len(op.Patch) == 0 {
 			return nil, &Error{422, "invalid_changeset", fmt.Sprintf("ops/%d: patch needs a JSON Patch list", i), nil}

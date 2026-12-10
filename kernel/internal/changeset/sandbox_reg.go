@@ -3,6 +3,7 @@ package changeset
 import (
 	"context"
 	"fmt"
+	"os"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 )
@@ -20,8 +21,9 @@ func CheckPreviewable(cs *ChangeSet) error {
 
 // SandboxRegistry loads the registry the installation would have with the change set applied: the same
 // registry check validates (the sandbox copy with the ops applied, loaded with the sandbox roots). The temp
-// directory is removed before it returns, so the registry must not need files on disk afterwards (print
-// templates); a preview does not serve print. Unknown id is 404, a status that is not open is 409.
+// directory is removed before it returns, so what the registry reads from disk later is kept first: each print
+// format's template text (Print.Source, contract 0135 §5), and the site folder becomes the live one, where the
+// letterhead logos are (no change set writes them). Unknown id is 404, a status that is not open is 409.
 func (s *Service) SandboxRegistry(ctx context.Context, org, id string) (*meta.Registry, *ChangeSet, error) {
 	cs, err := s.Get(ctx, org, id)
 	if err != nil {
@@ -33,6 +35,16 @@ func (s *Service) SandboxRegistry(ctx context.Context, org, id string) (*meta.Re
 	v, reg, _, cleanup, _, err := s.check(cs)
 	if err != nil {
 		return nil, cs, err
+	}
+	if reg != nil {
+		for _, p := range reg.Prints {
+			if b, err := os.ReadFile(p.Template); err == nil {
+				p.Source = b
+			}
+		}
+		if reg.Site != nil && s.SiteDir != "" {
+			reg.Site.Dir = s.SiteDir
+		}
 	}
 	cleanup()
 	if reg == nil {

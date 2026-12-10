@@ -175,6 +175,23 @@ def total(c, model):
     return c.request.get(f"/api/v1/r/{model}?limit=1").json()["total"]
 
 
+def close_cashier_sessions(browser, ctx, who=KASIR):
+    """Closes who's open cashier sessions the way the counter does (a tutup_sesi created and submitted), so a scenario
+    that opens the counter from "no open session" does not depend on what an earlier scenario left open."""
+    c = browser.new_context(base_url=ctx["base"])
+    hdr = {"Content-Type": "application/json"}
+    try:
+        assert c.request.post("/auth/login", data=json.dumps({"email": who[0], "password": who[1]}), headers=hdr).status == 200
+        q = urllib.parse.quote("state == 'open' && cashier == '%s'" % who[0])
+        for s in c.request.get(f"/api/v1/r/sesi_kasir?limit=50&filter={q}").json()["data"]:
+            r = c.request.post("/api/v1/r/tutup_sesi", data=json.dumps({"shift": s["name"], "counted_cash": 0}), headers=hdr)
+            assert r.status == 201, r.text()
+            r = c.request.post(f"/api/v1/r/tutup_sesi/{r.json()['name']}/submit", data="{}", headers=hdr)
+            assert r.status == 200, r.text()
+    finally:
+        c.close()
+
+
 def test_offline_press_waits_in_the_queue_and_is_sent_once(browser, ctx):
     c, p = page_for(browser, ctx, STAF, PHONE)
     p.goto("/app/#/w/isi_jam")  # offline: queue
@@ -271,9 +288,11 @@ def test_counter_variants_one_tile_and_sheet(browser, ctx):
             p.get_by_role("button", name="Bayar Rp 60.000").wait_for()   # Besar is in the order at its own price
             assert "1 di pesanan" in p.locator(".ap-counter-item.variants").get_attribute("aria-label")
         c.close()
+    close_cashier_sessions(browser, ctx)  # the session it opened does not carry into the next scenario
 
 
 def test_counter_open_sell_split_hold_close(browser, ctx):
+    close_cashier_sessions(browser, ctx)  # this scenario starts from "no open session", whatever ran before it
     owner, _ = page_for(browser, ctx, OWNER, DESK)
     for name, cat, price, code in (("Kopi susu", "Minuman", 18000, "899001"), ("Es teh", "Minuman", 8000, ""), ("Roti bakar", "Makanan", 15000, "")):
         r = owner.request.post("/api/v1/r/menu", data=json.dumps({"menu_name": name, "category": cat, "price": price, "barcode": code}), headers={"Content-Type": "application/json"})
@@ -351,8 +370,8 @@ def test_counter_open_sell_split_hold_close(browser, ctx):
     form.locator("input").first.fill("150000")
     form.get_by_role("button", name="Tutup sesi").click()
     p.wait_for_selector(".ap-counter-open")
-    sessions = c.request.get("/api/v1/r/sesi_kasir?limit=5").json()["data"]
-    assert [s["state"] for s in sessions] == ["closed"], sessions
+    sessions = c.request.get("/api/v1/r/sesi_kasir?limit=50").json()["data"]
+    assert sessions and all(s["state"] == "closed" for s in sessions), sessions
     c.close()
 
 
@@ -1043,6 +1062,7 @@ def test_counter_scanner_and_scale_through_rangka_edge(browser, ctx):
         c.close()
     finally:
         edge.close()
+    close_cashier_sessions(browser, ctx)
     # head office sees the outlet's devices with rangka-edge's last heartbeat, and holds the outlet at one version
     status = {"version": "0.9.0", "platform": "linux/amd64", "queue": {"pending": 2, "rejected": 0}, "shift_open": True, "printers": [],
               "devices": [{"name": "timbangan", "driver": "scale", "status": "error", "error": "Timbangan tidak tersambung. Periksa kabel dan nyalakan timbangan.", "last_read_at": None}],
@@ -1352,7 +1372,8 @@ def test_work_shell_tour_clears_sync_pill(browser, ctx):
     the lit place is in the bottom bar the tour's sheet moves to the top; it must start below the pill, so the step's
     title and text are not covered, and its buttons stay on screen. The pill stays visible (the sync state)."""
     for size, vp in (("hp", PHONE375), ("hp-landscape", {"width": 568, "height": 320}), ("hp-landscape-long", {"width": 568, "height": 320}), ("tablet", TABLET)):
-        c, p = page_for(browser, ctx, STAF, vp, tours=True)
+        # pair_device fakes the pairing (no device token), so the browser's heartbeat is refused: status only, ignored
+        c, p = page_for(browser, ctx, STAF, vp, tours=True, allow=("/api/v1/edge/heartbeat",))
         put = lambda state: c.request.put("/api/v1/onboarding/tours/kenalan", data=json.dumps({"state": state}), headers={"Content-Type": "application/json"})
         assert put("seen").ok
         p.goto("/app/")

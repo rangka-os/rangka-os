@@ -681,6 +681,8 @@
           last_request_id: rid, state: "open", resolved_at: null, resolved_by: "", occurrences: (occ || []).map(function (o, i) {
             return Object.assign({ id: id * 100 + i, at: ago(lastMin + i * 7), level: level, message: message, request_id: i ? demoRid(id * 31 + i) : rid, trace_id: "", job_id: null, attempt: null, flow: "", model: "", record: "", actor: "", status: null }, o);
           }) });
+        var last = out[out.length - 1];
+        if (last.occurrences.length) last.last_request_id = last.occurrences[0].request_id; // the newest occurrence's
       }
       g("flow", "whatsapp_to_lead", "error", "validation_failed", "flow whatsapp_to_lead: Nomor WhatsApp wajib diisi", 3, 600, 12,
         [{ flow: "whatsapp_to_lead", job_id: 1287, actor: "flow:whatsapp_to_lead" }, { flow: "whatsapp_to_lead", job_id: 1281, actor: "flow:whatsapp_to_lead" }, { flow: "whatsapp_to_lead", job_id: 1270, actor: "flow:whatsapp_to_lead" }]);

@@ -423,6 +423,11 @@
     /** POST /messages/{name}/preview {record?, subject?, body?} → {subject, body, record, sample, problems}: the message
      *  rendered with a sample record; subject and body replace its texts for this preview only. Sends nothing. */
     api.messagePreview = function (name, body, signal) { return json("POST", "/api/v1/messages/" + enc(name) + "/preview", body || {}, signal); };
+    /* ----- print format designer (contract 0135 §5): always live, never under a change set's preview */
+    /** GET /print-designer/{format} → {name, model, label, paper, default, unit, site, raw, template, design, manual, files: {rk, html}}. */
+    api.printDesign = function (format) { return json("GET", "/api/v1/print-designer/" + enc(format)); };
+    /** POST /print-designer/render {model, record?, format?, paper?, label?, design | template} → {template, html, record, sample}. */
+    api.printDesignRender = function (body, signal) { return json("POST", "/api/v1/print-designer/render", body || {}, signal); };
     /** GET …/transitions (contract 0107 §6) → [{name, label, to, fields, require, held, primary}]: what the caller may
      *  run on this record now. */
     api.transitions = function (model, name) { return json("GET", wrec(model, name) + "/transitions").then(function (r) { return Array.isArray(r) ? r : (r && r.data) || []; }); };

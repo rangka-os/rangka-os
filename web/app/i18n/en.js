@@ -1878,6 +1878,7 @@
     "Ubah massal {model}": "Bulk edit of {model}",
     "Ubah menu": "Edit menu",
     "Ubah pesan": "Edit message",
+    "Desain cetakan": "Print designer",
     "Ubah tampilan dan data": "Change view and data",
     "Ubah {field}": "Edit {field}",
     "Ubah {field} {record}": "Edit {field} of {record}",

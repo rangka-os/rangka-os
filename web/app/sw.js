@@ -71,6 +71,7 @@
     "events.js",
     "notices.js",
     "ubah.js",
+    "printdesign.js",
     "dashboard.js",
     "docs.js",
     "history.js",

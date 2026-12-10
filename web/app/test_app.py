@@ -6313,6 +6313,52 @@ def test_ubah_edit_message(page, ctx):
     ctx.live.add("ubah")
 
 
+def test_ubah_print_designer(page, ctx):
+    """Desain cetakan (contract 0135 §6): a model without formats starts a new one from the default design; the kernel's
+    preview of the open record sits in a sandboxed frame; a block moves with Alt+arrow and is announced; a text with
+    markup prints escaped; Simpan applies a low-risk change set and the record prints with the new site format."""
+    owner = Http(ctx.base).login(*ctx.owner)
+    open_route(page, ctx, "#/r/deal/DEAL-00012")
+    page.get_by_role("heading", name=re.compile(".")).first.wait_for(timeout=15000)
+    ubah_on(page)
+    page.get_by_role("button", name="Desain cetakan").click()
+    dlg = page.get_by_role("dialog", name=re.compile("^Desain cetakan"))
+    dlg.wait_for(timeout=5000)
+    frame = dlg.locator("iframe[title='Pratinjau cetak']")
+    frame.wait_for(timeout=15000)
+    assert frame.get_attribute("sandbox") == "", "the preview frame runs no script: " + str(frame.get_attribute("sandbox"))
+    page.wait_for_function("() => (document.querySelector(\"iframe[title='Pratinjau cetak']\").getAttribute('srcdoc') || '').includes('DEAL-00012')", timeout=15000)
+    blocks = dlg.locator(".ap-pd-block-b")
+    first = blocks.nth(0).inner_text()
+    assert "Kop surat" in first, first
+    blocks.nth(0).focus()
+    page.keyboard.press("Alt+ArrowDown")
+    dlg.get_by_text("Kop surat dipindah ke posisi 2 dari", exact=False).wait_for(timeout=5000)
+    assert "Kop surat" in blocks.nth(1).inner_text(), "Alt+ArrowDown moved the letterhead down"
+    assert page.evaluate("() => document.activeElement && document.activeElement.textContent.includes('Kop surat')"), "focus follows the moved block"
+    dlg.get_by_role("button", name="Teks", exact=True).click()
+    dlg.get_by_label("Teks", exact=True).fill("<script>alert(1)</script> Halo cetak")
+    page.wait_for_function("() => (document.querySelector(\"iframe[title='Pratinjau cetak']\").getAttribute('srcdoc') || '').includes('&lt;script&gt;alert(1)&lt;/script&gt; Halo cetak')", timeout=15000)
+    dlg.get_by_label("Nama format").fill("Kartu peluang")
+    dlg.get_by_label("Kertas").select_option("58mm")
+    page.wait_for_function("() => (document.querySelector(\"iframe[title='Pratinjau cetak']\").getAttribute('srcdoc') || '').includes('print-58mm')", timeout=15000)
+    check_fits(page, ctx, "print designer")
+    if ctx.args.shots:
+        page.screenshot(path=os.path.join(ctx.args.shots, f"desain-cetakan-{ctx.args.width}.png"))
+    dlg.get_by_role("button", name="Simpan").click()
+    page.get_by_text("Perubahan diterapkan", exact=True).wait_for(timeout=20000)
+    st, d = owner.call("GET", "/api/v1/print-designer/kartu_peluang")
+    assert st == 200 and d["site"] and not d["manual"] and d["paper"] == "58mm" and d["model"] == "deal", d
+    req = urllib.request.Request(ctx.base + "/api/v1/r/deal/DEAL-00012/print?format=kartu_peluang")
+    page_html = owner.opener.open(req, timeout=10).read().decode()
+    assert "Halo cetak" in page_html and "<script>alert" not in page_html, page_html[:500]
+    done = ubah_changesets(ctx, "applied", "Desain format cetak Kartu peluang")
+    assert done and done[0]["risk"] == "low", done
+    st, out = owner.call("POST", f"/api/v1/changesets/{done[0]['id']}/revert")  # leave the catalogue without the format
+    assert st == 200, f"revert {done[0]['id']}: {st} {out}"
+    ctx.live.add("ubah")
+
+
 def test_ubah_field_overrides(page, ctx):
     """Atur kolom (contract 0126): a money field shows as locked, with no starting value and nothing that loosens it;
     a note and a list column on a plain field are a low-risk change set custom/deal.rk that applies at once."""

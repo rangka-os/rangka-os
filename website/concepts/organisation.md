@@ -91,6 +91,31 @@ views: {form: {add: [{field: x_po_number, after: customer}]}}
 - Overlay values are stored in the record's `x` JSONB column, so adding one needs no table change.
 - Module and app upgrades never touch overlays, so customisations survive every upgrade.
 
+### Changing an app's fields
+
+An overlay changes properties of the app's own fields with `overrides`, by field name: `required`, `hidden`,
+`read_only`, `default`, `label`, `help` and `in_list`
+([contract 0126](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0126-overlay-field-overrides.md)).
+In the app, Ubah mode's **Atur kolom** on a form writes them.
+
+```yaml
+# custom/customer.rk
+model: customer
+overrides:
+  phone: {required: true, help: {id: Nomor WhatsApp aktif}}
+  customer_group: {default: "'eceran'", in_list: true}
+  payment_terms: {read_only: false}
+```
+
+- A **locked** field only gets stricter: a field the app marks `locked: true`, every money and stock field, the IDR
+  twin of a money field and its currency and rate fields. An override may make it required, hidden or read-only, and
+  change its label, note or list place, but never turn one of those off where the app has it on, nor give it a starting
+  value (`field_locked`).
+- Who may change or see a field (`read_only_for`, `hidden_for`) is never an override.
+- On an app upgrade, an override that no longer fits (the field is gone, or the new version locks it) is a conflict the
+  owner fixes before the upgrade can be approved; one on a field the app changed but that still fits is a warning,
+  and it keeps applying after the upgrade.
+
 ## The company's own tables and automations
 
 A table or automation the company owns outright lives in the site itself: `models/x_<name>.rk` and

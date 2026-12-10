@@ -30,6 +30,7 @@ Search `rangka_meta` for the owner's noun in labels (`Pelanggan`, `Barang`, `Kar
 | --- | --- | --- | --- |
 | An installed model already has the field | Point the owner to it. Change nothing. A different word? Relabel with overlay `labels` | `custom/<model>.rk` | low (labels) |
 | An installed model is right but lacks a few facts | **Overlay field** (`x_` name) on that model | `custom/<model>.rk` | medium; high for money/stock fields |
+| An app field should be required, hidden, read-only, have a starting value, or read differently | Overlay `overrides.<field>` (contract 0126); never fork the app for it | `custom/<model>.rk` | low (label, help, in_list); medium; high on money/stock, role-limited or submittable fields |
 | An available catalogue app or module covers it | Compose it (`rangka-compose`); do not rebuild it | `config.rk` | medium |
 | The app exists but is `not_in_plan` | Say so; never rebuild it as a company model to get around the plan | none | — |
 | Something new the catalogue does not cover, with its own life (own list, own number, own dates) | **Company model** `models/x_<name>.rk` linking to the core models | `models/x_<name>.rk` | medium; high when submittable, append-only, moving stock or with money fields |
@@ -132,6 +133,11 @@ Common keys: `required`, `default` / `compute` (never both), `read_only`, `hidde
 `in_filter`, `unique`, `index`, `help`, `peek`, `on_delete` (links and multilinks) and `allow_group` (links), `min_rows` (tables), `set_once`, `read_only_for` / `hidden_for`.
 Checks on the value: `pattern`, `min_length` / `max_length` (text), `min` / `max` (numbers, dates, times), `message`,
 `required_if` and `read_only_if` (CEL); an overlay adds them to app fields with `checks` (contract 0111).
+An overlay sets `required`, `hidden`, `read_only`, `default`, `label`, `help` and `in_list` of an app field with
+`overrides: {<field>: {...}}` (contract 0126). A **locked** field (the app's `locked: true`, every money and stock field,
+an IDR twin, the currency or rate field of a money field) only gets stricter: no `required`, `hidden` or `read_only`
+turned off where the app has it on, and no `default` (`field_locked`). An app author marks `locked: true` on a field the
+app's logic depends on (a status a hook sets, a code other records read).
 
 ## 5. Documents, money and stock
 

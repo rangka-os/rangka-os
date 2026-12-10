@@ -36,6 +36,9 @@ as `"HH:MM"`), with an optional `message`, check a value on every save and live 
 field required when an expression is true; `read_only_if` stops a client changing it while an expression is true on
 the stored record. A company overlay adds checks to an app's fields with `checks: {<field>: {...}}`, never replacing
 one the app set ([contract 0111](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0111-field-types-and-field-checks.md)).
+It can also make an app field required, hidden or read-only, give it a starting value or another label, note or list
+place with `overrides: {<field>: {...}}`; a field the app marks `locked: true`, and every money and stock field, only
+gets stricter ([contract 0126](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0126-overlay-field-overrides.md)).
 
 ```yaml
   - {name: code, type: data, label: {id: Kode}, pattern: "KJ-[0-9]{4}", message: {id: Kode seperti KJ-0001}}

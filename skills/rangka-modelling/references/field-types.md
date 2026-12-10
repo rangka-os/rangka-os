@@ -199,6 +199,21 @@ checks:
   credit_limit: {max: 100000000}
 ```
 
+An overlay changes properties of the app's fields with `overrides`, by field name (contract 0126): `required`,
+`hidden`, `read_only`, `default`, `label`, `help`, `in_list`. A locked field (`locked: true`, a money or stock field, an
+IDR twin, the currency or rate field of a money field) only gets stricter: turning `required`, `hidden` or `read_only`
+off where the app has it on, or any `default`, is `field_locked`. Other codes: `override_key` (a default on a computed
+field), `override_conflict` (`labels` and an override's `label` on one field), `heading_key`, `password_key`,
+`on_delete_required`, `unknown_field`.
+
+```yaml
+model: customer
+overrides:
+  phone: {required: true, help: {id: Nomor WhatsApp aktif}}
+  customer_group: {default: "'eceran'", in_list: true}
+  credit_limit: {read_only: true}
+```
+
 ## Common keys
 
 | Key | Means | Note |
@@ -212,6 +227,7 @@ checks:
 | `unique` | no two records share the value (per organisation) | real columns only: no effect on `x_` overlay fields |
 | `index` | the kernel indexes it | links are indexed already |
 | `set_once` | a client fills it once | proof fields |
+| `locked` | an overlay's `overrides` may only make it stricter (contract 0126) | money and stock fields are locked without it |
 | `on_delete` | links: what deleting the linked record does here. `restrict` (default) refuses the delete, `cascade` deletes this record too, `set_null` empties the field | `cascade` only on a model that is not a document, a child or a ledger (an address of a customer); `set_null` not on a required field (contract 0106) |
 | `read_only_for` / `hidden_for` | per role | adding or changing them is high risk |
 | `help` | a sentence under the field | owner's words |

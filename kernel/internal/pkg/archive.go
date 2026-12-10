@@ -282,7 +282,8 @@ var unitFiles = map[string]bool{"module.rk": true, "app.rk": true, "README.md": 
 
 // unitFolders are the only folders allowed directly under unit/ (contract 0004 §1).
 var unitFolders = map[string]bool{"models": true, "flows": true, "dashboards": true, "roles": true, "imports": true,
-	"print": true, "processes": true, "screens": true, "portal": true, "defaults": true, "skills": true}
+	"print": true, "processes": true, "screens": true, "portal": true, "defaults": true, "skills": true,
+	"patches": true} // contract 0134 §1
 
 // exts are the only file extensions allowed (contract 0004 §8).
 var exts = map[string]bool{".rk": true, ".html": true, ".md": true, ".json": true, ".xml": true, ".txt": true}

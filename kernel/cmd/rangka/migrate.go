@@ -69,6 +69,7 @@ func cmdMigrate(args []string) int {
 		}
 	}
 	printSteps(res.Steps, res.Refused)
+	printPatches(res.Patches)
 	for _, n := range res.Notes {
 		fmt.Println("-- note:", n)
 	}
@@ -97,6 +98,28 @@ func printSteps(steps, refused []store.Step) {
 	}
 	for _, s := range refused {
 		fmt.Printf("-- refused (needs --allow-destructive): %s\n", strings.TrimSpace(s.SQL))
+	}
+}
+
+// printPatches prints the data patches of a migration (contract 0134 §2): pending ones in a dry run, grouped by
+// patch with the number of orgs, and what each run wrote otherwise.
+func printPatches(runs []store.PatchRun) {
+	type key struct{ unit, name, since string }
+	var order []key
+	orgs := map[key]int{}
+	for _, r := range runs {
+		k := key{r.Unit, r.Name, r.Since}
+		if r.Ran {
+			fmt.Printf("-- data patch %s/%s (since %s) in %s: %d created, %d updated, %d deleted\n", r.Unit, r.Name, r.Since, r.Org, r.Created, r.Updated, r.Deleted)
+			continue
+		}
+		if orgs[k] == 0 {
+			order = append(order, k)
+		}
+		orgs[k]++
+	}
+	for _, k := range order {
+		fmt.Printf("-- data patch %s/%s (since %s): %d org(s)\n", k.unit, k.name, k.since, orgs[k])
 	}
 }
 

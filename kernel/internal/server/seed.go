@@ -35,6 +35,13 @@ func Seed(ctx context.Context, db *pg.Pool, reg *meta.Registry, o SeedOptions) (
 	if err := SyncOrgs(ctx, db, reg); err != nil {
 		return nil, err
 	}
+	// contract 0134 §2: an org seeded for the first time (no member yet) records the data patches as applied, without
+	// running them, once it is seeded: its fixtures and defaults are the current version's
+	members, err := db.Query(pg.WithOrg(ctx, ""), "select 1 from rk_members where org_id = $1 limit 1", o.Org)
+	if err != nil {
+		return nil, err
+	}
+	fresh := len(members.Rows) == 0
 	// an existing account linked to an upstream sign-in and not yet in this org would let that upstream
 	// identity in as the owner: the seed never does that (`rangka user add --allow-linked` is the deliberate way)
 	linked, err := auth.LinkedOutside(ctx, db, o.Email, o.Org)
@@ -94,6 +101,11 @@ func Seed(ctx context.Context, db *pg.Pool, reg *meta.Registry, o SeedOptions) (
 	// owners have an employee record too (contract 0056 §5)
 	if _, err := e.SyncMemberRecord(ctx, o.Org, owner); err != nil {
 		return nil, fmt.Errorf("seed: employee record of %s: %w", o.Email, err)
+	}
+	if fresh {
+		if _, err := store.BaselinePatches(pg.WithOrg(ctx, o.Org), db, reg, o.Org); err != nil {
+			return nil, fmt.Errorf("seed: data patches: %w", err)
+		}
 	}
 	return st, nil
 }

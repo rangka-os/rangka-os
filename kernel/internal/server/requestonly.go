@@ -48,12 +48,12 @@ func (s *Server) checkMigrated(ctx context.Context, reg *meta.Registry) error {
 	if err != nil {
 		return fmt.Errorf("migrate check: %w", err)
 	}
-	ok := len(res.Statements) == 0
+	ok := len(res.Statements) == 0 && len(res.Patches) == 0 // a pending data patch too (contract 0134 §2)
 	s.migrated.mu.Lock()
 	s.migrated.ok, s.migrated.checked = ok, time.Now()
 	s.migrated.mu.Unlock()
 	if !ok {
-		s.Cfg.Logf("request-only: the database is behind the metadata (%d statement(s)); answering 503 until `rangka migrate` runs", len(res.Statements))
+		s.Cfg.Logf("request-only: the database is behind the metadata (%d statement(s), %d data patch(es)); answering 503 until `rangka migrate` runs", len(res.Statements), len(res.Patches))
 	}
 	return nil
 }

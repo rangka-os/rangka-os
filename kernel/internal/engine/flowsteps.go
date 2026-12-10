@@ -94,6 +94,9 @@ func (r *flowRun) deleteStep(st map[string]any, i string) error {
 	if mn == "" || name == "" {
 		return badRequest(fmt.Sprintf("flow %s step %s: delete needs a variable holding a record found or created earlier", r.f.Name, i))
 	}
+	if err := r.patchWrite(mn, i); err != nil {
+		return err
+	}
 	if o.eventRecord == mn+"/"+name {
 		// the save that started this flow answers with its record once the flow ends: it cannot be gone
 		return conflict("flow_delete_event_record", fmt.Sprintf("flow %s step %s: %s %s sedang disimpan dan memicu alur ini, jadi tidak bisa dihapus oleh alur yang sama", r.f.Name, i, mn, name))

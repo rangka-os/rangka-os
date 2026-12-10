@@ -549,6 +549,9 @@ func TestCheckPathCaseCollision(t *testing.T) {
 		{"unit/models/x.sh", true, true}, // a folder name has no extension rule; a ghost folder is refused by Read
 		{"unit/models/a/b/c/d.rk", false, true},
 		{"unit/module.rk", true, false},
+		{"unit/patches/pisah_nama.rk", false, true}, // data patches (contract 0134 §1)
+		{"unit/patches", true, true},
+		{"unit/patches/a.js", false, false},
 	} {
 		err := pkg.CheckPath(c.p, c.isDir, map[string]string{})
 		if (err == nil) != c.ok {

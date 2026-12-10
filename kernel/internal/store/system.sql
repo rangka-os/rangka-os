@@ -1422,3 +1422,24 @@ alter table rk_delivery_sends enable row level security;
 alter table rk_delivery_sends force row level security;
 drop policy if exists rk_org on rk_delivery_sends;
 create policy rk_org on rk_delivery_sends using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- data patches already run (contract 0134 §2): one row per org, unit and patch, written in the migration transaction
+-- with the patch's writes, so each patch runs once per org. baseline marks a patch recorded at an org's first seed
+-- without running (its data is the current version's). hash is the sha256 of the patch text that ran. Org data: RLS
+-- like the model tables, carried by backups.
+create table if not exists rk_data_patches (
+  org_id     text not null,
+  unit       text not null,
+  patch      text not null,
+  since      text not null default '',
+  hash       text not null default '',
+  baseline   boolean not null default false,
+  created    int not null default 0,
+  updated    int not null default 0,
+  deleted    int not null default 0,
+  applied_at timestamptz not null default now(),
+  primary key (org_id, unit, patch)
+);
+alter table rk_data_patches enable row level security;
+alter table rk_data_patches force row level security;
+drop policy if exists rk_org on rk_data_patches;
+create policy rk_org on rk_data_patches using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));

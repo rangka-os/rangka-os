@@ -782,6 +782,9 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			r.out.Steps = append(r.out.Steps, fmt.Sprintf("%s: %s %s → %d", i, kind, mn, len(found)))
 		case st["create"] != nil:
 			mn := str(st["create"])
+			if err := r.patchWrite(mn, i); err != nil {
+				return err
+			}
 			input, err := r.setValues(st, i)
 			if err != nil {
 				return err
@@ -800,6 +803,9 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			mn, name := str(target["_model"]), str(target["name"])
 			if mn == "" || name == "" {
 				return badRequest(fmt.Sprintf("flow %s step %s: update needs a variable holding a record found or created earlier", r.f.Name, i))
+			}
+			if err := r.patchWrite(mn, i); err != nil {
+				return err
 			}
 			input, err := r.setValues(st, i)
 			if err != nil {

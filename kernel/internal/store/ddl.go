@@ -660,6 +660,9 @@ type MigrateResult struct {
 	Notes      []string `json:"notes"`
 	Files      int      `json:"files"`
 	Changed    []string `json:"changed_files"`
+	// Patches are the data patches (contract 0134): pending ones in a dry run (Ran false), the ones run otherwise,
+	// and a rehearsal's findings
+	Patches []PatchRun `json:"patches,omitempty"`
 }
 
 // ErrDestructive is returned (wrapped) when a plan has destructive steps and they are not allowed.
@@ -678,6 +681,12 @@ type MigrateOpts struct {
 	// Keep are extra tables never renamed or dropped; MigrateWith always adds KeepTables(reg), the detached units'
 	// tables (contract 0004 §7)
 	Keep map[string]bool
+	// Rehearse runs the whole migration, data patches included, in one transaction that is always rolled back
+	// (contract 0134 §5): refused destructive steps are left out instead of failing it, Before is not called, each
+	// patch runs twice (Idempotent) and a failing patch is reported in its PatchRun and as a *PatchError.
+	Rehearse bool
+	// PatchOrgs limits the orgs whose data patches run (or are listed) to these; nil means every seeded org
+	PatchOrgs []string
 }
 
 // Migrate creates kernel tables, applies the model diff in one transaction and records file hashes.
@@ -688,17 +697,24 @@ func Migrate(ctx context.Context, db *pg.Pool, reg *meta.Registry, dryRun bool, 
 // MigrateWith plans the model diff as steps, refuses destructive steps unless allowed, and applies the rest in
 // one transaction, recording them with their reverses in rk_migrations. The installed package units' pending data
 // steps (contract 0004 §6.4) run in the same transaction and are recorded in rk_package_steps: renames before the
-// model diff, which is planned as if they had run, and copies after it. The detached units' tables are kept.
+// model diff, which is planned as if they had run, and copies after it. The detached units' tables are kept. The
+// pending data patches of every seeded org (contract 0134) run in the same transaction after the copies and before
+// the destructive steps, and are recorded in rk_data_patches; a failing one rolls everything back.
 func MigrateWith(ctx context.Context, db *pg.Pool, reg *meta.Registry, o MigrateOpts) (*MigrateResult, error) {
 	return migrate(ctx, db, reg, Tables(reg), o)
 }
 
 func migrate(ctx context.Context, db *pg.Pool, reg *meta.Registry, desired []Table, o MigrateOpts) (*MigrateResult, error) {
-	q, done, err := kernelTables(ctx, db, o.DryRun)
+	q, done, err := kernelTables(ctx, db, o.DryRun || o.Rehearse)
 	if err != nil {
 		return nil, err
 	}
 	defer done()
+	if o.Rehearse { // contract 0134 §5: a rehearsal never waits long on the live tables
+		if _, err := q.Exec(ctx, "set local lock_timeout = '5s'; set local statement_timeout = '60s'"); err != nil {
+			return nil, err
+		}
+	}
 	live, err := Introspect(ctx, q)
 	if err != nil {
 		return nil, err
@@ -743,6 +759,7 @@ func migrate(ctx context.Context, db *pg.Pool, reg *meta.Registry, desired []Tab
 			steps = append(steps, p.migrationStep())
 		}
 	}
+	nCopy := len(steps) - nPre
 	steps = append(steps, destructive...)
 	res := &MigrateResult{Notes: notes, Risk: HighestRisk(steps)}
 	for _, s := range steps {
@@ -766,25 +783,46 @@ func migrate(ctx context.Context, db *pg.Pool, reg *meta.Registry, desired []Tab
 		}
 	}
 	res.Files = len(paths)
-	if len(res.Refused) > 0 {
+	if len(res.Refused) > 0 && !o.Rehearse {
 		return res, refusal(res.Refused, "rangka migrate --dry-run --allow-destructive", "rangka migrate --allow-destructive")
 	}
-	if o.DryRun {
-		return res, nil
-	}
-	if o.Before != nil && len(res.Steps) > 0 {
-		if err := o.Before(ctx, res.Steps); err != nil {
-			return nil, fmt.Errorf("before migrate: %w", err)
-		}
-	}
-	tx, err := db.Begin(ctx)
+	orgs, err := PatchOrgs(ctx, q, o.PatchOrgs)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
+	pending, err := PendingPatches(ctx, q, reg, orgs)
+	if err != nil {
+		return nil, err
+	}
+	if o.DryRun && !o.Rehearse {
+		for _, p := range pending {
+			res.Patches = append(res.Patches, p.plan())
+		}
+		return res, nil
+	}
+	// the production backup comes first when anything is to run, patches included (contract 0134 §2)
+	if o.Before != nil && !o.Rehearse && (len(res.Steps) > 0 || len(pending) > 0) {
+		before := res.Steps
+		for _, p := range pending {
+			before = append(slices.Clip(before), Step{SQL: fmt.Sprintf("-- data patch %s/%s in %s", p.Patch.Unit, p.Patch.Name, p.Org), Risk: RiskMedium})
+		}
+		if err := o.Before(ctx, before); err != nil {
+			return nil, fmt.Errorf("before migrate: %w", err)
+		}
+	}
+	var tx *pg.Tx
+	if o.Rehearse {
+		tx = q.(*pg.Tx) // the dry run's transaction, rolled back by done
+	} else {
+		if tx, err = db.Begin(ctx); err != nil {
+			return nil, err
+		}
+		defer tx.Rollback(ctx)
+	}
 	// the field backfill runs after the additive steps and before the copies, so a compute does not overwrite the
-	// copied values; the destructive steps run last (nothing before nPre is ever refused)
-	pre, post := res.Steps[:nPre], res.Steps[nPre:]
+	// copied values; the data patches run after the copies; the destructive steps run last (nothing before nPre is
+	// ever refused)
+	pre, copied, post := res.Steps[:nPre], res.Steps[nPre:nPre+nCopy], res.Steps[nPre+nCopy:]
 	for _, s := range pre {
 		if _, err := tx.Exec(ctx, s.SQL); err != nil {
 			return nil, fmt.Errorf("%s: %w", firstLine(s.SQL), err)
@@ -802,6 +840,19 @@ func migrate(ctx context.Context, db *pg.Pool, reg *meta.Registry, desired []Tab
 	}
 	if err := RepathTrees(ctx, tx, reg); err != nil { // contract 0112 §2: paths follow the parent links
 		return nil, err
+	}
+	for _, s := range copied {
+		if _, err := tx.Exec(ctx, s.SQL); err != nil {
+			return nil, fmt.Errorf("%s: %w", firstLine(s.SQL), err)
+		}
+	}
+	runs, perr := runPatches(ctx, db, tx, reg, pending, o.Rehearse)
+	res.Patches = runs
+	if perr != nil {
+		if o.Rehearse {
+			return res, perr
+		}
+		return nil, perr
 	}
 	for _, s := range post {
 		if _, err := tx.Exec(ctx, s.SQL); err != nil {
@@ -829,6 +880,9 @@ func migrate(ctx context.Context, db *pg.Pool, reg *meta.Registry, desired []Tab
 	}
 	if _, err := tx.Query(ctx, "delete from rk_meta_files where not (path = any($1))", pg.Array(paths)); err != nil {
 		return nil, err
+	}
+	if o.Rehearse {
+		return res, nil // done rolls it back
 	}
 	return res, tx.Commit(ctx)
 }

@@ -240,6 +240,9 @@ type op struct {
 	changedSeen map[string]bool
 	// manualRun is set for a flow a caller started through REST with an event of their own (contract 0026).
 	manualRun bool
+	// patchUnit is the unit whose data patch the unit of work runs (contract 0134 §3): its steps write only that unit's
+	// models
+	patchUnit string
 	// dryRun: the unit of work is always rolled back (a mapping preview, contract 0081 §5); nothing it does may leave a
 	// trace outside the transaction, so notices are not sent and take no rate slot
 	dryRun bool

@@ -205,6 +205,14 @@ Every step records its reverse.
   again. `--dry-run` does not compute the values.
 - `--rollback n` undoes the last n migrations (n of at least 1). A rollback whose reverse drops a column or table is
   destructive too and needs `--allow-destructive`. It supports `--dry-run`.
+- **Data patches** ([contract 0134](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0134-module-data-patches.md)):
+  a module or app may ship `patches/<name>.rk`, flow steps that bring old records in line with the version that ships
+  them. They run in the same transaction, after the new columns are filled and before destructive steps, once per
+  organisation that has members, as the system, through every record rule; each is recorded in `rk_data_patches`.
+  A patch that fails rolls the whole migration back and the error names the organisation, the unit and the patch.
+  In production the pre-migrate backup is written when anything is pending, a patch included. `--dry-run` lists the
+  pending ones (`-- data patch <unit>/<name> (since <v>): <n> org(s)`); `--rollback` does not undo them (the backup
+  does). `rangka seed` of a new organisation records the patches that exist as applied without running them.
 - `serve` migrates at start-up and refuses to start on a destructive retype, with a message that points to
   `rangka migrate --allow-destructive`.
 - **Change sets never apply destructive DDL.** Validate and preview report such a step as an error that names

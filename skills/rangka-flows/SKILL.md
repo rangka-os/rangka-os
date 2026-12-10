@@ -234,6 +234,22 @@ and logged by the kernel. Write a flow only for an event that is not a record wr
   already computes it, show that rule and where the rate is set, then ask whether it fits; otherwise ask the rule
   before you draft. Never let the agent or a model decide an amount.
 
+## 7a. Data patches in a module (app authors)
+
+When a module version needs its old records changed, ship `patches/<name>.rk` in the module, not an operator note
+(contract 0134): `name` (the file name), `since` (the version that ships it, at most the module's `version`), `label`,
+and `steps` (flow steps).
+
+- It runs once per organisation inside the migration of the upgrade; a failure rolls the upgrade back. Never ask a
+  person to run SQL instead.
+- Only `find`, `find_all`, `create`, `update`, `delete`, `set`, `for_each`, `if`/`then`/`else`, `map` and `return`.
+  `notify`, `call`, `emit`, `wait`, `approve`, `run_flow` and `transition` are refused (`patch_step`).
+- Write only the module's own models (an app: its modules'); `create` of another unit's model is `patch_model`.
+  Ledger and stock rows are never created by a patch, and submitted documents stay as they are.
+- Make it idempotent: `find_all ... where:` selects only records not fixed yet. The change-set preview runs it twice
+  and warns (`patch_not_idempotent`) when the second run still writes.
+- Organisations never write patches: their data changes are flows, imports or people.
+
 ## 8. Propose it
 
 1. MCP `rangka_changeset_propose {title, reason, ops}` with `create` ops on `flows/x_<name>.rk` or

@@ -568,6 +568,12 @@ data: {"id":"ntc_9f2c…","kind":"kernel.approval.requested","severity":"warn","
 | GET · POST | `/changesets` | List; propose → 201 with `layers`, `risk`, `status: proposed`. An assistant (Zafdoz) proposes over MCP: a change set that touches a part only a person may change (`apps/`, `system.rk`, roles, `config.ai`…) is refused with `ai_forbidden_path` and the paths (sorted, unique) at `structuredContent.detail.paths`. Over REST an assistant's write is refused earlier with 403 `ai_forbidden` |
 | GET | `/changesets/{id}` | Full change set with validation, preview (`migrations`, `affected`, `files[{path, before, after}]`) and history. Every change set carries `approvable_by`: the roles that may approve it (`["owner"]` for high risk, else `config.ai.approvers` plus `owner`, sorted) |
 | POST | `/changesets/{id}/validate` · `preview` · `approve` · `reject` · `apply` · `revert` | Approve only from `previewed`, by a signed-in approver; high risk owner only (403 `owner_required`) |
+| GET | `/patches` | The data patches of the installed modules and apps in run order, with this organisation's record: `{patches: [{unit, name, since, label, file, applied_at, baseline, created, updated, deleted}]}`; `applied_at` is null while pending (contract 0134). Needs the right to propose changes; the assistant may read |
+
+A preview of a change set after which the organisation has pending data patches carries `preview.patches`: the kernel
+rehearses the apply (the migration, then the patches, twice) in a transaction it rolls back, and reports per patch
+`created`, `updated`, `deleted`, its `steps`, `idempotent` and any `error`. A patch that fails makes the change set
+`invalid` (`patch_failed`); one that still writes on a second run is the warning `patch_not_idempotent`.
 
 ### Live preview
 

@@ -19,13 +19,13 @@ func TestBrokenScriptsCodes(t *testing.T) {
 		got[it.Code] = true
 	}
 	for _, c := range []string{"schema", "name_mismatch", "script_name", "script_on", "script_model", "script_run_as", "script_limits",
-		"script_schedule", "script_source", "script_handler", "script_call", "script_grant"} {
+		"script_schedule", "script_source", "script_handler", "script_call", "script_grant", "script_field", "script_button"} {
 		if !got[c] {
 			t.Errorf("no %s", c)
 		}
 	}
 	for _, it := range rep.All() {
-		if strings.Contains(it.File, "cek_kota") && strings.Contains(it.File, "contacts") || strings.Contains(it.File, "rekap") {
+		if strings.Contains(it.File, "cek_kota") && strings.Contains(it.File, "contacts") || strings.Contains(it.File, "rekap") || strings.Contains(it.File, "kota_awal") {
 			t.Errorf("a valid script is reported: %+v", it)
 		}
 	}
@@ -56,6 +56,49 @@ func TestScriptsRegistry(t *testing.T) {
 	}
 	if l := (&Script{On: ScriptValidate, CPUMs: 900}).Limit(); l.CPUMs != 200 {
 		t.Errorf("a manifest raised the limit: %+v", l)
+	}
+}
+
+// Form events (contract 0108, #365): they run in the form only, with the form's limit, and the form lists them
+// beside a runs: [form, server] validate.
+func TestFormScriptsRegistry(t *testing.T) {
+	reg, _ := ValidateOpts(Options{AppsDir: "../../testdata/broken-scripts/apps", SiteDir: "../../testdata/broken-scripts/site"}, nil, schema.Embedded())
+	s := reg.Script("kota_awal")
+	if s == nil || !s.IsForm() || !s.RunsInForm() || s.RunsOnServer() || strings.Join(s.Runs, ",") != "form" {
+		t.Fatalf("kota_awal = %+v", s)
+	}
+	if l := s.Limit(); l != ScriptFormLimit {
+		t.Errorf("form event limit %+v", l)
+	}
+	ch := reg.Script("kota_ubah")
+	if ch == nil || strings.Join(ch.Fields, ",") != "city,tidak_ada" {
+		t.Fatalf("kota_ubah = %+v", ch)
+	}
+	b := reg.Script("tombol_ganda")
+	if b == nil || b.Button == nil || b.Button.Call != "cek_kota" || b.Button.Action != "hapus_semua" || b.Button.Label.Text() != "Cek" {
+		t.Fatalf("tombol_ganda = %+v", b)
+	}
+	var names []string
+	for _, x := range reg.FormScripts("customer") {
+		names = append(names, x.Name)
+	}
+	// cek_kota (validate, runs: [form, server]) and the form events; batas_tinggi (server only) is not in the form
+	for _, want := range []string{"cek_kota", "kota_awal", "kota_ubah"} {
+		if !strings.Contains(strings.Join(names, ","), want) {
+			t.Errorf("FormScripts(customer) = %v, want %s", names, want)
+		}
+	}
+	if strings.Contains(strings.Join(names, ","), "batas_tinggi") {
+		t.Errorf("a server-only script is in the form: %v", names)
+	}
+	if l := (&Script{On: ScriptValidate, CPUMs: 150}).FormLimit(); l.CPUMs != 100 || l.Calls != 20 {
+		t.Errorf("FormLimit %+v", l)
+	}
+	if l := (&Script{On: ScriptValidate, CPUMs: 40}).FormLimit(); l.CPUMs != 40 {
+		t.Errorf("FormLimit lowered %+v", l)
+	}
+	if got := reg.ScriptsOn("customer", ScriptValidate); len(got) == 0 {
+		t.Error("ScriptsOn")
 	}
 }
 

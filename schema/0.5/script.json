@@ -25,7 +25,7 @@
     },
     "model": {
       "$ref": "model.json#/$defs/name",
-      "description": "The model whose records trigger the script; required except for api and schedule (validator script_on)."
+      "description": "The model whose records (or whose form) trigger the script; required except for api and schedule (validator script_on)."
     },
     "on": {
       "enum": [
@@ -35,9 +35,12 @@
         "after_submit",
         "after_cancel",
         "api",
-        "schedule"
+        "schedule",
+        "form_load",
+        "form_change",
+        "form_button"
       ],
-      "description": "When the script runs: before_save returns a patch or {error, field}; validate nothing or {error, field} (or a list); after_* nothing; api a JSON value for POST /api/v1/m/<name>; schedule nothing, on its cron."
+      "description": "When the script runs: before_save returns a patch or {error, field}; validate nothing or {error, field} (or a list); after_* nothing; api a JSON value for POST /api/v1/m/<name>; schedule nothing, on its cron. form_load, form_change and form_button run in the web app's form only (never on the server) and act through form.*; form_button may return the body of its button's call."
     },
     "runs": {
       "type": "array",
@@ -49,7 +52,7 @@
       },
       "minItems": 1,
       "uniqueItems": true,
-      "description": "validate and before_save only; default [server]. A script that runs in the form calls only rk.get, rk.find, rk.now, rk.user, rk.org, rk.tz and rk.log (validator script_call)."
+      "description": "validate and before_save only; default [server]. A script that runs in the form calls only rk.get, rk.find, rk.now, rk.user, rk.org, rk.tz and rk.log (validator script_call). Form events run in the form only: leave it out or write [form]."
     },
     "async": {
       "type": "boolean",
@@ -63,6 +66,38 @@
       "type": "string",
       "minLength": 1,
       "description": "schedule only: a 5-field cron in system.rk scheduler.timezone, or @hourly, @daily, @weekly, @monthly, @yearly."
+    },
+    "fields": {
+      "type": "array",
+      "items": {
+        "$ref": "model.json#/$defs/name"
+      },
+      "minItems": 1,
+      "uniqueItems": true,
+      "description": "form_change only: the fields whose change runs the script; absent = a change to any field (validator script_field)."
+    },
+    "button": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label"
+      ],
+      "description": "form_button only (and required there): the button the form shows. call names an api script the form calls with the handler's answer as the body, action one of the model's actions; then the handler runs again with ctx.reply (or ctx.error). Not both (validator script_button).",
+      "properties": {
+        "label": {
+          "$ref": "model.json#/$defs/label"
+        },
+        "icon": {
+          "type": "string",
+          "minLength": 1
+        },
+        "call": {
+          "$ref": "model.json#/$defs/name"
+        },
+        "action": {
+          "$ref": "model.json#/$defs/name"
+        }
+      }
     },
     "limits": {
       "type": "object",

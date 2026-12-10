@@ -67,9 +67,18 @@ func (v *validator) scriptShape(p string, s *Script, d map[string]any, on string
 			v.rep.extra("error", p, "on", "script_on", fmt.Sprintf("model %s is not submittable, so it has no %s (contract 0108 §2)", model, on))
 		}
 	}
-	if d["runs"] != nil && on != ScriptValidate && on != ScriptBeforeSave {
-		v.rep.extra("error", p, "runs", "script_on", "runs: is for validate and before_save scripts; the others run on the server only (contract 0108 §2)")
+	form := contains(ScriptFormEvents, on)
+	if d["runs"] != nil {
+		switch {
+		case form:
+			if l := asList(d["runs"]); len(l) != 1 || l[0] != "form" {
+				v.rep.extra("error", p, "runs", "script_on", fmt.Sprintf("%s scripts run in the form only: leave runs: out or write runs: [form] (contract 0108, form events)", on))
+			}
+		case on != ScriptValidate && on != ScriptBeforeSave:
+			v.rep.extra("error", p, "runs", "script_on", "runs: is for validate and before_save scripts; the others run on the server only (contract 0108 §2)")
+		}
 	}
+	v.scriptForm(p, d, on, model, hasModel && scriptEventModel(on), all)
 	if d["async"] == true && !s.IsAfter() {
 		v.rep.extra("error", p, "async", "script_on", "async: is for after_save, after_submit and after_cancel scripts (contract 0108 §6)")
 	}
@@ -81,6 +90,62 @@ func (v *validator) scriptShape(p string, s *Script, d map[string]any, on string
 		v.rep.extra("error", p, "schedule", "script_on", "schedule: is for schedule scripts (contract 0108 §2)")
 	case hasSched && !CronOK(sched):
 		v.rep.extra("error", p, "schedule", "script_schedule", fmt.Sprintf(`"%s" is not a cron: five fields (minute hour day month weekday) or @hourly, @daily, @weekly, @monthly, @yearly`, sched))
+	}
+}
+
+// scriptForm checks the keys of form events (script_on, script_field, script_button): fields: only on form_change,
+// naming fields of the model; button: required on form_button and only there, calling an api script or running one
+// of the model's actions, not both.
+func (v *validator) scriptForm(p string, d map[string]any, on, model string, modelOK bool, all map[string]vis) {
+	if d["fields"] != nil && on != ScriptFormChange {
+		v.rep.extra("error", p, "fields", "script_on", "fields: is for form_change scripts (contract 0108, form events)")
+	} else if d["fields"] != nil && modelOK {
+		if names := modelFieldNames(all, model); names != nil {
+			for i, f := range asList(d["fields"]) {
+				if n, ok := f.(string); ok && !names[n] {
+					v.rep.extra("error", p, fmt.Sprintf("fields/%d", i), "script_field", fmt.Sprintf(`"%s" is not a field of %s`, n, model))
+				}
+			}
+		}
+	}
+	switch {
+	case on == ScriptFormButton && d["button"] == nil:
+		v.rep.extra("error", p, "on", "script_on", "a form_button script needs button: {label, and call: an api script or action: an action} (contract 0108, form events)")
+	case on != ScriptFormButton && d["button"] != nil:
+		v.rep.extra("error", p, "button", "script_on", "button: is for form_button scripts (contract 0108, form events)")
+	}
+	bm := asMap(d["button"])
+	if on != ScriptFormButton || bm == nil {
+		return
+	}
+	call, hasCall := bm["call"].(string)
+	action, hasAction := bm["action"].(string)
+	if hasCall && hasAction {
+		v.rep.extra("error", p, "button", "script_button", "a button calls an api script or runs an action, not both (contract 0108, form events)")
+	}
+	if hasCall {
+		api := false
+		for _, s := range v.reg.scriptFiles {
+			if s.Name == call && s.On == ScriptAPI {
+				api = true
+			}
+		}
+		if !api {
+			v.rep.extra("error", p, "button/call", "script_button", fmt.Sprintf(`"%s" is not an api script; a button calls an api script (contract 0108, form events)`, call))
+		}
+	}
+	if hasAction && modelOK {
+		if x, ok := all[model]; ok {
+			found := false
+			for _, a := range asList(x.m.Raw["actions"]) {
+				if asMap(a)["name"] == action {
+					found = true
+				}
+			}
+			if !found {
+				v.rep.extra("error", p, "button/action", "script_button", fmt.Sprintf(`"%s" is not an action of %s`, action, model))
+			}
+		}
 	}
 }
 
@@ -152,16 +217,20 @@ func (v *validator) scriptSource(s *Script, on string) {
 	if !jsHandler(toks, on) {
 		v.rep.extra("error", s.JSPath, "(root)", "script_handler", fmt.Sprintf("the code defines no top-level function %s(...): the handler is named after on: (contract 0108 §2)", on))
 	}
-	shared := s.Shared()
+	form := s.IsForm()
+	shared := s.Shared() && !form
 	for _, c := range jsCalls(toks) {
 		msg := ""
 		switch {
 		case c.obj == "form" && !contains(ScriptFormCalls, c.name):
 			msg = fmt.Sprintf("form.%s is not a form call (contract 0108 §3)", c.name)
+		case c.obj == "form" && form:
 		case c.obj == "form":
 			msg = fmt.Sprintf("form.%s runs in the form, not on the server: the server runs this script too (contract 0108 §3)", c.name)
 		case !contains(ScriptCalls, c.name):
 			msg = fmt.Sprintf("rk.%s is not a script call (contract 0108 §3)", c.name)
+		case form && !contains(ScriptSharedCalls, c.name):
+			msg = fmt.Sprintf("rk.%s runs on the server only; a form script calls only rk.get, rk.find, rk.now, rk.user, rk.org, rk.tz, rk.log and form.* (contract 0108 §3)", c.name)
 		case shared && !contains(ScriptSharedCalls, c.name):
 			msg = fmt.Sprintf("rk.%s runs on the server only; a runs: [form, server] script calls only rk.get, rk.find, rk.now, rk.user, rk.org, rk.tz and rk.log (contract 0108 §2)", c.name)
 		case c.name == "connector" && (on == ScriptBeforeSave || on == ScriptValidate):

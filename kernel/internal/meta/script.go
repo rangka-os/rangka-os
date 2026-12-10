@@ -24,10 +24,18 @@ const (
 	ScriptAfterCancel = "after_cancel"
 	ScriptAPI         = "api"
 	ScriptSchedule    = "schedule"
+	// Form events (contract 0108, as built for #365): they run in the web app's form only, never on the server.
+	ScriptFormLoad   = "form_load"   // the form opened
+	ScriptFormChange = "form_change" // the person changed a field (fields: narrows which)
+	ScriptFormButton = "form_button" // the person pressed the script's button (button:)
 )
 
-// ScriptEvents lists every on: in the order of contract 0108 §2.
-var ScriptEvents = []string{ScriptBeforeSave, ScriptValidate, ScriptAfterSave, ScriptAfterSubmit, ScriptAfterCancel, ScriptAPI, ScriptSchedule}
+// ScriptEvents lists every on: in the order of contract 0108 §2, the form events last.
+var ScriptEvents = []string{ScriptBeforeSave, ScriptValidate, ScriptAfterSave, ScriptAfterSubmit, ScriptAfterCancel, ScriptAPI, ScriptSchedule,
+	ScriptFormLoad, ScriptFormChange, ScriptFormButton}
+
+// ScriptFormEvents are the on: values that run in the form only.
+var ScriptFormEvents = []string{ScriptFormLoad, ScriptFormChange, ScriptFormButton}
 
 // ScriptMaxSource is the most bytes a script's .js may have (contract 0108 §5).
 const ScriptMaxSource = 256 << 10
@@ -47,9 +55,13 @@ var ScriptKernelLimits = map[string]ScriptLimit{
 	ScriptAfterCancel: {1000, 32, 200, 10000},
 	ScriptAPI:         {2000, 32, 200, 10000},
 	ScriptSchedule:    {10000, 64, 1000, 50000},
+	ScriptFormLoad:    {100, 16, 20, 1000},
+	ScriptFormChange:  {100, 16, 20, 1000},
+	ScriptFormButton:  {100, 16, 20, 1000},
 }
 
-// ScriptFormLimit is the form's limit per event (contract 0108 §5).
+// ScriptFormLimit is the form's limit per event (contract 0108 §5): a form event's own limit, and what a runs:
+// [form, server] script gets in the form (FormLimit).
 var ScriptFormLimit = ScriptLimit{100, 16, 20, 1000}
 
 // ScriptCalls are the rk.* calls a server script may make; ScriptSharedCalls the ones a runs: [form, server]
@@ -64,11 +76,22 @@ var (
 // standing, which carry the members and secrets rights.
 var ScriptRoleRefused = []string{"owner", "head_office"}
 
+// ScriptButton is a form_button script's button: its label, and the api script or the model action it calls
+// with the handler's answer (at most one of them).
+type ScriptButton struct {
+	Label  Label  `json:"label"`
+	Icon   string `json:"icon,omitempty"`
+	Call   string `json:"call,omitempty"`
+	Action string `json:"action,omitempty"`
+}
+
 // Script is one script of a unit.
 type Script struct {
 	Unit, Name string
 	Model, On  string
-	Runs       []string // [server] when absent
+	Runs       []string // [server] when absent; [form] for a form event
+	Fields     []string // form_change: the fields whose change runs it; empty = every field
+	Button     *ScriptButton
 	Async      bool
 	RunAs      string
 	Schedule   string
@@ -86,8 +109,17 @@ type Script struct {
 	Raw        map[string]any
 }
 
-// IsEvent reports whether the script runs on a record event.
+// IsEvent reports whether the script runs on a record event (a form event included).
 func (s *Script) IsEvent() bool { return s.On != ScriptAPI && s.On != ScriptSchedule }
+
+// IsForm reports a form event (form_load, form_change, form_button): it runs in the form only.
+func (s *Script) IsForm() bool { return contains(ScriptFormEvents, s.On) }
+
+// RunsInForm reports whether the web app's form runs the script: a form event, or a validate or before_save
+// script whose runs: names form.
+func (s *Script) RunsInForm() bool {
+	return s.IsForm() || (s.On == ScriptValidate || s.On == ScriptBeforeSave) && contains(s.Runs, "form")
+}
 
 // IsAfter reports an after_save, after_submit or after_cancel script.
 func (s *Script) IsAfter() bool { return strings.HasPrefix(s.On, "after_") }
@@ -98,6 +130,18 @@ func (s *Script) RunsOnServer() bool { return contains(s.Runs, "server") }
 // Shared reports a script that also runs in the form (runs names form): on the server it may make only the shared
 // calls.
 func (s *Script) Shared() bool { return contains(s.Runs, "form") }
+
+// FormLimit is the script's limit in the form, per event: the form's (contract 0108 §5), lowered by the manifest.
+func (s *Script) FormLimit() ScriptLimit {
+	l := ScriptFormLimit
+	if s.CPUMs > 0 && s.CPUMs < l.CPUMs {
+		l.CPUMs = s.CPUMs
+	}
+	if s.MemoryMB > 0 && s.MemoryMB < l.MemoryMB {
+		l.MemoryMB = s.MemoryMB
+	}
+	return l
+}
 
 // Limit is the script's limit: the kernel's for its kind, lowered by the manifest.
 func (s *Script) Limit() ScriptLimit {
@@ -127,6 +171,17 @@ func parseScript(unit, stem, key, jsKey, path string, doc *rk.Doc) *Script {
 	}
 	if raw["runs"] == nil {
 		s.Runs = []string{"server"}
+		if s.IsForm() {
+			s.Runs = []string{"form"}
+		}
+	}
+	for _, f := range asList(raw["fields"]) {
+		if x, ok := f.(string); ok {
+			s.Fields = append(s.Fields, x)
+		}
+	}
+	if bm := asMap(raw["button"]); bm != nil {
+		s.Button = &ScriptButton{Label: label(bm["label"]), Icon: str(bm, "icon"), Call: str(bm, "call"), Action: str(bm, "action")}
 	}
 	if lm := asMap(raw["limits"]); lm != nil {
 		s.CPUMs, s.MemoryMB = intOf(lm["cpu_ms"]), intOf(lm["memory_mb"])
@@ -213,6 +268,18 @@ func (r *Registry) Script(name string) *Script {
 		}
 	}
 	return nil
+}
+
+// FormScripts lists the scripts a model's form runs (RunsInForm), by name.
+func (r *Registry) FormScripts(model string) []*Script {
+	var out []*Script
+	for _, s := range r.Scripts() {
+		if s.Model == model && s.RunsInForm() {
+			out = append(out, s)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
 
 // ScriptsOn lists the running scripts of a model and event, by name.

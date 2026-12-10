@@ -4461,9 +4461,11 @@ def load_scripts(rep, scripts, stray, unit, root):
             stray.append(os.path.join(sdir, fn))
 
 
-SCRIPT_EVENTS = ["before_save", "validate", "after_save", "after_submit", "after_cancel", "api", "schedule"]
+SCRIPT_FORM_EVENTS = ["form_load", "form_change", "form_button"]  # contract 0108, as built for #365: the form only
+SCRIPT_EVENTS = ["before_save", "validate", "after_save", "after_submit", "after_cancel", "api", "schedule"] + SCRIPT_FORM_EVENTS
 SCRIPT_LIMITS = {"before_save": (200, 16), "validate": (200, 16), "after_save": (1000, 32), "after_submit": (1000, 32),
-                 "after_cancel": (1000, 32), "api": (2000, 32), "schedule": (10000, 64)}  # contract 0108 §5: cpu_ms, memory_mb
+                 "after_cancel": (1000, 32), "api": (2000, 32), "schedule": (10000, 64),
+                 "form_load": (100, 16), "form_change": (100, 16), "form_button": (100, 16)}  # contract 0108 §5: cpu_ms, memory_mb
 SCRIPT_MAX_SOURCE = 256 << 10
 SCRIPT_CALLS = ["get", "find", "create", "update", "transition", "notify", "connector", "now", "user", "org", "tz", "log"]
 SCRIPT_SHARED_CALLS = ["get", "find", "now", "user", "org", "tz", "log"]
@@ -4733,6 +4735,37 @@ def role_inherits(role_docs, role, target):
     return walk(role)
 
 
+def check_script_form(rep, p, d, on, model, model_ok, allmodels, scripts):
+    """The keys of form events (meta scriptForm): fields: on form_change only, naming fields of the model; button:
+    required on form_button and only there, calling an api script or running one of the model's actions, not both."""
+    if d.get("fields") is not None and on != "form_change":
+        rep.add("error", p, "fields", "script_on", "fields: is for form_change scripts (contract 0108, form events)")
+    elif d.get("fields") is not None and model_ok:
+        names = model_field_names(allmodels, model)
+        if names is not None:
+            for i, f in enumerate(d.get("fields") if isinstance(d.get("fields"), list) else []):
+                if isinstance(f, str) and f not in names:
+                    rep.add("error", p, f"fields/{i}", "script_field", f'"{f}" is not a field of {model}')
+    if on == "form_button" and d.get("button") is None:
+        rep.add("error", p, "on", "script_on", "a form_button script needs button: {label, and call: an api script or action: an action} (contract 0108, form events)")
+    elif on != "form_button" and d.get("button") is not None:
+        rep.add("error", p, "button", "script_on", "button: is for form_button scripts (contract 0108, form events)")
+    bm = d.get("button")
+    if on != "form_button" or not isinstance(bm, dict):
+        return
+    call, action = bm.get("call"), bm.get("action")
+    if isinstance(call, str) and isinstance(action, str):
+        rep.add("error", p, "button", "script_button", "a button calls an api script or runs an action, not both (contract 0108, form events)")
+    if isinstance(call, str):
+        if not any(st == call and isinstance(sd, dict) and sd.get("on") == "api" for _, st, _, sd, _, _ in scripts):
+            rep.add("error", p, "button/call", "script_button", f'"{call}" is not an api script; a button calls an api script (contract 0108, form events)')
+    if isinstance(action, str) and model_ok and model in allmodels:
+        mm = allmodels[model][2]
+        acts = mm.get("actions") if isinstance(mm, dict) and isinstance(mm.get("actions"), list) else []
+        if not any(isinstance(a, dict) and a.get("name") == action for a in acts):
+            rep.add("error", p, "button/action", "script_button", f'"{action}" is not an action of {model}')
+
+
 def check_scripts(rep, V, apps, allmodels, only, scripts, stray, roles, system):
     """Sandboxed scripts (contract 0108): manifest, code and the call grants of system.rk (meta validateScripts)."""
     all_roles = all_role_names(apps)
@@ -4769,8 +4802,14 @@ def check_scripts(rep, V, apps, allmodels, only, scripts, stray, roles, system):
                 rep.add("error", p, "model", "script_model", f'"{model}" is a child table: a script runs on its parent document\'s events')
             elif on in ("after_submit", "after_cancel") and not (isinstance(mm, dict) and mm.get("is_submittable") is True):
                 rep.add("error", p, "on", "script_on", f"model {model} is not submittable, so it has no {on} (contract 0108 §2)")
-        if d.get("runs") is not None and on not in ("validate", "before_save"):
-            rep.add("error", p, "runs", "script_on", "runs: is for validate and before_save scripts; the others run on the server only (contract 0108 §2)")
+        form = on in SCRIPT_FORM_EVENTS
+        if d.get("runs") is not None:
+            if form:
+                if d.get("runs") != ["form"]:
+                    rep.add("error", p, "runs", "script_on", f"{on} scripts run in the form only: leave runs: out or write runs: [form] (contract 0108, form events)")
+            elif on not in ("validate", "before_save"):
+                rep.add("error", p, "runs", "script_on", "runs: is for validate and before_save scripts; the others run on the server only (contract 0108 §2)")
+        check_script_form(rep, p, d, on, model, isinstance(model, str) and event, allmodels, scripts)
         if d.get("async") is True and not after:
             rep.add("error", p, "async", "script_on", "async: is for after_save, after_submit and after_cancel scripts (contract 0108 §6)")
         sched = d.get("schedule")
@@ -4822,16 +4861,20 @@ def check_scripts(rep, V, apps, allmodels, only, scripts, stray, roles, system):
             continue
         if not js_handler(toks, on):
             rep.add("error", js, "(root)", "script_handler", f"the code defines no top-level function {on}(...): the handler is named after on: (contract 0108 §2)")
-        runs = d.get("runs") if isinstance(d.get("runs"), list) else (["server"] if d.get("runs") is None else [])
-        shared = "form" in runs
+        runs = d.get("runs") if isinstance(d.get("runs"), list) else ((["form"] if form else ["server"]) if d.get("runs") is None else [])
+        shared = "form" in runs and not form
         for obj, name, line, col in js_calls(toks):
             msg = ""
             if obj == "form" and name not in SCRIPT_FORM_CALLS:
                 msg = f"form.{name} is not a form call (contract 0108 §3)"
+            elif obj == "form" and form:
+                pass
             elif obj == "form":
                 msg = f"form.{name} runs in the form, not on the server: the server runs this script too (contract 0108 §3)"
             elif name not in SCRIPT_CALLS:
                 msg = f"rk.{name} is not a script call (contract 0108 §3)"
+            elif form and name not in SCRIPT_SHARED_CALLS:
+                msg = f"rk.{name} runs on the server only; a form script calls only rk.get, rk.find, rk.now, rk.user, rk.org, rk.tz, rk.log and form.* (contract 0108 §3)"
             elif shared and name not in SCRIPT_SHARED_CALLS:
                 msg = f"rk.{name} runs on the server only; a runs: [form, server] script calls only rk.get, rk.find, rk.now, rk.user, rk.org, rk.tz and rk.log (contract 0108 §2)"
             elif name == "connector" and on in ("before_save", "validate"):

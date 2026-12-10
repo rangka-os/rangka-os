@@ -1,8 +1,11 @@
 ../modules/contacts/scripts/batas_tinggi.rk:5:18  error  script_limits  limits/cpu_ms  cpu_ms 500 is above the kernel limit of 200 for validate; a manifest may only lower it (contract 0108 §5)
 ../modules/contacts/scripts/batas_tinggi.rk:5:34  error  script_limits  limits/memory_mb  memory_mb 32 is above the kernel limit of 16 for validate; a manifest may only lower it (contract 0108 §5)
 ../modules/contacts/scripts/bentuk_salah.rk:1:1  error  schema  (root)  Additional properties are not allowed ('owner' was unexpected)
-../modules/contacts/scripts/bentuk_salah.rk:4:5  error  schema  on  'before_insert' is not one of ['before_save', 'validate', 'after_save', 'after_submit', 'after_cancel', 'api', 'schedule']
+../modules/contacts/scripts/bentuk_salah.rk:4:5  error  schema  on  'before_insert' is not one of ['before_save', 'validate', 'after_save', 'after_submit', 'after_cancel', 'api', 'schedule', 'form_load', 'form_change', 'form_…
+../modules/contacts/scripts/form_dua_sisi.rk:5:7  error  script_on  runs  form_load scripts run in the form only: leave runs: out or write runs: [form] (contract 0108, form events)
 ../modules/contacts/scripts/impor.js:1:1  error  script_source  (syntax)  a script cannot import: it is one plain script without modules (contract 0108 §1)
+../modules/contacts/scripts/kota_ubah.rk:5:16  error  script_field  fields/1  "tidak_ada" is not a field of customer
+../modules/contacts/scripts/kota_ubah.js:3:3  error  script_call  (code)  rk.create runs on the server only; a form script calls only rk.get, rk.find, rk.now, rk.user, rk.org, rk.tz, rk.log and form.* (contract 0108 §3)
 ../modules/contacts/scripts/kurung.js:3:17  error  script_source  (syntax)  ")" does not close "[" opened at line 3
 ../modules/contacts/scripts/kutip_terbuka.js:3:44  error  script_source  (syntax)  unterminated string
 ../modules/contacts/scripts/panggilan.js:3:3  error  script_call  (code)  rk.create runs on the server only; a runs: [form, server] script calls only rk.get, rk.find, rk.now, rk.user, rk.org, rk.tz and rk.log (contract 0108 §2)
@@ -28,9 +31,15 @@
 ../modules/pipeline/scripts/runs_salah.js:1:39  error  script_call  (code)  rk.notify runs on the server only; a runs: [form, server] script calls only rk.get, rk.find, rk.now, rk.user, rk.org, rk.tz and rk.log (contract 0108 §2)
 ../modules/pipeline/scripts/setelah_ajukan.rk:4:5  error  script_on  on  model deal is not submittable, so it has no after_submit (contract 0108 §2)
 ../modules/pipeline/scripts/setelah_ajukan.rk:5:11  error  script_on  schedule  schedule: is for schedule scripts (contract 0108 §2)
+../modules/pipeline/scripts/tombol_ganda.rk:5:9  error  script_button  button  a button calls an api script or runs an action, not both (contract 0108, form events)
+../modules/pipeline/scripts/tombol_ganda.rk:5:34  error  script_button  button/call  "cek_kota" is not an api script; a button calls an api script (contract 0108, form events)
+../modules/pipeline/scripts/tombol_ganda.rk:5:52  error  script_button  button/action  "hapus_semua" is not an action of deal
+../modules/pipeline/scripts/tombol_kosong.rk:4:5  error  script_on  on  a form_button script needs button: {label, and call: an api script or action: an action} (contract 0108, form events)
+../modules/pipeline/scripts/tombol_salah_tempat.rk:5:9  error  script_on  fields  fields: is for form_change scripts (contract 0108, form events)
+../modules/pipeline/scripts/tombol_salah_tempat.rk:6:9  error  script_on  button  button: is for form_button scripts (contract 0108, form events)
 crm/scripts/cek_kota.rk:2:9  error  script_name  script  script "cek_kota" is already a script of contacts; script names are unique in the site (contract 0108 §2)
 ../site/scripts/yatim.js:1:1  error  script_source  (root)  a script's code needs its manifest beside it: scripts/<name>.rk with the same name (contract 0108 §2)
 ../site/system.rk:7:14  error  script_grant  scripts/grants/1/role  role "kasir_hantu" is not a role of any module or app
 ../site/system.rk:7:41  error  script_grant  scripts/grants/1/call/1  "cek_kota" is not an api script; call grants name api scripts (contract 0108 §3)
 
-34 error(s), 0 warning(s)
+43 error(s), 0 warning(s)

@@ -91,6 +91,7 @@ export default defineConfig({
           { text: 'Print formats', link: '/guide/print-formats' },
           { text: 'Public forms', link: '/guide/public-forms' },
           { text: 'Process canvas', link: '/guide/process-canvas' },
+          { text: 'Booking pages', link: '/guide/booking-pages' },
           { text: 'Zafdoz in the app', link: '/guide/assistant' }
         ] }
       ],

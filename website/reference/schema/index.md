@@ -22,7 +22,7 @@ Every kind of `.rk` file, generated from `schema/0.5`.
 | [model.rk](./model) | `modules/<module>/models/<model>.rk` | Rangka model |
 | [module.rk](./module) | `modules/<module>/module.rk` | A reusable business unit (modules/&lt;name&gt;/module.rk): models, rules, flows and roles |
 | [overlay.rk](./overlay) | `<site>/custom/<model>.rk` | Company layer (layer 4): fields, rules and view tweaks an organisation adds to an app model, in &lt;site&gt;/custom/&lt;model&gt;.rk |
-| [portal.rk](./portal) | `` | One customer-facing page of a module, portal/&lt;name&gt;.rk (contract 0073, 0109) |
+| [portal.rk](./portal) | `` | One customer-facing page of a module, portal/&lt;name&gt;.rk (contract 0073, 0109, 0130). Built types: document, order_page, catalogue, intake, booking. |
 | [print.rk](./print) | `modules/<module>/print/<name>.rk or <site>/print/<name>.rk` | Rangka print format |
 | [process.rk](./process) | `apps/<app>/processes/<name>.rk, modules/<module>/processes/<name>.rk or <site>/processes/<name>.rk` | Rangka process |
 | [report.rk](./report) | `modules/<module>/reports/<name>.rk, apps/<app>/reports/<name>.rk or <site>/reports/<name>.rk (replaces the unit one of that name)` | A report: reports/&lt;name&gt;.rk in a module, an app or the site (contract 0120) |

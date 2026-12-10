@@ -18,7 +18,8 @@ func Layer(path string) int {
 		return 3
 	case path == "features.rk" || path == "config.rk" || strings.HasPrefix(path, "custom/") || CompanyPath(path) || strings.HasPrefix(path, "mappings/") ||
 		strings.HasPrefix(path, "messages/") ||
-		strings.HasPrefix(path, "reports/"): // a site query report reads across models (contract 0120 §9)
+		strings.HasPrefix(path, "reports/") || // a site query report reads across models (contract 0120 §9)
+		strings.HasPrefix(path, "portal/"): // a site form writes records of a model (contract 0129 §1)
 		return 4
 	case unitPath(path) || path == LockPath: // the lock says which unit versions load (contract 0004 §5)
 		return 5
@@ -213,6 +214,8 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 			}
 		case strings.HasPrefix(p, "reports/"): // contract 0120 §9
 			assessReport(a, p, old, nw)
+		case strings.HasPrefix(p, "portal/"): // contract 0129 §1
+			assessSitePortal(a, p, existed, nw)
 		case strings.HasPrefix(p, "mappings/"): // contract 0081 §4: what vendor data writes into records, like a flow
 			a.raise("medium", "connector field mapping "+p)
 			assessMapping(a, p, nw, env)
@@ -1271,6 +1274,24 @@ func assessReport(a *Assessment, p string, old, nw map[string]any) {
 		return
 	}
 	a.raise("low", "pivot report "+p)
+}
+
+// assessSitePortal rates a site form (contract 0129 §1): new and shared only by the owner is low (nothing is public
+// until an owner switches its address on, and it writes only the fields it lists under the model's rules); other
+// share roles could open it without the owner, and an edit may change a form whose address is already printed:
+// medium. A delete is high like every delete.
+func assessSitePortal(a *Assessment, p string, existed bool, nw map[string]any) {
+	if existed {
+		a.raise("medium", "edits public form "+p+" (its address may already be open)")
+		return
+	}
+	for _, r := range meta.AsList(nw["share"]) {
+		if r != "owner" {
+			a.raise("medium", "new public form "+p+" that other roles may open to the public")
+			return
+		}
+	}
+	a.raise("low", "new public form "+p+" (closed until the owner opens it)")
 }
 
 // assessMapping rates a mapping file (contract 0081 §4): as the create: it runs, and high when a site file replaces a

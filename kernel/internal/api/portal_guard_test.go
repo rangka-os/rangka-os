@@ -353,7 +353,7 @@ func TestPortalOpenAudit(t *testing.T) {
 	g, db := guardDB(t)
 	ctx := context.Background()
 	r := httptest.NewRequest("POST", "/p/o/kontak/submit", nil)
-	g.s.portalOpenAudit(ctx, r, g.hit, "prospek/PR-00001")
+	g.s.portalOpenAudit(ctx, r, g.hit, "prospek/PR-00001", nil)
 	res, err := db.Query(ctx, `select actor, target, data from rk_audit where kind = 'portal.open.create'`)
 	if err != nil || len(res.Rows) != 1 {
 		t.Fatalf("audit rows %v %v", res.Rows, err)

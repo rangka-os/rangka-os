@@ -254,13 +254,17 @@ func portalOpenText(v any, multiline bool) (string, *portalErr) {
 }
 
 // portalOpenAudit writes portal.open.create for a record an open page made: actor the open link, data the page, the
-// link and the address as a hash salted with the day (never the address, a phone or an email).
-func (s *Server) portalOpenAudit(ctx context.Context, r *http.Request, hit *portalHit, target string) {
+// link and the address as a hash salted with the day (never the address, a phone or an email), plus extra (an intake's
+// file count and consent hash, contract 0129).
+func (s *Server) portalOpenAudit(ctx context.Context, r *http.Request, hit *portalHit, target string, extra map[string]any) {
 	addr := hit.addr
 	if addr == "" {
 		addr = s.clientKey(r)
 	}
 	data := map[string]any{"page": hit.page.Name, "link": hit.id}
+	for k, v := range extra {
+		data[k] = v
+	}
 	if key, err := s.portalFormKey(ctx); err == nil {
 		_, day := s.portalDayStart()
 		data["addr"] = portalAddrHash(key, day, addr)

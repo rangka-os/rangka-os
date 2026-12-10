@@ -289,7 +289,7 @@ func (s *Server) portalCatalogueCreate(w http.ResponseWriter, r *http.Request, h
 		s.portalMiss(w, http.StatusInternalServerError, fmt.Errorf("receipt of %s: %w", name, err), nil)
 		return ""
 	}
-	s.portalOpenAudit(ctx, r, hit, p.Model+"/"+name)
+	s.portalOpenAudit(ctx, r, hit, p.Model+"/"+name, nil)
 	answer(w, name, url)
 	return id
 }

@@ -49,6 +49,9 @@ func (s *Server) portalIntakeData(w http.ResponseWriter, r *http.Request, hit *p
 			continue
 		}
 		e := map[string]any{"name": f.Name, "label": fieldLabel(f), "type": f.Type, "required": portalIntakeRequired(in, f)}
+		if f.IsPersonal() { // contract 0129 §3
+			e["personal"] = true
+		}
 		if f.Type == "select" {
 			opts := []any{}
 			for _, o := range f.Options {
@@ -66,11 +69,17 @@ func (s *Server) portalIntakeData(w http.ResponseWriter, r *http.Request, hit *p
 		"org":     portalOrg(reg, hit.org),
 		"page":    map[string]any{"name": p.Name, "label": p.Label.Text(), "type": p.Type},
 		"intro":   p.Intro.Text(),
-		"visitor": portalVisitorSpec(p),
+		"visitor": portalIntakeVisitor(p, m),
 		"form":    form,
 		"fields":  fields,
 		"prefill": prefill,
 		"limits":  map[string]any{"text": portalTextMax, "body": portalIntakeBodyMax},
+	}
+	if s.portalAttachOn(p) {
+		out["attachments"] = s.portalAttachSpec(p)
+	}
+	if c := p.Consent.Text(); c != "" {
+		out["consent"] = c
 	}
 	if hit.rec != nil {
 		title := fmt.Sprint(hit.rec["name"])
@@ -168,6 +177,32 @@ func (s *Server) portalIntakeCreate(w http.ResponseWriter, r *http.Request, hit 
 		input[f.Name] = v
 	}
 	ctx := pg.WithOrg(r.Context(), hit.org)
+	consent := p.Consent.Text()
+	if consent != "" && body["consent"] != true { // contract 0129 §3
+		(&portalErr{status: http.StatusBadRequest, code: "portal_consent", key: "consent", msg: msgConsent}).write(w, s)
+		return
+	}
+	var uploads []string
+	if s.portalAttachOn(p) { // contract 0129 §2
+		ids, ok := portalUploadIDs(body["uploads"], p.Attach.MaxFiles)
+		if ok && len(ids) > 0 {
+			pending, err := store.PendingPortalUploads(ctx, s.DB, hit.org, hit.id, ids, s.Engine.Now())
+			if err != nil {
+				s.portalMiss(w, http.StatusInternalServerError, fmt.Errorf("intake %s: uploads: %w", p.Name, err), nil)
+				return
+			}
+			ok = len(pending) == len(ids)
+		}
+		if !ok {
+			(&portalErr{status: http.StatusBadRequest, code: "portal_upload", key: "attachments", msg: msgUploadGone}).write(w, s)
+			return
+		}
+		if len(ids) == 0 && p.Attach.Required {
+			(&portalErr{status: http.StatusBadRequest, code: "portal_required", key: "attachments", msg: msgUploadReqd}).write(w, s)
+			return
+		}
+		uploads = ids
+	}
 	res, err := s.Engine.Create(ctx, hit.actor, p.Model, input)
 	if err != nil {
 		if status, _ := failBody(err); status >= 500 {
@@ -181,8 +216,42 @@ func (s *Server) portalIntakeCreate(w http.ResponseWriter, r *http.Request, hit 
 		writeError(w, http.StatusConflict, "intake_refused", msg)
 		return
 	}
-	s.portalOpenAudit(ctx, r, hit, p.Model+"/"+fmt.Sprint(res.Record["name"]))
+	name := fmt.Sprint(res.Record["name"])
+	extra := map[string]any{}
+	if len(uploads) > 0 {
+		rid, _ := store.RecordRID(ctx, s.DB, hit.org, p.Model, name) // the timeline's key (contract 0105 §2)
+		atts, err := store.ClaimPortalUploads(ctx, s.DB, hit.org, hit.id, uploads, s.Engine.Now(), p.Model, name, rid, hit.actor.ID)
+		if err != nil { // the record stands; its files stay pending until the sweep
+			s.logf("portal: attach uploads to %s/%s: %v", p.Model, name, err)
+		}
+		extra["files"] = len(atts)
+		if len(atts) > 0 {
+			if err := s.Engine.TimelineEvent(ctx, hit.actor, p.Model, name); err != nil { // contract 0105 §5
+				s.logf("portal: timeline event %s/%s: %v", p.Model, name, err)
+			}
+		}
+	}
+	if consent != "" {
+		extra["consent"] = portalConsentHash(consent)
+	}
+	s.portalOpenAudit(ctx, r, hit, p.Model+"/"+name, extra)
+	s.Engine.NoticePortalSubmitted(ctx, hit.org, p.Notify, p.Label.Text(), p.Model, name) // contract 0129 §4
 	thanks(w)
+}
+
+// portalIntakeVisitor is portalVisitorSpec with personal: true on the keys whose field is personal (contract 0129 §3).
+func portalIntakeVisitor(p *meta.Portal, m *meta.Model) map[string]any {
+	spec := portalVisitorSpec(p)
+	for _, k := range []struct {
+		key string
+		v   meta.PortalVisitorKey
+	}{{"name", p.Visitor.Name}, {"phone", p.Visitor.Phone}, {"email", p.Visitor.Email}} {
+		e, _ := spec[k.key].(map[string]any)
+		if f := m.Field(k.v.Field); e != nil && f != nil && f.IsPersonal() {
+			e["personal"] = true
+		}
+	}
+	return spec
 }
 
 // portalIntakeValue is one declared field's value as the record keeps it; nil means empty (nil or ""). A value that

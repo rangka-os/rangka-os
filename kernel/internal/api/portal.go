@@ -58,6 +58,8 @@ func (s *Server) portalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /p/{org}/{page}/{token}/cancel", s.portalReceiptCancel)
 	mux.HandleFunc("POST /p/{org}/{page}/submit", s.portalIntakeSubmit)
 	mux.HandleFunc("POST /p/{org}/{page}/{token}/submit", s.portalIntakeSubmit)
+	mux.HandleFunc("POST /p/{org}/{page}/upload", s.portalIntakeUpload) // contract 0129 §2
+	mux.HandleFunc("POST /p/{org}/{page}/{token}/upload", s.portalIntakeUpload)
 	mux.HandleFunc("POST /p/{org}/{page}/order", s.portalCatalogueOrder) // …/{token}/order and /estimate: portalOrderRoutes
 	mux.HandleFunc("POST /p/{org}/{page}/estimate", s.portalCatalogueEstimate)
 	s.portalOrderRoutes(mux)

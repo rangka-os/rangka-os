@@ -867,8 +867,8 @@ func (s *Server) expireSandboxes(ctx context.Context) {
 }
 
 // noticeChores audits the notices the per-minute cap dropped (once per minute, contract 0066 §3), prunes the
-// inbox past 90 days (§4.1), tells assignees of passed due dates (contract 0113 §5) and sweeps expired OAuth consent
-// states (contract 0090 §4). rangka serve runs it every minute; request-only kernels in tick.
+// inbox past 90 days (§4.1), tells assignees of passed due dates (contract 0113 §5), sweeps a visitor's expired
+// uploads (contract 0129 §2) and expired OAuth consent states (contract 0090 §4). rangka serve runs it every minute; request-only kernels in tick.
 func (s *Server) noticeChores(ctx context.Context) {
 	ctx = pg.WithOrg(ctx, "")
 	now := s.Engine.Now()
@@ -896,6 +896,12 @@ func (s *Server) noticeChores(ctx context.Context) {
 	}
 	if err := auth.PruneThrottle(ctx, s.DB, now); err != nil && ctx.Err() == nil { // contract 0099 §7
 		s.Cfg.Logf("auth: prune sign-in counters: %v", err)
+	}
+	// a visitor's uploads to an intake page that no form carried within the hour (contract 0129 §2)
+	if s.API != nil {
+		if _, err := s.API.SweepPortalUploads(ctx); err != nil && ctx.Err() == nil {
+			s.Cfg.Logf("portal: sweep uploads: %v", err)
+		}
 	}
 	// expired OAuth consent states hold a PKCE verifier: swept for every org (contract 0090 §4)
 	if s.Connectors != nil {

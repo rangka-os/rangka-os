@@ -859,6 +859,7 @@ func (e *Engine) NoticeKinds() []NoticeKind {
 		BulkEditNoticeKind:                   {Kind: BulkEditNoticeKind, Label: "Ubah massal selesai", Severity: "info"},
 		ConnectorNeedsAuthKind:               {Kind: ConnectorNeedsAuthKind, Label: "Penghubung perlu disambung ulang", Severity: "warn", Mail: true},
 		"kernel.webhook.disabled":            {Kind: "kernel.webhook.disabled", Label: "Webhook keluar dimatikan", Severity: "high", Mail: true},
+		PortalSubmittedKind:                  {Kind: PortalSubmittedKind, Label: "Formulir publik masuk", Severity: "info", Mail: true},
 		"kernel.webhook.declaration_changed": {Kind: "kernel.webhook.declaration_changed", Label: "Deklarasi webhook keluar berubah", Severity: "high", Mail: true},
 	}
 	for _, a := range reg.Apps {
@@ -953,6 +954,39 @@ func walkNotify(steps []map[string]any, fn func(st map[string]any)) {
 		}
 	}
 	walk(steps)
+}
+
+// PortalSubmittedKind is the notice of a record an intake page made (contract 0129 §4).
+const PortalSubmittedKind = "kernel.portal.submitted"
+
+// NoticePortalSubmitted raises kernel.portal.submitted for a record an intake page created: to the page's notify
+// roles ("owner" is the owner) who may read the record. The notice names the record and the page, never what the
+// visitor typed. It never fails the submit: a failure is logged.
+func (e *Engine) NoticePortalSubmitted(ctx context.Context, org string, roles []string, page, model, name string) {
+	if len(roles) == 0 {
+		return
+	}
+	ctx = pg.WithOrg(ctx, org)
+	to := NoticeTo{Roles: []string{}}
+	for _, r := range roles {
+		if r == "owner" {
+			to.Owner = true
+		} else {
+			to.Roles = append(to.Roles, r)
+		}
+	}
+	args := func(locale.Locale) map[string]string { return map[string]string{"page": page, "name": name} }
+	err := e.run(ctx, Actor{Org: org, ID: "system", System: true}, func(o *op) error {
+		return o.notice(NoticeEvent{
+			ID: PortalSubmittedKind + ":" + model + "/" + name, Kind: PortalSubmittedKind, Severity: "info", To: to,
+			Title: "Formulir masuk: " + page, Text: name + " dari halaman publik",
+			Local: kernelNotice("Formulir masuk: {page}", "{name} dari halaman publik", args),
+			Link:  "/app/#/r/" + model + "/" + name, Data: map[string]any{"model": model, "name": name},
+		}, noticeOpts{record: &noticeRecord{model: model, name: name}})
+	})
+	if err != nil {
+		e.Log("notice: %s %s/%s: %v", PortalSubmittedKind, model, name, err)
+	}
 }
 
 // ChangesetNotice is what the change-set service tells the engine about a proposal (kernel.changeset.proposed).

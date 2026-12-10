@@ -94,7 +94,7 @@ func (s *Server) listPortalPages(w http.ResponseWriter, r *http.Request, c *call
 		p := reg.Portal(n)
 		if canShare(c.actor, p) {
 			item := map[string]any{"name": p.Name, "type": p.Type, "label": p.Label.Text(), "model": p.Model, "lifetime_days": p.LifetimeDays,
-				"index": p.Index, "anchor": nil}
+				"index": p.Index, "anchor": nil, "site": p.App == ""} // site: a form the business made (contract 0129 §1)
 			if p.Anchored() {
 				item["anchor"] = map[string]any{"model": p.AnchorModel, "title": p.AnchorTitle}
 			}

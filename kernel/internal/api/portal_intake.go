@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/ratelimit"
@@ -225,8 +226,8 @@ func (s *Server) portalIntakeCreate(w http.ResponseWriter, r *http.Request, hit 
 			s.logf("portal: attach uploads to %s/%s: %v", p.Model, name, err)
 		}
 		extra["files"] = len(atts)
-		if len(atts) > 0 {
-			if err := s.Engine.TimelineEvent(ctx, hit.actor, p.Model, name); err != nil { // contract 0105 §5
+		if len(atts) > 0 { // the create's Idempotency-Key was spent by the create: the timeline write runs without it
+			if err := s.Engine.TimelineEvent(engine.WithIdempotency(ctx, engine.IdemKey{}), hit.actor, p.Model, name); err != nil { // contract 0105 §5
 				s.logf("portal: timeline event %s/%s: %v", p.Model, name, err)
 			}
 		}

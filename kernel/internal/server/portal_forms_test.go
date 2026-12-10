@@ -68,7 +68,7 @@ func TestPortalSiteForm(t *testing.T) {
 	list := e.must(200, "GET", "/api/v1/portal", nil).JSON["data"].([]any)
 	found := false
 	for _, x := range list {
-		if get(x, "name") == "keluhan" && get(x, "type") == "intake" {
+		if get(x, "name") == "keluhan" && get(x, "type") == "intake" && get(x, "site") == true {
 			found = true
 		}
 	}
@@ -249,7 +249,12 @@ func TestPortalSubmitWithUploads(t *testing.T) {
 		t.Fatalf("records after refusals = %d", n)
 	}
 
-	r := submit("10.4.2.1", ok(u1, u2))
+	// sent with an Idempotency-Key, as the page does: the notice and the timeline are writes of their own
+	sb := ok(u1, u2)
+	sb["form"] = e.formAt(keluhan, "10.4.2.1", base)
+	vis := e.at("10.4.2.1")
+	vis.hdr.Set("Idempotency-Key", "in-0129-test")
+	r := vis.do("POST", keluhan+"/submit", sb)
 	if r.Status != 201 || r.JSON["thanks"] != "Keluhan kamu sudah kami terima." {
 		t.Fatalf("submit = %d %s", r.Status, r.Body)
 	}

@@ -966,7 +966,8 @@ func (e *Engine) NoticePortalSubmitted(ctx context.Context, org string, roles []
 	if len(roles) == 0 {
 		return
 	}
-	ctx = pg.WithOrg(ctx, org)
+	// the create's Idempotency-Key (contract 0030 §6) belongs to the create, which committed it: the notice is a write of its own
+	ctx = WithIdempotency(pg.WithOrg(ctx, org), IdemKey{})
 	to := NoticeTo{Roles: []string{}}
 	for _, r := range roles {
 		if r == "owner" {

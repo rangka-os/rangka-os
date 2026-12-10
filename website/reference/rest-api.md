@@ -456,6 +456,35 @@ fields hidden from them read as null), parameters bound by type, 10 s at most, 1
 `report_denied` when the caller's read grant on a listed model has an `if:`; 422 `report_param_required`,
 `report_param_invalid`, `report_failed` (the database's message) and `report_timeout`.
 
+## Scheduled delivery
+
+Contract [0121](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0121-scheduled-delivery.md). A schedule
+sends a dashboard, a report or a saved view on a cron (in `system.rk` `scheduler.timezone`) to members of the
+organisation, by e-mail (`notify.email`) or WhatsApp (`notify.whatsapp.call`), as a PDF, an XLSX or a summary text.
+Every recipient's copy is computed **as that recipient when it is sent**: their read grants, the source's `roles`, row
+scope and hidden fields. A recipient who cannot open the source then, or (for a file) holds no `export` grant without
+`if:`, is skipped with a reason; WhatsApp goes to the phone of the recipient's member record.
+
+| Method | Path | Does |
+| --- | --- | --- |
+| GET | `/schedules` | `{data: [schedule], can_send_to_others, timezone}`: the caller's own and received schedules (every one for `owner` and `head_office`) |
+| POST | `/schedules` | create (201); `{name, source, cron, channel, format, recipients, enabled?}` |
+| GET · PATCH · DELETE | `/schedules/{id}` | one; change the keys sent (owner of the schedule, `owner`, `head_office`); delete (204) |
+| POST | `/schedules/{id}/run` | send now (202 `{job}`) |
+| POST | `/schedules/{id}/unsubscribe` | the caller stops receiving it (204) |
+| GET | `/schedules/{id}/sends` | the latest 100 outcomes `{slot, recipient, state, reason, at}` (state `sent`, `skipped` or `failed`) |
+| POST | `/schedules/preview` | `{source, name?}` → `{subject, text}`: the summary text as the caller would get it now |
+
+`source` is `{kind: "dashboard", name, period?}`, `{kind: "report", name, params?}` or `{kind: "view", model, view}`.
+`cron` has one minute in its minute field (at most one run an hour, 422 `cron_too_often`); `channel` is `email` or
+`whatsapp`; `format` is `pdf`, `xlsx` or `text` (WhatsApp takes `text` only, 422 `format_channel`); `recipients` are 1
+to 20 member e-mails (422 `recipient_not_member`), and anyone but `owner` and `head_office` may name only themselves
+(403). A save answers `warnings` for recipients who could not receive it right now (`recipient_cannot_open`,
+`recipient_cannot_export`, `recipient_no_phone`). A schedule answers `{id, name, owner, source, source_label, cron,
+timezone, channel, format, recipients: [{email, name, member}], enabled, next_run_at, last_run_at, last_result: {slot,
+sent, skipped, failed}, mine, receiving, can_edit}`. At most 20 schedules per person and 200 per organisation (409
+`schedule_limit`).
+
 ## Permissions
 
 Model `permissions:` are enforced on every route below, for people, API tokens and MCP alike. Mapping:

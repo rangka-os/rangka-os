@@ -93,3 +93,17 @@ columns:
 Everything runs as the person who opens it: their read grants, outlet scope and hidden fields. A query report reads
 only its listed models, never the kernel's tables or another organisation's rows; its statement is checked by both
 validators and run read-only with a time limit. A change set that adds or edits a query report is always high risk.
+
+## Scheduled delivery
+
+"Kirim ringkasan penjualan ke WhatsApp saya tiap Senin jam 7" needs no flow (contract
+[0121](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0121-scheduled-delivery.md)). A dashboard, a
+report on Laporan and a saved view have **Jadwalkan kiriman**: when (every day, a weekday or a date of the month at an
+hour, or a cron), how (e-mail or WhatsApp) and in what form (PDF, Excel or a summary text). **Kiriman terjadwal** lists
+the schedules a person owns or receives, with the last run's counts, pause, send now and "Berhenti menerima".
+
+- Recipients are members only. The owner and head office may send to others; everyone else schedules for themselves.
+- Each recipient's copy is computed as that recipient at send time, so one schedule gives each outlet head their own
+  outlet's numbers, and a member who lost access is skipped, not sent the owner's view.
+- WhatsApp sends the summary text through the connector action in `system.rk` `notify.whatsapp.call`, to the phone on
+  the member's user record; e-mail goes through `notify.email` with the file attached.

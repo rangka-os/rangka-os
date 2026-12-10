@@ -17,7 +17,8 @@ stored. Each widget reads **one model**, keeps the records its CEL `filter` acce
 
 Schema: `schema/0.5/dashboard.json`. Field reference and edge cases: [widgets-and-aggregates.md](references/widgets-and-aggregates.md).
 A table to read and download (rows by columns with totals, or a join such as receivables aging) is a **report**, not a
-widget: [reports.md](references/reports.md).
+widget: [reports.md](references/reports.md). Numbers that should arrive on their own ("tiap Senin jam 7 ke WhatsApp")
+are a delivery schedule the person sets up in the app (contract 0121): same file, last section.
 
 ## 1. Two jobs, two paths
 

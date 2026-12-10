@@ -11,6 +11,7 @@ an OIDC access token with the `rangka.mcp` scope. Claude, Omilo, Rangka AI or an
 | `rangka_query` | `model`, `filter?`, `sort?`, `limit?` (1–500), `view?`, `descendants_of?`, `ancestors_of?` | Records; `view` applies a saved view as `GET /api/v1/r/{model}?view=` does (contract 0102), and the answer names it; on a tree model `descendants_of` / `ancestors_of` keep a subtree or a record's ancestors (contract 0112) |
 | `rangka_message_preview` | `name`, `record?`, `subject?`, `body?`, `language?` | A message file rendered with a sample record, as `POST /api/v1/messages/{name}/preview` (contract 0116): `subject` and `body` try other words without saving them; `language` (`id`, `en`) renders a reader's words (contract 0125). Read only |
 | `rangka_views` | `model` | The saved views of the model the caller sees, and their default, as `GET /api/v1/views/{model}` (contract 0102) |
+| `rangka_schedules` | none | The delivery schedules the caller sees, as `GET /api/v1/schedules` (contract 0121); read only, a person creates schedules in the app |
 | `rangka_get_record` | `model`, `name` | One record |
 | `rangka_record_versions` | `model`, `name`, `limit?` (1–100), `before?` | The record's change history, newest first, as `GET /api/v1/r/{model}/{name}/versions` (contract 0101); fields hidden from the caller are left out |
 | `rangka_links` | `model`, `name` | What links to a record, per linking model and field, as `GET /api/v1/r/{model}/{name}/links` (contract 0106): counts of records the caller can see, each field's `on_delete` and a filter for `rangka_query` |

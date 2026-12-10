@@ -75,3 +75,17 @@ Parameter types: `text`, `int`, `number`, `currency`, `date` (default may be `to
 - `rangka_pivot {model, rows, cols, values, filter, view}` → `row_keys`, `col_keys`, `cells[row][col]`, `row_totals`,
   `col_totals`, `total`, `count`.
 - Read the numbers the kernel returns; never add them up yourself.
+
+## Sending on a schedule (contract 0121)
+
+"Kirim ringkasan ini ke WhatsApp saya tiap Senin jam 7" is a **delivery schedule**, not a flow and not a change set.
+A person makes it in the app: "Jadwalkan kiriman" on the dashboard, the report on Laporan or the saved view, and
+manages it under Kiriman terjadwal (`#/kiriman`).
+
+- You cannot create, change or run one: no tool writes a schedule. Tell the person where the button is and what to
+  pick (Setiap minggu, Senin, 07.00, WhatsApp, Ringkasan teks). `rangka_schedules {}` lists the schedules they own or
+  receive, to answer "apa saja yang dikirim ke saya?".
+- WhatsApp sends a summary text only, to the phone on the member's user record, through `system.rk`
+  `notify.whatsapp.call`; e-mail sends PDF, Excel or the text through `notify.email`.
+- Each recipient gets what they may see when it is sent (their outlets, their hidden fields); a recipient who cannot
+  open the source, or may not download its data for a file, is skipped. Only the owner and head office send to others.

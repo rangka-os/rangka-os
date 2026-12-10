@@ -142,6 +142,9 @@ crm/flows/answer_bad.rk:26:55  error  call_answer_nested  steps/5/do/1/then/0/an
 crm/flows/answer_bad.rk:30:9  error  call_answer_nested  steps/6/on_fail/0  wait is not allowed in on_fail: those steps end the run (contract 0139 §4)
 crm/flows/answer_bad.rk:31:51  error  call_answer_nested  steps/6/on_fail/1/answer  a call with answer: is allowed only at the top level of a flow or directly in the do: of a top-level for_each: the run goes on from the next step there, in a new transaction (contract 0139 §2)
 crm/flows/answer_bad.rk:32:16  error  run_flow_pause  steps/7/run_flow  flow sub_answers waits, asks for approval or waits for a call's answer (itself or through a flow it runs), so run_flow cannot run it: a sub-flow runs in its caller's transaction (contract 0117 §4, 0139 §2)
+crm/flows/answer_fields.rk:12:22  error  call_answer_field  steps/1/on_fail/0/set/notes  res.orders: in on_fail res holds only error (code, message, status) (contract 0139 §4)
+crm/flows/answer_fields.rk:15:14  error  call_answer_field  steps/2/set/notes  res.pages: connector small_gaps_ok action list_orders declares no output field pages (declared: first_word, hashed, next_url, orders, status, token, total_pages); answer: holds only the declared fields (contract 0139 §3)
+crm/flows/answer_fields.rk:17:9  error  call_answer_field  steps/3/if  res.statuses: connector small_gaps_ok action list_orders declares no output field statuses (declared: first_word, hashed, next_url, orders, status, token, total_pages); answer: holds only the declared fields (contract 0139 §3)
 crm/flows/answer_timeout.rk:6:5  error  schema  steps/0  {'call': 'small_gaps_ok.list_orders', 'answer': 'o', 'timeout': '20s'} is not valid under any of the given schemas
 crm/flows/approve_gate.rk:5:50  error  cel_syntax  steps/0/approve/when  unbalanced parentheses in `size(x > 0`
 crm/flows/bad_flow.rk:10:5  error  schema  steps/2  {'if': 'size(won) > 0', 'then': [{'find_all': 'leadz', 'where': "status == 'new'", 'as': 'fresh'}, {'call': 'whatsapp_business.send_textt', 'with': {'to': "'…
@@ -576,4 +579,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:24:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-540 error(s), 37 warning(s)
+543 error(s), 37 warning(s)

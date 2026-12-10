@@ -33,8 +33,11 @@ func TestValidateActionCalls(t *testing.T) {
 		"crm/flows/answer_bad.rk call_answer_nested steps/5/do/1/then/0/answer", // steps/5/do/0 is allowed
 		"crm/flows/answer_bad.rk call_answer_nested steps/6/on_fail/0",          // a wait in on_fail
 		"crm/flows/answer_bad.rk call_answer_nested steps/6/on_fail/1/answer",
-		"crm/flows/answer_bad.rk run_flow_pause steps/7/run_flow", // sub_answers waits for an answer
-		"crm/flows/answer_timeout.rk schema steps/0",              // timeout above 15s
+		"crm/flows/answer_bad.rk run_flow_pause steps/7/run_flow",                  // sub_answers waits for an answer
+		"crm/flows/answer_timeout.rk schema steps/0",                               // timeout above 15s
+		"crm/flows/answer_fields.rk call_answer_field steps/1/on_fail/0/set/notes", // res.orders in on_fail (res.error is fine)
+		"crm/flows/answer_fields.rk call_answer_field steps/2/set/notes",           // res.pages, once; 'res.pages: ' is quoted text
+		"crm/flows/answer_fields.rk call_answer_field steps/3/if",                  // res.statuses; steps/5 reads the lead bound as res
 		"crm/models/kiriman_cek.rk action_flow_unknown actions/1/flow",
 		"crm/models/kiriman_cek.rk action_flow_event actions/2/flow",
 		"crm/models/kiriman_cek.rk action_flow_queue actions/3/queue",

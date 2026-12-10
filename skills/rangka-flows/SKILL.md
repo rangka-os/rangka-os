@@ -100,7 +100,8 @@ steps: [...]
   inside `for_each` they are `for_each_pause`.
 - **A connector's answer: `call` with `answer:`** (contract 0139). `call: biteship.get_rates`, `with:`, `answer:
   rates` makes the run wait: the steps after it read `rates.<field>`, only the fields the action declares in
-  `output:` (`call_answer_output` otherwise), and write them back with `update`/`create` like any value. Put it at the
+  `output:` (`call_answer_output` otherwise; a field it does not declare is `call_answer_field`, and in `on_fail`
+  only `rates.error` is there), and write them back with `update`/`create` like any value. Put it at the
   top level or directly under `do` of a top-level `for_each` (one call per item, in turn), never in `then`/`else`/
   `on_fail` (`call_answer_nested`); not with `as:` (`call_answer_keys`). Add `on_fail:` (the variable is then
   `{error: {code, message, status}}`) to record why it failed; without it a failed call fails the run. What the flow

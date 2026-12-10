@@ -75,6 +75,8 @@ steps:
 ```
 
 - The action must declare `output:` (`call_answer_output`); `answer:` does not go with `as:` (`call_answer_keys`).
+- The steps after the call read only the fields `output:` declares, and `on_fail` only `<answer>.error`
+  (`call_answer_field` with `--connectors`): renaming an output field shows up in the flows that read it.
 - A call may wait at the top level, or directly under `do` of a top-level `for_each` (one call per item, in turn); not
   in `then`, `else`, `on_fail` or a flow `run_flow` runs (`call_answer_nested`, `run_flow_pause`).
 - When the call fails for good (refused, or its retries ran out), `on_fail` runs in place of the rest of its list:

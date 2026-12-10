@@ -193,6 +193,7 @@ Both validators report the same lines (`make compare-python` identical):
 | `call_answer_keys` | `on_fail` or `timeout` without `answer`; `answer` with `as`; `answer: event` |
 | `call_answer_nested` | an answered call anywhere but the top level or directly in a top-level `for_each`'s `do:`; `wait` or `approve` in `on_fail` |
 | `call_answer_output` | the action declares no `output:` (needs `--connectors`) |
+| `call_answer_field` | a step after the call (in its list, until a step binds the name again with `as:` or `answer:`) reads `<answer>.<field>` for a field the action's `output:` does not declare, or an `on_fail` step reads anything but `<answer>.error` (needs `--connectors`; quoted text is not read) |
 | `run_flow_pause` | now also a `run_flow` of a flow with an answered call (message names the answer) |
 | `action_flow_unknown` | a flow action's flow does not exist (with a suggestion) |
 | `action_flow_event` | a flow action's flow has `on:` |
@@ -218,14 +219,14 @@ owner sentences, notices, mappings, webhooks, module composition) reads `on_fail
   onto payout lines, without waiting for webhooks or reading the connector log.
 - A run with an answered call is a run in parts: what it wrote before the call is committed whether or not the call
   succeeds (as before a `wait:`); authors put checks before the call.
-- The connector's `output:` becomes load-bearing: renaming an output field breaks flows that read it (the validator
-  does not yet check `answer.<field>` against the declared fields).
+- The connector's `output:` becomes load-bearing: renaming an output field breaks flows that read it; the validator
+  reports such a read (`call_answer_field`) when it runs with `--connectors`.
 - Released kernels without this contract refuse `answer:` (schema). rangka-apps adopts it on the release that carries
   it (0000 §4).
 
 ## Tests
 
-- `kernel/internal/meta/validate_actioncalls_test.go`, fixtures `testdata/broken-apps/crm/flows/answer_*.rk`,
+- `kernel/internal/meta/validate_actioncalls_test.go`, fixtures `testdata/broken-apps/crm/flows/answer_*.rk` (`answer_fields.rk`: `call_answer_field`),
   `sub_answers.rk`, `models/kiriman_cek.rk`; goldens `broken-apps.expected.txt`, `broken-site.expected.txt`.
 - `kernel/internal/server/action_calls_test.go` with `testdata/action-calls` (mock `biteship_mock` and `flip_mock`
   connectors, shipment, payout line and batch models and flows): rates then booking through flow actions (rows typed,

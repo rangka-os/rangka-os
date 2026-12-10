@@ -4312,7 +4312,7 @@ def check_steps(rep, p, at, steps, allmodels, conns, mappings=None, on="", flows
             elif act not in [x.get("name") for x in conns[cn][1].get("actions", [])]:
                 rep.add("error", p, f"{w}/call", "unknown_action", f'connector {cn} has no action "{act}"')
         if "call" in st:
-            check_call_answer(rep, p, w, at, st, conns)  # contract 0139 §1
+            check_call_answer(rep, p, w, at, st, conns, steps[i + 1:])  # contract 0139 §1
         check_mapping_step(rep, p, w, st, mappings or {}, on)  # contract 0081 §3
         if isinstance(st.get("run_flow"), str):
             check_run_flow_step(rep, p, f"{w}/run_flow", st["run_flow"], flows or {})
@@ -4341,7 +4341,7 @@ def check_steps(rep, p, at, steps, allmodels, conns, mappings=None, on="", flows
 ANSWER_AT = re.compile(r"^steps(/[0-9]+/do)?$")  # contract 0139 §2: top level, or directly in a top-level for_each
 
 
-def check_call_answer(rep, p, w, at, st, conns):
+def check_call_answer(rep, p, w, at, st, conns, after=()):
     """a call step's answer:, on_fail: and timeout: (contract 0139 §1); mirrors validate_ext.go callAnswer."""
     if "answer" not in st:
         for k in ("on_fail", "timeout"):
@@ -4361,9 +4361,49 @@ def check_call_answer(rep, p, w, at, st, conns):
             acts = conns[cn][1].get("actions") if isinstance(conns[cn][1], dict) else None
             for a in acts if isinstance(acts, list) else []:
                 a = a if isinstance(a, dict) else {}
-                if pystr(a.get("name")) == act and not (isinstance(a.get("output"), dict) and a["output"]):
+                if pystr(a.get("name")) != act:
+                    continue
+                if not (isinstance(a.get("output"), dict) and a["output"]):
                     rep.add("error", p, f"{w}/answer", "call_answer_output", f"connector {cn} action {act} declares no output:; answer: holds only the fields an action declares (contract 0139 §3)")
+                elif isinstance(st.get("answer"), str) and st["answer"]:
+                    check_answer_fields(rep, p, w, st["answer"], cn, act, sorted(a["output"]), st, after)
     on_fail_pause(rep, p, f"{w}/on_fail", st.get("on_fail"))
+
+
+def check_answer_fields(rep, p, w, name, cn, act, declared, st, after):
+    """the fields steps read from an answer variable against the declared output: (contract 0139 §3,
+    call_answer_field); mirrors validate_ext.go answerFields."""
+    rx = re.compile(r"""'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|(^|[^A-Za-z0-9_.])""" + re.escape(name) + r"\.([A-Za-z_][A-Za-z0-9_]*)")
+
+    def check(at, x, allowed, why):
+        for where, s in walk_strings_at(at, x):
+            seen = set()
+            for m in rx.finditer(s):
+                f = m.group(2)
+                if not f or f in seen or f in allowed:
+                    continue
+                seen.add(f)
+                rep.add("error", p, where, "call_answer_field", why(f))
+
+    check(f"{w}/on_fail", st.get("on_fail"), ["error"], lambda f: f"{name}.{f}: in on_fail {name} holds only error (code, message, status) (contract 0139 §4)")
+    base, idx = w.rsplit("/", 1)
+    for j, sv in enumerate(after):
+        if isinstance(sv, dict) and (sv.get("as") == name or sv.get("answer") == name):
+            break
+        check(f"{base}/{int(idx) + 1 + j}", sv, declared,
+              lambda f: f"{name}.{f}: connector {cn} action {act} declares no output field {f} (declared: {', '.join(declared)}); answer: holds only the declared fields (contract 0139 §3)")
+
+
+def walk_strings_at(at, x):
+    """every string in x with its path under at (map keys sorted, list items in order); validate_ext.go walkStringsAt."""
+    if isinstance(x, str):
+        yield at, x
+    elif isinstance(x, dict):
+        for k in sorted(x):
+            yield from walk_strings_at(f"{at}/{k}", x[k])
+    elif isinstance(x, list):
+        for i, y in enumerate(x):
+            yield from walk_strings_at(f"{at}/{i}", y)
 
 
 def on_fail_pause(rep, p, at, steps):

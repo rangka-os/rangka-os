@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+# contract 0139 §3: call_answer_field (with --connectors). The steps after an answered call read only the action's
+# declared output: fields; its on_fail reads only error; quoted text and a name bound again later are not checked.
+name: answer_fields
+on: lead.created
+steps:
+  - {find: lead, where: "name == event.name", as: l}
+  - call: small_gaps_ok.list_orders
+    answer: res
+    on_fail:
+      - update: l
+        set: {notes: "res.error.message + string(res.orders)"}
+  - update: l
+    set:
+      notes: "'res.pages: ' + string(res.total_pages) + string(res.pages) + string(res.pages)"
+      city: res.next_url
+  - if: "res.statuses != null"
+    then:
+      - {return: "string(res.status)"}
+  - {find: lead, where: "name == event.name", as: res}
+  - update: res
+    set: {notes: res.anything}

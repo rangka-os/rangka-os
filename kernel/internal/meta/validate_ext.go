@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/rk"
@@ -328,7 +329,7 @@ func (v *validator) steps(p, at string, steps any, all map[string]vis) {
 			}
 		}
 		if _, ok := st["call"]; ok {
-			v.callAnswer(p, w, at, st) // contract 0139 §1
+			v.callAnswer(p, w, at, st, list[i+1:]) // contract 0139 §1
 		}
 		v.mappingStep(p, w, st) // contract 0081 §3
 		if rf, ok := st["run_flow"].(string); ok {
@@ -375,7 +376,7 @@ var answerAtRe = regexp.MustCompile(`^steps(/[0-9]+/do)?$`)
 // callAnswer checks a call step's answer:, on_fail: and timeout: (contract 0139 §1): on_fail and timeout go with
 // answer, answer not with as: and never event; an answered call only at the top level of a flow or directly in the
 // do: of a top-level for_each; the action declares output:; on_fail steps never pause.
-func (v *validator) callAnswer(p, w, at string, st map[string]any) {
+func (v *validator) callAnswer(p, w, at string, st map[string]any, after []any) {
 	ans, hasAns := st["answer"]
 	if !hasAns {
 		for _, k := range []string{"on_fail", "timeout"} {
@@ -399,13 +400,67 @@ func (v *validator) callAnswer(p, w, at string, st map[string]any) {
 		if c := v.reg.Connectors[cn]; c != nil {
 			for _, x := range asList(asMap(c.Data)["actions"]) {
 				a := asMap(x)
-				if pyStr(a["name"]) == act && len(asMap(a["output"])) == 0 {
+				if pyStr(a["name"]) != act {
+					continue
+				}
+				if out := asMap(a["output"]); len(out) == 0 {
 					v.rep.extra("error", p, w+"/answer", "call_answer_output", fmt.Sprintf("connector %s action %s declares no output:; answer: holds only the fields an action declares (contract 0139 §3)", cn, act))
+				} else if name, ok := ans.(string); ok && name != "" {
+					v.answerFields(p, w, name, cn, act, sortedKeys(out), st, after)
 				}
 			}
 		}
 	}
 	v.onFailPause(p, w+"/on_fail", st["on_fail"])
+}
+
+// answerFields checks the fields steps read from an answer variable against the action's declared output: (contract
+// 0139 §3, call_answer_field): in on_fail the variable holds only error; in the steps after the call in its list,
+// only the declared fields, until a step binds the name again (as:, answer:). Quoted text is skipped.
+func (v *validator) answerFields(p, w, name, cn, act string, declared []string, st map[string]any, after []any) {
+	re := regexp.MustCompile(`'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|(^|[^A-Za-z0-9_.])` + regexp.QuoteMeta(name) + `\.([A-Za-z_][A-Za-z0-9_]*)`)
+	check := func(at string, x any, allowed []string, why func(f string) string) {
+		walkStringsAt(at, x, func(where, s string) {
+			seen := map[string]bool{}
+			for _, m := range re.FindAllStringSubmatch(s, -1) {
+				f := m[2]
+				if f == "" || seen[f] || contains(allowed, f) {
+					continue
+				}
+				seen[f] = true
+				v.rep.extra("error", p, where, "call_answer_field", why(f))
+			}
+		})
+	}
+	check(w+"/on_fail", st["on_fail"], []string{"error"}, func(f string) string {
+		return fmt.Sprintf("%s.%s: in on_fail %s holds only error (code, message, status) (contract 0139 §4)", name, f, name)
+	})
+	base := w[:strings.LastIndex(w, "/")]
+	idx, _ := strconv.Atoi(w[strings.LastIndex(w, "/")+1:])
+	for j, sv := range after {
+		if s, ok := sv.(map[string]any); ok && (s["as"] == name || s["answer"] == name) {
+			break
+		}
+		check(fmt.Sprintf("%s/%d", base, idx+1+j), sv, declared, func(f string) string {
+			return fmt.Sprintf("%s.%s: connector %s action %s declares no output field %s (declared: %s); answer: holds only the declared fields (contract 0139 §3)", name, f, cn, act, f, strings.Join(declared, ", "))
+		})
+	}
+}
+
+// walkStringsAt calls fn with every string in x and its path under at (map keys sorted, list items in order).
+func walkStringsAt(at string, x any, fn func(where, s string)) {
+	switch t := x.(type) {
+	case string:
+		fn(at, t)
+	case map[string]any:
+		for _, k := range sortedKeys(t) {
+			walkStringsAt(at+"/"+k, t[k], fn)
+		}
+	case []any:
+		for i, y := range t {
+			walkStringsAt(fmt.Sprintf("%s/%d", at, i), y, fn)
+		}
+	}
 }
 
 // onFailPause reports wait and approve steps under a call's on_fail: (contract 0139 §4): those steps run in the

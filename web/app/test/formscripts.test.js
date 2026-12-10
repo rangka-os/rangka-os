@@ -264,8 +264,27 @@ test("formShape: what form.* may touch is what the person sees and may edit now"
   assert.strictEqual(PS.formShape(mm, { readOnly: true }).fields.city.editable, false);
 });
 
-test("scriptDoc drops passwords and decorations and sorts keys", () => {
+test("scriptDoc blanks passwords (in child rows too), drops decorations and sorts keys", () => {
   const PS = loadPage();
-  const mm = { fields: [{ name: "pin", type: "password" }, { name: "b", type: "data" }] };
-  assert.strictEqual(FS.canonicalJSON(PS.scriptDoc(mm, { b: 1, pin: "1234", _warnings: [], a: { z: 1, y: 2 } })), '{"a":{"y":2,"z":1},"b":1}');
+  const mm = { fields: [{ name: "pin", type: "password" }, { name: "b", type: "data" }, { name: "rows", type: "table", of: "row_m" }] };
+  const models = { row_m: { fields: [{ name: "kode", type: "password" }, { name: "qty", type: "int" }] } };
+  // a password is "" as the server hands it to a script (contract 0108 x 0111), so a runs: [form, server] check agrees
+  assert.strictEqual(FS.canonicalJSON(PS.scriptDoc(mm, { b: 1, pin: "1234", _warnings: [], a: { z: 1, y: 2 } })), '{"a":{"y":2,"z":1},"b":1,"pin":""}');
+  assert.strictEqual(FS.canonicalJSON(PS.scriptDoc(mm, { rows: [{ kode: "rahasia", qty: 2, _new: true }] }, models)), '{"rows":[{"kode":"","qty":2}]}');
+});
+
+test("formShape beside field types and overrides: no form.set on files or a field the form hides; options on a multiselect", () => {
+  const PS = loadPage();
+  const mm = { fields: [{ name: "foto", type: "image" }, { name: "berkas", type: "attach" }, { name: "ttd", type: "signature" },
+    { name: "kode", type: "data", hidden: true }, { name: "wajib", type: "data", hidden: true, required: true },
+    { name: "tag", type: "multiselect", options: ["a", { value: "b" }] }, { name: "tags", type: "multilink", to: "t" }, { name: "lokasi", type: "geo" }] };
+  const f = PS.formShape(mm, {}).fields;
+  assert.deepStrictEqual([f.foto.editable, f.berkas.editable, f.ttd.editable, f.kode.editable, f.wajib.editable, f.tags.editable, f.lokasi.editable],
+    [false, false, false, false, true, true, true]);
+  assert.deepStrictEqual(plain(f.tag.options), ["a", "b"]);
+  assert.deepStrictEqual(plain(FS.formCall({ fields: f }, "options", ["tag", ["b", "z"]])), { op: "options", field: "tag", values: ["b"] });
+  assert.throws(() => FS.formCall({ fields: f }, "set", ["foto", "att_1"]), /cannot be changed here/);
+  assert.throws(() => FS.formCall({ fields: f }, "set", ["kode", "X"]), /cannot be changed here/);
+  // a hidden field is still the form's to hide or read
+  assert.deepStrictEqual(plain(FS.formCall({ fields: f }, "hide", ["kode"])), { op: "hide", field: "kode", on: true });
 });

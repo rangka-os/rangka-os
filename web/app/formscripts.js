@@ -23,7 +23,7 @@
  *
  *   RangkaApp.formScripts.runner() → the page's runner: run(req) → Promise<result>
  *   RangkaApp.formScripts.runEvent(runner, script, {doc, ctx, env, shape, nowMs, load: {get, find}}) → Promise<result>
- *   RangkaApp.formScripts.formShape(model, {readOnly, locked(name)}), scriptDoc(model, record), tzOf(zone, ms)
+ *   RangkaApp.formScripts.formShape(model, {readOnly, locked(name)}), scriptDoc(model, record, models), tzOf(zone, ms)
  */
 (function (global) {
   "use strict";
@@ -35,7 +35,10 @@
   var MAX_ROUNDS = 4;
   var STACK_TRIES = 4; // Workers started until one passes the stack probe (formscripts-worker.js)
   var SYSTEM = { name: 1, docstatus: 1, owner: 1, created_at: 1, modified_at: 1, created_by: 1, modified_by: 1, amended_from: 1, status: 1 };
-  var NO_EDIT = { table: 1, heading: 1, password: 1 };
+  // what form.set and form.require never touch: no value (heading), rows (table), a secret (password, 0111 §2), and
+  // what the person picks from a file or draws rather than types (attach, image, signature)
+  var NO_EDIT = { table: 1, heading: 1, password: 1, attach: 1, image: 1, signature: 1 };
+  var WITH_OPTIONS = { select: 1, multiselect: 1 };
 
   function errorOut(kind, message) { return { ok: false, result: null, logs: [], effects: [], need: [], error: { kind: kind, message: message, line: 0 }, scriptMs: 0, calls: 0 }; }
 
@@ -203,27 +206,38 @@
 
   /** What form.* may touch: every field the form describes (a field permissions hide is not in meta), editable when
    *  the person may change it now. o.readOnly: the whole form is read only; o.locked(name): a field locked by the
-   *  workflow stage or read_only_if. */
+   *  workflow stage or read_only_if. A field an overlay hides from the form (0126 hidden, unless it is required
+   *  without a default and so stays on the form) is there to read and hide, not to set. */
   function formShape(mm, o) {
     o = o || {};
     var out = {};
     ((mm && mm.fields) || []).forEach(function (f) {
       if (!f || !f.name) return;
-      var d = { type: f.type || "data", editable: !o.readOnly && !f.compute && !f.read_only && !NO_EDIT[f.type] && !SYSTEM[f.name] && !(o.locked && o.locked(f.name)) };
-      if (f.type === "select") d.options = (f.options || []).map(function (x) { return x && typeof x === "object" ? x.value : x; });
+      var offForm = !!f.hidden && !(f.required && f["default"] == null);
+      var d = { type: f.type || "data", editable: !o.readOnly && !f.compute && !f.read_only && !offForm && !NO_EDIT[f.type] && !SYSTEM[f.name] && !(o.locked && o.locked(f.name)) };
+      if (WITH_OPTIONS[f.type]) d.options = (f.options || []).map(function (x) { return x && typeof x === "object" ? x.value : x; });
       out[f.name] = d;
     });
     return { fields: out };
   }
 
-  /** The record a script gets in the form: as the form holds it, without passwords (the server never hands one to a
-   *  script) or the app's own decorations, keys sorted. */
-  function scriptDoc(mm, rec) {
-    var pw = {};
-    ((mm && mm.fields) || []).forEach(function (f) { if (f && f.type === "password") pw[f.name] = 1; });
-    var out = {};
-    Object.keys(rec || {}).forEach(function (k) { if (k.charAt(0) !== "_" && !pw[k]) out[k] = rec[k]; });
-    return FS.canonical(out);
+  /** The record a script gets in the form: as the form holds it, a password "" as the server hands it to a script
+   *  (0111 §2: what the person typed never reaches a script), in child rows too (models: meta.models), without the
+   *  app's own decorations, keys sorted. */
+  function scriptDoc(mm, rec, models) {
+    function blank(m, r) {
+      var out = {};
+      Object.keys(r || {}).forEach(function (k) { if (k.charAt(0) !== "_") out[k] = r[k]; });
+      ((m && m.fields) || []).forEach(function (f) {
+        if (!f || !(f.name in out)) return;
+        if (f.type === "password") out[f.name] = "";
+        else if (f.type === "table" && Array.isArray(out[f.name]) && models && models[f.of]) {
+          out[f.name] = out[f.name].map(function (row) { return row && typeof row === "object" ? blank(models[f.of], row) : row; });
+        }
+      });
+      return out;
+    }
+    return FS.canonical(blank(mm, rec));
   }
 
   RA.formScripts = { createRunner: createRunner, runner: runner, available: available, runEvent: runEvent, formShape: formShape, scriptDoc: scriptDoc,

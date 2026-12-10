@@ -727,11 +727,20 @@ Server scripts were built beside contracts 0111-0137; where they meet:
   like every member route.
 - **OpenAPI (0133).** api scripts are not part of the data API: they are listed under their own `scripts` tag
   (`scripts.<name>.call`), only those the caller holds `call` on, with a free JSON body and answer.
+- **Form scripts beside field types and overrides (0111, 0126).** The form hands a script a password as `""` (in
+  child rows too), as the server does, so a `runs: [form, server]` check agrees on both sides. `form.set` and
+  `form.require` never touch a heading, table, password, attachment, image or signature, nor a field an overlay
+  hides from the form (it can still be read and hidden); an overlay's `read_only` and `required` are the field's own.
+  `form.options` narrows a `multiselect` as it does a `select`. In the form, `rk.get(model)` on a single model reads
+  `GET /r/<model>` (its defaults with `_unsaved: true` before the first save), as on the server.
+- **Form scripts and languages (0125).** The form's own words around scripts (the button's refusal, the notes of
+  checks) go through `T()`; a button's `label` is a label per language; a script's messages are its own text.
 - **App tests (0137).** A step writes as a person: a unit's event scripts run on it, so `check` sees a
   `before_save` patch and `error:` matches a `validate` refusal.
 
 Tests: `server/scripts_glue_test.go` (passwords, `descendant_of`, settings, bulk edit, update and create imports,
-rename and merge, access log, error log, erasure, IP allowlist) and `apptest/scripts_test.go`.
+rename and merge, access log, error log, erasure, IP allowlist), `apptest/scripts_test.go` and
+`web/app/test/formscripts.test.js` (the form's password, field types and overrides).
 
 ## Later
 

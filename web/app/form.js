@@ -497,8 +497,12 @@
      *  kernel nor the device's copy can answer. */
     var scriptLoad = {
       get: function (model, name) {
-        return ctx.cache.fetch(model, name).then(function (r) { return r ? clean(r) : null; },
-          function (e) { return e && (e.status === 404 || e.status === 403) ? null : undefined; });
+        var gone = function (e) { return e && (e.status === 404 || e.status === 403) ? null : undefined; };
+        var sm = ctx.meta.models[model];
+        if (sm && sm.single && (!name || name === model) && ctx.api.single) { // a settings model (0112 §5): its defaults before the first save, as rk.get answers on the server
+          return ctx.api.single(model).then(function (r) { if (!r) return null; var x = clean(r); if (r._unsaved) x._unsaved = true; return x; }, gone);
+        }
+        return ctx.cache.fetch(model, name).then(function (r) { return r ? clean(r) : null; }, gone);
       },
       find: function (model, filter, o) {
         return ctx.api.list(model, { filter: filter || undefined, limit: o.limit, sort: o.order || undefined }).then(function (b) {
@@ -515,7 +519,7 @@
     };
     function runFormScript(s, doc, extra) {
       var c = Object.assign({ script: s.name, on: s.on, model: m }, extra || {});
-      return FSA.runEvent(FSA.runner(), s, { doc: FSA.scriptDoc(mm, doc), ctx: c, env: ctx.meta.scripts_env || {}, shape: shapeRef.current, load: scriptLoad })
+      return FSA.runEvent(FSA.runner(), s, { doc: FSA.scriptDoc(mm, doc, ctx.meta.models), ctx: c, env: ctx.meta.scripts_env || {}, shape: shapeRef.current, load: scriptLoad })
         .then(function (res) {
           // rk.log and console.log go to the developer console only (contract 0108 §3)
           (res.logs || []).forEach(function (l) { if (global.console) global.console.log("[skrip " + s.name + "]", l); });
@@ -555,7 +559,7 @@
       if (!list.length) return;
       if (checkTimer.current) clearTimeout(checkTimer.current);
       checkTimer.current = setTimeout(function () {
-        var seq = ++editSeq.current, doc = recRef.current, before = recStored.current ? FSA.scriptDoc(mm, recStored.current) : null;
+        var seq = ++editSeq.current, doc = recRef.current, before = recStored.current ? FSA.scriptDoc(mm, recStored.current, ctx.meta.models) : null;
         list.reduce(function (p, s) {
           return p.then(function () {
             return runFormScript(s, doc, { before: before }).then(function (res) {
@@ -1097,7 +1101,7 @@
       var wfLocked = !!lockSet && lockSet.has(n) && !f.compute && !f.read_only;
       var condLocked = !ro && !wfLocked && (lockedNow(f) || !!fx.readonly[n]); // form.readonly narrows like read_only_if
       var fd = !f.required && (f.required_if || fx.required[n]) && requiredNow(f) ? Object.assign({}, f, { required: true }) : f;
-      if (fx.options[n] && f.type === "select") { // form.options: only fewer of the field's own options
+      if (fx.options[n] && (f.type === "select" || f.type === "multiselect")) { // form.options: only fewer of the field's own options
         var keep = fx.options[n];
         fd = Object.assign({}, fd, { options: (f.options || []).filter(function (o) { return keep.indexOf(o && typeof o === "object" ? o.value : o) >= 0; }) });
       }

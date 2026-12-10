@@ -92,6 +92,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0135](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0135-visual-print-format-designer.md) | Visual print format designer: designs kept in the template file, site print formats in change sets, 58 mm paper | implemented |
 | [0136](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0136-valkey-drivers-and-sms.md) | Valkey cache and realtime drivers, and SMS through a connector | implemented |
 | [0137](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0137-app-tests.md) | App tests: `tests/<name>.rk` and `rangka test` on a throwaway database, with JUnit output | implemented |
+| [0138](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0138-edge-scanners-scales-and-self-update.md) | rangka-edge scanners, scales and self-update in the kernel: `via: device` connectors, `device.read` starts flows, `/edge/config` connectors and update per outlet, heartbeat devices, the counter's scanner and scale | implemented |
 
 The base contract (v0) follows.
 

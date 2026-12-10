@@ -204,6 +204,8 @@ Status: accepted (15 Nov 2026) · Owner of the change: rangka-os (kernel, web ap
   (`resolved_by: device`, `back_at` added to detail). The hourly exception notice (0066 as built) tells owner and head
   office. A device that never sent a heartbeat (an older app) raises nothing.
 - Nothing in a heartbeat changes money, stock or numbering; it is status only.
+- rangka-edge also sends its scanners and scales (`devices`) and its self-update (`update`); the kernel keeps both
+  (contract 0138 §4).
 
 ## Conflict rules (0006 §5, restated for this path)
 1. Sales win: the kernel accepts the prices and discounts the device charged; a difference with the current price

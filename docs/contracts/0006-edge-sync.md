@@ -75,7 +75,7 @@ rangka-connectors (device connectors, later) · Stream: S13 of the pilot program
 - `occurred_at` is the device clock and is what reports use; the kernel also stores `received_at`. The kernel
   never reorders a device's events by time; `(device_id, seq)` is the order.
 - **Kinds** for v1: `sale.recorded`, `sale.voided`, `stock.counted`, `print.done`, `print.failed`,
-  `device.read` (raw trigger from a device connector, 0003 §1). The kernel maps kinds to records through the
+  `device.read` (raw trigger from a device connector, 0003 §1; mapped to the installed connector's trigger in 0138 §3). The kernel maps kinds to records through the
   installed modules (e.g. `outlet_sales` in `rangka-apps`), deterministically. Unknown kinds are `rejected`.
 
 ### 4. Inbound: config and reference data
@@ -86,7 +86,8 @@ rangka-connectors (device connectors, later) · Stream: S13 of the pilot program
    "settings": {"print": "escpos", "receipt_format": "receipt_80mm"},
    "data_sets": ["item", "price_list", "tax"]}
   ```
-  The connectors are the site's installed `via: device` connectors (0003 §2).
+  The connectors are the site's installed `via: device` connectors (0003 §2). As built in 0138: always sent (empty
+  when none is installed), plus `update: {manifest_url, version}` once the owner set the outlet's update setting.
 - `GET /edge/data/<set>?cursor=<c>` → `{items: [...], next_cursor, done}`. A missing cursor starts a full copy;
   `items` carry `{name, deleted, row}`. The Edge swaps its local copy of a set only once `done` is true, so a
   half-pulled set is never used.

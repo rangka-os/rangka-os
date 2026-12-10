@@ -1663,7 +1663,7 @@
      Enter or Space picks it, and its name says what opens. */
   function pickLabel(p, d, part, series) {
     var s = series ? " · " + series : "";
-    return d.label + s + ": " + fmtVal(part ? part.value : d.value, p) + ", buka daftar";
+    return d.label + s + ": " + fmtVal(part ? part.value : d.value, p) + ", " + T("buka daftar");
   }
   function pickProps(p, d, part, series) {
     if (!p.onPick) return {};
@@ -1679,7 +1679,7 @@
     var band = iw / Math.max(1, data.length), bw = Math.min(48, band * .62);
     var hs = useState(null), hov = hs[0], setHov = hs[1];
     return h("div", { ref: ref, className: "rk-chart" },
-      h("svg", { width: W, height: H, role: p.onPick ? "group" : "img", "aria-label": p.label || "Diagram batang" },
+      h("svg", { width: W, height: H, role: p.onPick ? "group" : "img", "aria-label": p.label || T("Diagram batang") },
         [0, .25, .5, .75, 1].map(function (t, i) { var y = m.t + ih - t * ih; return h("g", { key: i }, h("line", { x1: m.l, x2: W - m.r, y1: y, y2: y, className: "grid" }), h("text", { x: m.l - 8, y: y + 4, textAnchor: "end", className: "ax" }, compact(mx * t, p.rupiah))); }),
         data.map(function (d, i) {
           var bh = mx ? (d.value / mx) * ih : 0, x = m.l + i * band + (band - bw) / 2, y = m.t + ih - bh;
@@ -1704,7 +1704,7 @@
     var mx = niceMax(Math.max.apply(null, data.map(tot).concat([0]))), iw = Math.max(10, W - m.l - m.r), ih = H - m.t - m.b;
     var band = iw / Math.max(1, data.length), bw = Math.min(48, band * .62);
     return h("div", { ref: ref, className: "rk-chart" },
-      h("svg", { width: W, height: H, role: p.onPick ? "group" : "img", "aria-label": p.label || "Diagram batang bertumpuk" },
+      h("svg", { width: W, height: H, role: p.onPick ? "group" : "img", "aria-label": p.label || T("Diagram batang bertumpuk") },
         [0, .25, .5, .75, 1].map(function (t, i) { var y = m.t + ih - t * ih; return h("g", { key: i }, h("line", { x1: m.l, x2: W - m.r, y1: y, y2: y, className: "grid" }), h("text", { x: m.l - 8, y: y + 4, textAnchor: "end", className: "ax" }, compact(mx * t, p.rupiah))); }),
         data.map(function (d, i) {
           var x = m.l + i * band + (band - bw) / 2, base = m.t + ih;
@@ -1719,11 +1719,11 @@
             }),
             h("text", { x: m.l + i * band + band / 2, y: H - 8, textAnchor: "middle", className: "ax" }, axisLabel(d.label)));
         })),
-      h("ul", { className: "rk-slegend", "aria-label": "Keterangan" }, series.map(function (s, j) {
+      h("ul", { className: "rk-slegend", "aria-label": T("Keterangan") }, series.map(function (s, j) {
         return h("li", { key: j }, h("i", { style: { background: seriesColor(s, j) } }), s.label);
       })),
       // a wide table is laid out at its content width even inside a 1px box: the box is a div, so the page never scrolls sideways
-      h("div", { className: "rk-sr" }, h("table", null, h("thead", null, h("tr", null, h("th", null, "Label"), series.map(function (s, j) { return h("th", { key: j }, s.label); }))),
+      h("div", { className: "rk-sr" }, h("table", null, h("thead", null, h("tr", null, h("th", null, T("Label")), series.map(function (s, j) { return h("th", { key: j }, s.label); }))),
         h("tbody", null, data.map(function (d, i) { return h("tr", { key: i }, h("th", null, d.label), (d.parts || []).map(function (q, j) { return h("td", { key: j }, fmtVal(q.value, p)); })); })))));
   }
   function LineChart(p) {
@@ -1734,7 +1734,7 @@
     var hs = useState(null), hov = hs[0], setHov = hs[1], every = Math.ceil(data.length / Math.max(1, Math.floor(iw / 72)));
     var area = p.type === "area", col = p.color || CHART[0];
     return h("div", { ref: ref, className: "rk-chart" },
-      h("svg", { width: W, height: H, role: p.onPick ? "group" : "img", "aria-label": p.label || (area ? "Diagram area" : "Diagram garis"), onMouseLeave: function () { setHov(null); },
+      h("svg", { width: W, height: H, role: p.onPick ? "group" : "img", "aria-label": p.label || (area ? T("Diagram area") : T("Diagram garis")), onMouseLeave: function () { setHov(null); },
         onMouseMove: function (e) { var r = e.currentTarget.getBoundingClientRect(), x = e.clientX - r.left - m.l, i = Math.round(x / (iw / Math.max(1, data.length - 1))); setHov(Math.max(0, Math.min(data.length - 1, i))); },
         onClick: p.onPick ? function (e) { if (hov != null && data[hov] && !(e.target && e.target.getAttribute && e.target.getAttribute("role") === "button")) p.onPick(data[hov], null); } : undefined },
         [0, .25, .5, .75, 1].map(function (t, i) { var y = m.t + ih - t * ih; return h("g", { key: i }, h("line", { x1: m.l, x2: W - m.r, y1: y, y2: y, className: "grid" }), h("text", { x: m.l - 8, y: y + 4, textAnchor: "end", className: "ax" }, compact(mx * t, p.rupiah))); }),
@@ -1776,20 +1776,20 @@
     var segs = sh.segs.map(function (s) { var a1 = a0, a2 = a0 + (tot ? s.d.value / tot : 0) * Math.PI * 2; a0 = a2; return { d: s.d, a1: a1, a2: a2, color: s.color }; });
     var show = hov != null ? data[hov] : null, gap = pie && segs.length < 2 ? 0 : .01;
     return h("div", { className: "rk-donut" + (pie ? " rk-pie" : "") },
-      h("svg", { width: 144, height: 144, viewBox: "0 0 144 144", role: "img", "aria-label": p.label || (pie ? "Diagram pai" : "Diagram donat") },
+      h("svg", { width: 144, height: 144, viewBox: "0 0 144 144", role: "img", "aria-label": p.label || (pie ? T("Diagram pai") : T("Diagram donat")) },
         segs.map(function (s, i) {
           return h("path", { key: i, d: arc(s.a1 + gap, s.a2 - gap), fill: s.color, opacity: hov == null || hov === i ? 1 : .45, className: p.onPick ? "rk-pick" : undefined,
             onClick: p.onPick ? function () { p.onPick(s.d, null); } : undefined, onMouseEnter: function () { setHov(i); }, onMouseLeave: function () { setHov(null); } }, h("title", null, s.d.label + ": " + fmtVal(s.d.value, p)));
         }),
         pie ? null : h("text", { x: c, y: c - 2, textAnchor: "middle", className: "big" }, show ? fmtVal(show.value, Object.assign({}, p, { rupiah: false })) : p.rupiah ? compact(tot, true) : fmtVal(tot, p)),
-        pie ? null : h("text", { x: c, y: c + 16, textAnchor: "middle", className: "ax" }, show ? (tot ? Math.round(show.value / tot * 100) : 0) + "%" : p.totalLabel || "Total")),
+        pie ? null : h("text", { x: c, y: c + 16, textAnchor: "middle", className: "ax" }, show ? (tot ? Math.round(show.value / tot * 100) : 0) + "%" : p.totalLabel || T("Total"))),
       h(ShareLegend, { p: p, segs: segs, tot: tot, setHov: setHov }));
   }
   /* One bar of 100% with a segment per group (contract 0122 §1), and the share legend under it. */
   function PercentBar(p) {
     var sh = shareSegs(p), hs = useState(null), hov = hs[0], setHov = hs[1];
     return h("div", { className: "rk-pbar" },
-      h("div", { className: "rk-pbar-track", role: "img", "aria-label": (p.label || "Porsi") + ": " + sh.segs.map(function (s) { return s.d.label + " " + (sh.tot ? Math.round(s.d.value / sh.tot * 100) : 0) + "%"; }).join(", ") },
+      h("div", { className: "rk-pbar-track", role: "img", "aria-label": (p.label || T("Porsi")) + ": " + sh.segs.map(function (s) { return s.d.label + " " + (sh.tot ? Math.round(s.d.value / sh.tot * 100) : 0) + "%"; }).join(", ") },
         sh.segs.map(function (s, i) {
           var pc = sh.tot ? s.d.value / sh.tot * 100 : 0;
           return h("span", { key: i, className: "rk-pbar-seg" + (p.onPick ? " rk-pick" : ""), style: { width: pc + "%", background: s.color, opacity: hov == null || hov === i ? 1 : .5 },
@@ -1801,8 +1801,8 @@
   /* The groups as a table (contract 0122 §1): label, value, number of records and share; with onPick the label opens. */
   function TableChart(p) {
     var data = p.data || [], tot = data.reduce(function (s, d) { return s + (Number(d.value) || 0); }, 0);
-    return h("div", { className: "rk-tw rk-chart-tw" }, h("table", { className: "rk-table rk-chart-table", "aria-label": p.label || "Tabel" },
-      h("thead", null, h("tr", null, h("th", null, "Label"), h("th", { className: "rk-num" }, "Nilai"), h("th", { className: "rk-num" }, "Jumlah"), h("th", { className: "rk-num" }, "Porsi"))),
+    return h("div", { className: "rk-tw rk-chart-tw" }, h("table", { className: "rk-table rk-chart-table", "aria-label": p.label || T("Tabel") },
+      h("thead", null, h("tr", null, h("th", null, T("Label")), h("th", { className: "rk-num" }, T("Nilai")), h("th", { className: "rk-num" }, T("Jumlah")), h("th", { className: "rk-num" }, T("Porsi")))),
       h("tbody", null, data.map(function (d, i) {
         return h("tr", { key: i },
           h("td", null, p.onPick ? h("button", { type: "button", className: "rk-linkbtn", "aria-label": pickLabel(p, d), onClick: function () { p.onPick(d, null); } }, d.label) : d.label),
@@ -1812,28 +1812,30 @@
   }
   /* Day of the week by hour (contract 0122 §1): p.data holds the non-empty cells {day 0..6 (Monday first), hour, value}. */
   var HEAT_DAYS = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
+  /** The heatmap's rows, Monday first, in the person's language (contract 0125 §6). */
+  function heatDays() { var I = window.RangkaI18n; return I && I.days ? I.days().slice(1).concat(I.days().slice(0, 1)) : HEAT_DAYS; }
   function HeatmapChart(p) {
     var cells = {}, mx = 0;
     (p.data || []).forEach(function (d) { cells[d.day + "-" + d.hour] = d; mx = Math.max(mx, Number(d.value) || 0); });
     var hours = []; for (var i = 0; i < 24; i++) hours.push(i);
     var hh = function (x) { return ("0" + x).slice(-2); };
-    return h("div", { className: "rk-heat-wrap" }, h("table", { className: "rk-heat", "aria-label": p.label || "Peta jam ramai" },
-      h("thead", null, h("tr", null, h("th", null, h("span", { className: "rk-sr" }, "Hari")), hours.map(function (x) {
+    return h("div", { className: "rk-heat-wrap" }, h("table", { className: "rk-heat", "aria-label": p.label || T("Peta jam ramai") },
+      h("thead", null, h("tr", null, h("th", null, h("span", { className: "rk-sr" }, T("Hari"))), hours.map(function (x) {
         return h("th", { key: x, scope: "col" }, x % 3 === 0 ? hh(x) : h("span", { className: "rk-sr" }, hh(x)));
       }))),
-      h("tbody", null, HEAT_DAYS.map(function (name, di) {
+      h("tbody", null, heatDays().map(function (name, di) {
         return h("tr", { key: di }, h("th", { scope: "row", title: name }, name.slice(0, 3)), hours.map(function (x) {
-          var d = cells[di + "-" + x], v = d ? Number(d.value) || 0 : 0, txt = name + " " + hh(x) + ".00: " + fmtVal(v, p) + (d && d.count != null ? " (" + d.count + " data)" : "");
+          var d = cells[di + "-" + x], v = d ? Number(d.value) || 0 : 0, txt = name + " " + hh(x) + ".00: " + fmtVal(v, p) + (d && d.count != null ? " (" + T("{n} data", { n: d.count }) + ")" : "");
           return h("td", { key: x, title: txt }, h("i", { style: { opacity: v && mx ? .18 + .82 * v / mx : 0 } }), h("span", { className: "rk-sr" }, txt));
         }));
       }))));
   }
   function FunnelChart(p) {
     var data = p.data || [], mx = Math.max.apply(null, data.map(function (d) { return d.value; }).concat([1]));
-    return h("ol", { className: "rk-funnel", "aria-label": p.label || "Corong" }, data.map(function (d, i) {
+    return h("ol", { className: "rk-funnel", "aria-label": p.label || T("Corong") }, data.map(function (d, i) {
       var body = [h("span", { key: "l", className: "l" }, d.label),
         h("span", { key: "b", className: "bar" }, h("i", { style: { width: Math.max(2, d.value / mx * 100) + "%", background: d.color || CHART[0] } })),
-        h("span", { key: "v", className: "v" }, p.rupiah ? compact(d.value, true) : fmtVal(d.value, p), d.count != null ? h("small", null, d.count + " data") : null)];
+        h("span", { key: "v", className: "v" }, p.rupiah ? compact(d.value, true) : fmtVal(d.value, p), d.count != null ? h("small", null, T("{n} data", { n: d.count })) : null)];
       if (!p.onPick) return h("li", { key: i }, body);
       return h("li", { key: i }, h("button", { type: "button", className: "rk-funnel-btn", "aria-label": pickLabel(p, d), onClick: function () { p.onPick(d, null); } }, body));
     }));
@@ -1842,7 +1844,7 @@
     return h("table", { className: "rk-sr" }, h("tbody", null, q.data.map(function (d, i) { return h("tr", { key: i }, h("th", null, d.label), h("td", null, fmtVal(d.value, q.p))); })));
   }
   function Chart(p) {
-    if (!p.data || !p.data.length) return h("div", { className: "rk-chart-empty" }, p.emptyText || "Belum ada data untuk periode ini");
+    if (!p.data || !p.data.length) return h("div", { className: "rk-chart-empty" }, p.emptyText || T("Belum ada data untuk periode ini"));
     switch (p.type) {
       case "line": case "area": return h(LineChart, p);
       case "donut": case "pie": return h(DonutChart, p);

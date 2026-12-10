@@ -16,6 +16,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
   var POLL_MS = 1000;
@@ -67,12 +68,12 @@
   /** The kernel's words for a refused save of field: the issue on that field, else the first issue, else the message. */
   function saveErrorText(e, field) {
     if (!e) return "";
-    if (e.status === 0) return "Server tidak terjangkau. Coba lagi.";
+    if (e.status === 0) return T("Server tidak terjangkau. Coba lagi.");
     var errs = (e.body && Array.isArray(e.body.errors)) ? e.body.errors : [];
     var mine = errs.filter(function (x) { return x && x.field === field; })[0] || errs[0];
     if (mine && mine.message) return mine.message;
-    if (e.status === 403 && e.code === "permission_denied") return "Kamu tidak punya akses untuk mengubah data ini.";
-    return e.message || "Tidak bisa disimpan.";
+    if (e.status === 403 && e.code === "permission_denied") return T("Kamu tidak punya akses untuk mengubah data ini.");
+    return e.message || T("Tidak bisa disimpan.");
   }
 
   /** The body of POST /bulk-edits: sel is {names: [...]} or {where: {filter, q, assignedTo}} (empty parts left out). */
@@ -100,18 +101,18 @@
   /** The progress bar: {now, max, text}. */
   function bulkProgress(b) {
     var max = (b && b.total) || 0, now = Math.min((b && b.done) || 0, max);
-    var text = b && b.state === "queued" ? "Menunggu giliran…" : num(now) + " dari " + num(max);
+    var text = b && b.state === "queued" ? T("Menunggu giliran…") : T("{done} dari {total}", { done: num(now), total: num(max) });
     return { now: now, max: max, text: text };
   }
 
   /** The words for a refused start (POST /bulk-edits). */
   function bulkErrorText(e) {
     if (!e) return "";
-    if (e.status === 0) return "Server tidak terjangkau. Coba lagi.";
+    if (e.status === 0) return T("Server tidak terjangkau. Coba lagi.");
     var errs = (e.body && Array.isArray(e.body.errors)) ? e.body.errors : [];
     if (errs[0] && errs[0].message) return errs[0].message;
-    if (e.status === 403 && e.code === "permission_denied") return "Kamu tidak punya akses untuk mengubah data ini.";
-    return e.message || "Ubah massal tidak bisa dimulai.";
+    if (e.status === 403 && e.code === "permission_denied") return T("Kamu tidak punya akses untuk mengubah data ini.");
+    return e.message || T("Ubah massal tidak bisa dimulai.");
   }
 
   function bulkHash(id) { return "#/ubah-massal/" + enc(id); }
@@ -143,9 +144,9 @@
       } else if (was.current && btn.current) btn.current.focus(); // back on the cell after Simpan or Batal
       was.current = !!p.open;
     }, [p.open]);
-    var who = (/^DRAFT-/.test(rec.name) ? "draf baru" : rec.name);
+    var who = (/^DRAFT-/.test(rec.name) ? T("draf baru") : rec.name);
     if (!p.open) {
-      return h("button", { type: "button", ref: btn, className: "ap-ie-cell", "aria-label": "Ubah " + label + " " + who, title: "Ubah " + label,
+      return h("button", { type: "button", ref: btn, className: "ap-ie-cell", "aria-label": T("Ubah {field} {record}", { field: label, record: who }), title: T("Ubah {field}", { field: label }),
         onClick: function (e) { stop(e); p.onOpen(); }, onKeyDown: stop },
         h("span", { className: "ap-ie-val" }, p.children == null || p.children === "" ? h("span", { className: "ap-ie-empty" }, "—") : p.children));
     }
@@ -170,13 +171,13 @@
     }
     var shown = Object.assign({}, rec);
     shown[f.name] = value;
-    return h("div", { ref: box, className: "ap-ie-edit", role: "group", "aria-label": "Ubah " + label + " " + who, onClick: stop, onKeyDown: keys },
+    return h("div", { ref: box, className: "ap-ie-edit", role: "group", "aria-label": T("Ubah {field} {record}", { field: label, record: who }), onClick: stop, onKeyDown: keys },
       RA.FieldEditor ? h(RA.FieldEditor, { ctx: ctx, model: p.model, field: f, rec: shown, saved: true, error: err || undefined,
         onChange: function (_, v) { setValue(v); } }) : null,
       err ? h("span", { className: "rk-sr", role: "alert" }, err) : null,
       h("div", { className: "ap-ie-acts" },
-        h(R.Button, { size: "sm", variant: "primary", loading: busy, disabled: busy, onClick: save }, busy ? "Menyimpan…" : "Simpan"),
-        h(R.Button, { size: "sm", variant: "quiet", disabled: busy, onClick: function () { p.onClose(); } }, "Batal")));
+        h(R.Button, { size: "sm", variant: "primary", loading: busy, disabled: busy, onClick: save }, busy ? T("Menyimpan…") : T("Simpan")),
+        h(R.Button, { size: "sm", variant: "quiet", disabled: busy, onClick: function () { p.onClose(); } }, T("Batal"))));
   }
 
   /* ---------------------------------------------------------------- the progress and the result of a bulk edit */
@@ -185,18 +186,18 @@
     var errs = (b && b.errors) || [];
     var pct = pr.max ? Math.round(pr.now * 100 / pr.max) : 0;
     return h("div", { className: "ap-bulk-result" },
-      h("div", { className: "ap-bulk-prog", role: "progressbar", "aria-label": "Kemajuan ubah massal", "aria-valuemin": 0, "aria-valuemax": pr.max,
+      h("div", { className: "ap-bulk-prog", role: "progressbar", "aria-label": T("Kemajuan ubah massal"), "aria-valuemin": 0, "aria-valuemax": pr.max,
         "aria-valuenow": pr.now, "aria-valuetext": pr.text },
         h("span", { className: "ap-bulk-bar", style: { width: pct + "%" } })),
       h("p", { className: "ap-bulk-sum", "aria-live": "polite" }, ended
         ? (b.state === "cancelled" ? "Dihentikan. " : b.state === "failed" ? "Gagal di tengah jalan. " : "Selesai. ") + bulkSummary(b)
         : pr.text),
-      ended && errs.length ? h("ul", { className: "ap-bulk-list", "aria-label": "Data yang gagal diubah" }, errs.map(function (x, i) {
+      ended && errs.length ? h("ul", { className: "ap-bulk-list", "aria-label": T("Data yang gagal diubah") }, errs.map(function (x, i) {
         return h("li", { key: i, className: "is-bad" },
           h("a", { href: "#/r/" + enc(b.model) + "/" + enc(x.name) }, x.name),
           h("span", null, x.message || x.code));
       })) : null,
-      ended && !errs.length && b.updated ? h("p", { className: "ap-muted" }, "Semua data berhasil diubah.") : null,
+      ended && !errs.length && b.updated ? h("p", { className: "ap-muted" }, T("Semua data berhasil diubah.")) : null,
       p.note && !ended ? h("p", { className: "ap-muted" }, p.note) : null);
   }
 
@@ -240,33 +241,33 @@
       api.bulkEditCancel(job.id).then(function (b) { setBusy(false); setJob(b); }, function (e) {
         setBusy(false);
         if (e && e.status === 409) api.bulkEditGet(job.id).then(setJob, function () {});
-        else ctx.toast("bad", "Tidak bisa dihentikan", (e && e.message) || "");
+        else ctx.toast("bad", T("Tidak bisa dihentikan"), (e && e.message) || "");
       });
     }
     var ended = bulkEnded(job);
     var footer;
     if (!job) {
-      footer = [h(R.Button, { key: "c", variant: "quiet", disabled: busy, onClick: p.onClose }, "Batal"),
-        h(R.Button, { key: "a", variant: "primary", loading: busy, disabled: busy || !f, onClick: start }, "Terapkan")];
+      footer = [h(R.Button, { key: "c", variant: "quiet", disabled: busy, onClick: p.onClose }, T("Batal")),
+        h(R.Button, { key: "a", variant: "primary", loading: busy, disabled: busy || !f, onClick: start }, T("Terapkan"))];
     } else if (!ended) {
-      footer = [h(R.Button, { key: "s", variant: "danger", disabled: busy, onClick: cancel }, "Hentikan"),
-        h(R.Button, { key: "b", onClick: p.onClose }, "Tutup, lanjut di latar")];
-    } else footer = [h(R.Button, { key: "t", variant: "primary", onClick: p.onClose }, "Tutup")];
+      footer = [h(R.Button, { key: "s", variant: "danger", disabled: busy, onClick: cancel }, T("Hentikan")),
+        h(R.Button, { key: "b", onClick: p.onClose }, T("Tutup, lanjut di latar"))];
+    } else footer = [h(R.Button, { key: "t", variant: "primary", onClick: p.onClose }, T("Tutup"))];
     var body;
     if (job) body = h(BulkResult, { job: job, note: "Kamu boleh menutup jendela ini; notifikasi mengabarkan saat selesai." });
-    else if (!fields.length) body = h("p", null, "Tidak ada kolom yang bisa diubah massal di sini.");
+    else if (!fields.length) body = h("p", null, T("Tidak ada kolom yang bisa diubah massal di sini."));
     else {
       var rec = {};
       rec[f.name] = value;
       body = h("div", { className: "ap-bulk-form" },
-        h(R.NativeSelect, { label: "Kolom", value: fname, options: fields.map(function (x) { return { value: x.name, label: L(x.label) || x.name }; }),
+        h(R.NativeSelect, { label: T("Kolom"), value: fname, options: fields.map(function (x) { return { value: x.name, label: L(x.label) || x.name }; }),
           onChange: function (e) { setFname(e.target.value); setValue(undefined); setErr(""); } }),
         RA.FieldEditor ? h(RA.FieldEditor, { key: f.name, ctx: ctx, model: p.model, field: Object.assign({}, f, { label: { id: "Nilai baru" } }), rec: rec, error: err || undefined,
           onChange: function (_, v) { setValue(v); setErr(""); } }) : null,
         err ? h("span", { className: "rk-sr", role: "alert" }, err) : null,
-        h("p", { className: "ap-muted" }, "Akan mengubah " + num(p.count) + " data." + (mm.is_submittable ? " Data yang sudah diajukan dilewati." : "")));
+        h("p", { className: "ap-muted" }, T("Akan mengubah {n} data.", { n: num(p.count) }) + (mm.is_submittable ? " " + T("Data yang sudah diajukan dilewati.") : "")));
     }
-    return h(R.Dialog, { title: "Ubah kolom" + (f && job ? ": " + (L(f.label) || f.name) : ""), onClose: busy ? undefined : p.onClose, footer: footer }, body);
+    return h(R.Dialog, { title: f && job ? T("Ubah kolom: {field}", { field: L(f.label) || f.name }) : T("Ubah kolom"), onClose: busy ? undefined : p.onClose, footer: footer }, body);
   }
 
   /* ---------------------------------------------------------------- #/ubah-massal/<id> */
@@ -284,10 +285,10 @@
     }, [id, ctx.me && ctx.me.org]);
     var mm = job ? (ctx.meta.models || {})[job.model] : null;
     var fd = mm ? (mm.fields || []).filter(function (x) { return x.name === job.field; })[0] : null;
-    var title = "Ubah massal" + (mm ? " " + (L(mm.label) || job.model).toLowerCase() : "");
+    var title = mm ? T("Ubah massal {model}", { model: (L(mm.label) || job.model).toLowerCase() }) : T("Ubah massal");
     var body;
-    if (err && err.status === 404) body = h(R.EmptyState, { title: "Ubah massal ini tidak ditemukan" }, "Hanya yang memulainya yang bisa melihat hasilnya.");
-    else if (err) body = h(R.Alert, { tone: "bad", title: "Hasil ubah massal tidak bisa dimuat" }, bulkErrorText(err));
+    if (err && err.status === 404) body = h(R.EmptyState, { title: T("Ubah massal ini tidak ditemukan") }, T("Hanya yang memulainya yang bisa melihat hasilnya."));
+    else if (err) body = h(R.Alert, { tone: "bad", title: T("Hasil ubah massal tidak bisa dimuat") }, bulkErrorText(err));
     else if (!job) body = h(R.Skeleton, { variant: "card", height: 120 });
     else body = h(React.Fragment, null,
       h("p", null, "Kolom ", h("b", null, fd ? L(fd.label) || fd.name : job.field), " pada " + num(job.total) + " data."),
@@ -296,8 +297,8 @@
         job.can_cancel ? h(R.Button, { variant: "danger", disabled: busy, onClick: function () {
           setBusy(true);
           api.bulkEditCancel(job.id).then(function (b) { setBusy(false); setJob(b); }, function () { setBusy(false); api.bulkEditGet(job.id).then(setJob, function () {}); });
-        } }, "Hentikan") : null,
-        mm ? h(R.Button, { onClick: function () { ctx.navigate("#/r/" + enc(job.model)); } }, "Buka daftar " + (L(mm.label) || job.model).toLowerCase()) : null));
+        } }, T("Hentikan")) : null,
+        mm ? h(R.Button, { onClick: function () { ctx.navigate("#/r/" + enc(job.model)); } }, T("Buka daftar {model}", { model: (L(mm.label) || job.model).toLowerCase() })) : null));
     return h(React.Fragment, null, h(R.PageHeader, { title: title }), h("div", { className: "rk-shell-content ap-bulk-page" }, body));
   }
 

@@ -62,6 +62,14 @@ var english = map[string]string{
 	"Lebih dari {n} pengiriman menunggu. Webhook dijeda; naikkan batas per menit atau periksa penerima, lalu nyalakan lagi dan kirim ulang yang dilewati.": "More than {n} deliveries are waiting. The webhook is paused; raise the per-minute limit or check the receiver, then turn it on again and resend the skipped ones.",
 	"{n} pengiriman berturut-turut gagal. Periksa alamat penerima lalu nyalakan lagi.":                                                                     "{n} deliveries in a row failed. Check the receiver's address, then turn it on again.",
 
+	// bulk edits (contract 0119 §4)
+	"Ubah massal {model} selesai":      "Bulk edit of {model} finished",
+	"Ubah massal {model} dibatalkan":   "Bulk edit of {model} cancelled",
+	"Ubah massal {model} gagal":        "Bulk edit of {model} failed",
+	"{field} diubah di {updated} data": "{field} changed on {updated} records",
+	"{failed} gagal":                   "{failed} failed",
+	"{skipped} dilewati":               "{skipped} skipped",
+
 	// message and notice values (contract 0116 §5)
 	"Ya":    "Yes",
 	"Tidak": "No",

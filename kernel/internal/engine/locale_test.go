@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -204,5 +205,22 @@ func TestLocalTextsMemo(t *testing.T) {
 	}
 	if !strings.Contains(locale.T("en", "{n} pengecualian baru", map[string]string{"n": "3"}), "3 new") {
 		t.Fatal("catalogue")
+	}
+}
+
+// Contract 0125 §3 over 0119 §4 (integration): the end notice of a bulk edit reaches the person who started it in
+// their language, with the model and field labels in that language (a label without en: or a translation stays
+// Indonesian); an Indonesian reader keeps the source words.
+func TestBulkEditNoticeInMemberLanguage(t *testing.T) {
+	e, a, idUser, enUser := localeSetup(t, "in_app")
+	for i, who := range []string{"budi@toko.test", "anna@toko.test"} {
+		e.bulkEnded(context.Background(), &store.BulkEdit{ID: fmt.Sprintf("blk_%d", i), Org: a.Org, Model: "deal", Field: "deal_name",
+			State: store.BulkDone, Updated: 1200, Failed: 3, CreatedBy: who})
+	}
+	if got := inboxOf(t, e, a.Org, idUser); len(got) != 1 || got[0] != [2]string{"Ubah massal peluang selesai", "Judul peluang diubah di 1.200 data, 3 gagal."} {
+		t.Fatalf("Indonesian %v", got)
+	}
+	if got := inboxOf(t, e, a.Org, enUser); len(got) != 1 || got[0] != [2]string{"Bulk edit of deal finished", "Judul peluang changed on 1.200 records, 3 failed."} {
+		t.Fatalf("English %v", got)
 	}
 }

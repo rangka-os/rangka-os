@@ -87,9 +87,9 @@
   /** The words after "Menampilkan <model> yang …" on the opened list: "dihitung di Per pelanggan: Kopi Kenangan · Lunas,
    *  outlet Kemang". */
   function drillWords(title, pointLabel, seriesLabel, outletLabel) {
-    var w = "dihitung di " + title;
+    var w = T("dihitung di {widget}", { widget: title });
     if (pointLabel) w += ": " + pointLabel + (seriesLabel ? " · " + seriesLabel : "");
-    if (outletLabel) w += ", outlet " + outletLabel;
+    if (outletLabel) w += ", " + T("outlet {outlet}", { outlet: outletLabel });
     return w;
   }
   RA.drillWords = drillWords;
@@ -97,7 +97,7 @@
   /** The outlet picker's options: "Semua outlet", then each outlet by its title (title_field, else its code). */
   function outletOptions(meta, rows) {
     var tf = (((meta && meta.models) || {}).outlet || {}).title_field;
-    return [{ value: "", label: "Semua outlet" }].concat((rows || []).map(function (r) {
+    return [{ value: "", label: T("Semua outlet") }].concat((rows || []).map(function (r) {
       var t = tf && r[tf] ? String(r[tf]) : "";
       return { value: r.name, label: t || r.name };
     }));
@@ -107,26 +107,29 @@
   /** The note under a widget that does not follow a filter in effect (the kernel's ignores), or "". */
   function ignoresNote(r) {
     var ig = (r && r.ignores) || [], o = ig.indexOf("outlet") >= 0, d = ig.indexOf("date_range") >= 0;
-    if (o && d) return "Tidak mengikuti saringan outlet dan rentang tanggal";
-    if (o) return "Tidak mengikuti saringan outlet";
-    if (d) return "Tidak mengikuti rentang tanggal";
+    if (o && d) return T("Tidak mengikuti saringan outlet dan rentang tanggal");
+    if (o) return T("Tidak mengikuti saringan outlet");
+    if (d) return T("Tidak mengikuti rentang tanggal");
     return "";
   }
   RA.ignoresNote = ignoresNote;
 
   /** What is wrong with a range the person typed (the kernel's 400s, said before asking), or "". */
   function rangeError(from, to) {
-    if (!from || !to) return "Isi tanggal Dari dan Sampai.";
-    if (!ISO.test(from) || !ISO.test(to)) return "Tanggal tidak lengkap.";
-    if (from > to) return "Tanggal Dari harus sebelum atau sama dengan Sampai.";
+    if (!from || !to) return T("Isi tanggal Dari dan Sampai.");
+    if (!ISO.test(from) || !ISO.test(to)) return T("Tanggal tidak lengkap.");
+    if (from > to) return T("Tanggal Dari harus sebelum atau sama dengan Sampai.");
     var days = Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 864e5) + 1;
-    if (days > 366) return "Rentang paling panjang 366 hari.";
+    if (days > 366) return T("Rentang paling panjang 366 hari.");
     return "";
   }
   RA.rangeError = rangeError;
 
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
-  function shortDate(iso, year) { var p = iso.split("-"); return Number(p[2]) + " " + MONTHS[Number(p[1]) - 1] + (year ? " " + p[0] : ""); }
+  function shortDate(iso, year) { // month names in the person's language (contract 0125 §6)
+    var p = iso.split("-"), M = global.RangkaI18n ? global.RangkaI18n.months(false) : MONTHS;
+    return Number(p[2]) + " " + M[Number(p[1]) - 1] + (year ? " " + p[0] : "");
+  }
   /** "1 Okt – 28 Okt 2026"; the year on both sides when they differ. */
   function rangeLabel(from, to) {
     if (!from || !to) return "";
@@ -209,12 +212,12 @@
       var dr = part ? part.drill : d ? d.drill : r.drill;
       open(drillHash(w.model, dr || "", drillWords(title, d ? d.label : "", seriesLabel, opt.outletLabel)));
     };
-    var listBtn = w.model ? h(R.Button, { key: "dl", size: "sm", variant: "quiet", "aria-label": "Lihat daftar " + title, onClick: function () { drillTo(null); } }, "Lihat daftar") : null;
+    var listBtn = w.model ? h(R.Button, { key: "dl", size: "sm", variant: "quiet", "aria-label": T("Lihat daftar {widget}", { widget: title }), onClick: function () { drillTo(null); } }, T("Lihat daftar")) : null;
     var when = w.period ? (opt.range || days + " hari") : null;
     if (w.type === "number") {
       return h(R.NumberCard, { key: w.name, span: span, loading: loading, label: title, value: Number(r.value) || 0, rupiah: !!r.rupiah, compact: w.compact, goodWhen: w.good_when,
         delta: r.delta || undefined, trend: r.delta ? r.trend : undefined,
-        caption: note || (r.delta ? "vs " + days + " hari sebelumnya" : w.description ? L(w.description) : (r.count || 0) + " data"),
+        caption: note || (r.delta ? T("vs {n} hari sebelumnya", { n: days }) : w.description ? L(w.description) : T("{n} data", { n: r.count || 0 })),
         onClick: w.model ? function () { drillTo(null); } : undefined });
     }
     if (w.type === "chart") {
@@ -241,7 +244,7 @@
     // an empty list is one line in a compact card (the widget's empty: sentence), not a tall "Tidak ada data" block
     if (!loading && !(r.rows || []).length && !r.error) {
       return h(R.Card, { key: w.name, span: span, title: title, extra: [h("span", { key: "n", className: "rk-card-sub" }, "0 data")].concat(p.extra ? p.extra.slice(0, 1) : []) },
-        h("p", { className: "ap-dash-empty" }, L(w.empty) || "Belum ada data di periode ini."));
+        h("p", { className: "ap-dash-empty" }, L(w.empty) || T("Belum ada data di periode ini.")));
     }
     if (narrow && !loading && RA.cardSlots && (r.rows || []).length) {
       var s = RA.cardSlots(ctx.meta, m, w.columns);
@@ -355,28 +358,28 @@
     var ranged = !!(filt.from && filt.to), rl = ranged ? rangeLabel(filt.from, filt.to) : "";
     var header = h(R.PageHeader, { title: isHome ? greeting(ctx.me) : label,
       actions: [ranged ? h("span", { key: "p", className: "ap-dash-rangetag" }, rl)
-        : h(R.Segmented, { key: "p", label: "Periode", value: String(days), options: periodOptions(def), onChange: function (v) { setDays(Number(v)); } }),
-        h(R.Button, { key: "r", icon: "refresh", onClick: function () { setReload(reload + 1); } }, "Muat ulang")] });
+        : h(R.Segmented, { key: "p", label: T("Periode"), value: String(days), options: periodOptions(def), onChange: function (v) { setDays(Number(v)); } }),
+        h(R.Button, { key: "r", icon: "refresh", onClick: function () { setReload(reload + 1); } }, T("Muat ulang"))] });
     var outletLabel = filt.outlet ? ((data && data.outlet === filt.outlet && data.outlet_label) || (outletOptions(ctx.meta, outlets).filter(function (o) { return o.value === filt.outlet; })[0] || {}).label || filt.outlet) : "";
-    var filterBar = offers.length && !u.on ? h("div", { className: "ap-dash-filters", role: "group", "aria-label": "Saringan dasbor" },
-      offers.indexOf("outlet") >= 0 ? h(R.NativeSelect, { key: "o", id: "ap-dash-outlet", label: "Outlet", className: "ap-dash-outlet", value: filt.outlet,
+    var filterBar = offers.length && !u.on ? h("div", { className: "ap-dash-filters", role: "group", "aria-label": T("Saringan dasbor") },
+      offers.indexOf("outlet") >= 0 ? h(R.NativeSelect, { key: "o", id: "ap-dash-outlet", label: T("Outlet"), className: "ap-dash-outlet", value: filt.outlet,
         options: outletOptions(ctx.meta, outlets).concat(filt.outlet && !outlets.some(function (o) { return o.name === filt.outlet; }) ? [{ value: filt.outlet, label: outletLabel }] : []),
         onChange: function (e) { applyFilt({ outlet: e.target.value, from: filt.from, to: filt.to }); } }) : null,
-      offers.indexOf("date_range") >= 0 ? h("form", { key: "d", className: "ap-dash-range", "aria-label": "Rentang tanggal", noValidate: true, onSubmit: function (e) {
+      offers.indexOf("date_range") >= 0 ? h("form", { key: "d", className: "ap-dash-range", "aria-label": T("Rentang tanggal"), noValidate: true, onSubmit: function (e) {
         e.preventDefault();
         var er = rangeError(draft.from, draft.to);
         setDraftErr(er);
         if (!er) applyFilt({ outlet: filt.outlet, from: draft.from, to: draft.to });
       } },
-        h(R.Field, { id: "ap-dash-dari", label: "Dari", type: "date", value: draft.from, onChange: function (e) { setDraft({ from: e.target.value, to: draft.to }); setDraftErr(""); } }),
-        h(R.Field, { id: "ap-dash-sampai", label: "Sampai", type: "date", value: draft.to, error: draftErr || undefined, onChange: function (e) { setDraft({ from: draft.from, to: e.target.value }); setDraftErr(""); } }),
+        h(R.Field, { id: "ap-dash-dari", label: T("Dari"), type: "date", value: draft.from, onChange: function (e) { setDraft({ from: e.target.value, to: draft.to }); setDraftErr(""); } }),
+        h(R.Field, { id: "ap-dash-sampai", label: T("Sampai"), type: "date", value: draft.to, error: draftErr || undefined, onChange: function (e) { setDraft({ from: draft.from, to: e.target.value }); setDraftErr(""); } }),
         h("div", { className: "ap-dash-range-act" },
-          h(R.Button, { type: "submit" }, "Terapkan"),
-          ranged ? h(R.Button, { variant: "quiet", onClick: function () { setDraft({ from: "", to: "" }); setDraftErr(""); applyFilt({ outlet: filt.outlet, from: "", to: "" }); } }, "Hapus rentang") : null)) : null) : null;
+          h(R.Button, { type: "submit" }, T("Terapkan")),
+          ranged ? h(R.Button, { variant: "quiet", onClick: function () { setDraft({ from: "", to: "" }); setDraftErr(""); applyFilt({ outlet: filt.outlet, from: "", to: "" }); } }, T("Hapus rentang")) : null)) : null) : null;
 
     if (err && !loading) {
-      return h(React.Fragment, null, header, h("div", { className: "rk-shell-content" }, filterBar, h(R.Alert, { tone: "bad", title: "Dasbor " + label.toLowerCase() + " tidak bisa dimuat",
-        actions: h(R.Button, { onClick: function () { setReload(reload + 1); } }, "Coba lagi") }, (err && err.message) || "Permintaan gagal")));
+      return h(React.Fragment, null, header, h("div", { className: "rk-shell-content" }, filterBar, h(R.Alert, { tone: "bad", title: T("Dasbor {name} tidak bisa dimuat", { name: label.toLowerCase() }),
+        actions: h(R.Button, { onClick: function () { setReload(reload + 1); } }, T("Coba lagi")) }, (err && err.message) || T("Permintaan gagal"))));
     }
 
     var defs = (def.widgets || []);

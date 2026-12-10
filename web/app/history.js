@@ -20,16 +20,16 @@
 
   /* ================================================================ pure helpers */
 
-  var ACTIONS = { created: "membuat", updated: "mengubah", submitted: "mengajukan", cancelled: "membatalkan", deleted: "menghapus", restored: "memulihkan dari Sampah", transitioned: "memindahkan tahap",
-    renamed: "mengganti nama", merged: "menggabungkan" };
+  var ACTIONS = { created: "membuat", updated: "mengubah", submitted: "mengajukan", cancelled: "membatalkan", deleted: "menghapus", restored: T("memulihkan dari Sampah"), transitioned: "memindahkan tahap",
+    renamed: T("mengganti nama"), merged: "menggabungkan" };
 
   /** The verb of a version's op ("mengubah"). With the version v, a merge names the other record (contract 0124 §7):
    *  "menggabungkan CUST-2 ke record ini" on the target, "menggabungkan record ini ke CUST-1" on the source. */
   function historyAction(op, v) {
     var mg = v && typeof v === "object" && v.merge;
     if (op === "merged" && mg) {
-      if (mg.from) return "menggabungkan " + mg.from + " ke record ini";
-      if (mg.into) return "menggabungkan record ini ke " + mg.into;
+      if (mg.from) return T("menggabungkan {name} ke record ini", { name: mg.from });
+      if (mg.into) return T("menggabungkan record ini ke {name}", { name: mg.into });
     }
     return ACTIONS[op] || "mengubah";
   }

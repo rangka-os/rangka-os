@@ -18,6 +18,7 @@
  *   RangkaI18n.t("Simpan") → "Save";  RangkaI18n.t("Hapus {name}?", {name: "INV-1"}) → "Delete INV-1?"
  *   RangkaI18n.L({id: "Pelanggan"}) → "Customer" (through translations)
  *   RangkaI18n.date("2026-12-10") → "10 Dec 2026";  RangkaI18n.dateTime("2026-12-10T07:05:00Z") → "10 Dec 2026 15:05"
+ *   RangkaI18n.wall("2026-12-10T07:05:00Z").getHours() → 15 in Asia/Makassar; RangkaI18n.instant(thatWall) → the instant
  */
 (function (global) {
   "use strict";
@@ -187,6 +188,29 @@
     return p ? p.y + "-" + pad(p.mo) + "-" + pad(p.d) : "";
   }
 
+  /** An instant as the person's wall clock: a Date whose local fields (getHours, getDate, …) are the time in their zone,
+   *  for views that lay out days and hours with local Date arithmetic (the calendar, the Gantt). An invalid Date for no
+   *  instant. instant() turns such a wall clock back into the real instant. */
+  function wall(v, tz) {
+    var d = toDate(v), p = d && parts(d, tz);
+    if (!p) return new Date(NaN);
+    return new Date(p.y, p.mo - 1, p.d, p.h, p.mi, d.getUTCSeconds(), d.getUTCMilliseconds());
+  }
+
+  /** The instant a wall clock w (local fields read as the person's zone) stands for; w itself when it is no Date. */
+  function instant(w, tz) {
+    if (!(w instanceof Date) || isNaN(w.getTime())) return w;
+    var want = Date.UTC(w.getFullYear(), w.getMonth(), w.getDate(), w.getHours(), w.getMinutes(), w.getSeconds(), w.getMilliseconds()), at = want;
+    for (var i = 0; i < 3; i++) { // the zone's offset at the instant itself (daylight saving moves it)
+      var g = new Date(at), p = parts(g, tz);
+      if (!p) return w;
+      var got = Date.UTC(p.y, p.mo - 1, p.d, p.h, p.mi, g.getUTCSeconds(), g.getUTCMilliseconds());
+      if (got === want) break;
+      at += want - got;
+    }
+    return new Date(at);
+  }
+
   /** Zones for a picker: Indonesia's first, then every zone the browser knows (or just Indonesia's). */
   function zones() {
     var all = [];
@@ -202,7 +226,7 @@
 
   var api = {
     set: set, restore: restore, language: language, timeZone: timeZone, t: t, add: add, L: L, text: text, langOf: langOf,
-    months: months, days: days, date: date, dateTime: dateTime, time: time, day: day, dayOf: dayOf, parts: parts, zones: zones,
+    months: months, days: days, date: date, dateTime: dateTime, time: time, day: day, dayOf: dayOf, parts: parts, wall: wall, instant: instant, zones: zones,
     validZone: validZone, missing: missing, catalogue: function (lang) { return catalogues[lang] || {}; },
     HOME_ZONES: HOME_ZONES, CACHE: CACHE
   };

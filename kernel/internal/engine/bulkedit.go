@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/locale"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
@@ -506,11 +507,39 @@ func (e *Engine) bulkEnded(ctx context.Context, b *store.BulkEdit) {
 		}
 		return o.notice(NoticeEvent{ID: BulkEditNoticeKind + ":" + b.ID, Kind: BulkEditNoticeKind, Severity: "info",
 			To: NoticeTo{Emails: []string{strings.ToLower(b.CreatedBy)}}, Title: "Ubah massal " + strings.ToLower(label) + " " + verb, Text: text,
-			Link: "/app/#/ubah-massal/" + b.ID, Data: map[string]any{"bulk_edit": b.ID, "model": b.Model}}, noticeOpts{})
+			Local: func(l locale.Locale) (string, string) { return bulkEndedText(reg, l.Language(), b) },
+			Link:  "/app/#/ubah-massal/" + b.ID, Data: map[string]any{"bulk_edit": b.ID, "model": b.Model}}, noticeOpts{})
 	})
 	if err != nil {
 		e.Log("bulk edit %s: end notice: %v", b.ID, err)
 	}
+}
+
+// bulkEndedText is the end notice of a bulk edit in lang (contract 0125 §3): the model and field labels in that
+// language (their en:, else the translation files), the counts as the kernel writes them (1.000) in every language.
+func bulkEndedText(reg *meta.Registry, lang string, b *store.BulkEdit) (string, string) {
+	label, field := b.Model, b.Field
+	if m := reg.Model(b.Model); m != nil {
+		if l := reg.In(lang, m.Label); l != "" {
+			label = l
+		}
+		if f := m.Field(b.Field); f != nil {
+			if l := reg.In(lang, f.Label); l != "" {
+				field = l
+			}
+		}
+	}
+	title := map[string]string{store.BulkDone: "Ubah massal {model} selesai", store.BulkCancelled: "Ubah massal {model} dibatalkan",
+		store.BulkFailed: "Ubah massal {model} gagal"}[b.State]
+	a := map[string]string{"model": strings.ToLower(label), "field": field, "updated": thousands(b.Updated), "failed": thousands(b.Failed), "skipped": thousands(b.Skipped)}
+	parts := []string{locale.T(lang, "{field} diubah di {updated} data", a)}
+	if b.Failed > 0 {
+		parts = append(parts, locale.T(lang, "{failed} gagal", a))
+	}
+	if b.Skipped > 0 {
+		parts = append(parts, locale.T(lang, "{skipped} dilewati", a))
+	}
+	return locale.T(lang, title, a), strings.Join(parts, ", ") + "."
 }
 
 // thousands writes n with dots between thousands (1.000).

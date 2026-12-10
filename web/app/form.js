@@ -295,28 +295,29 @@
     return !readOnly && !isNew && !!(mm && mm.allow_rename) && !(can && can.rename === false);
   }
   function renameNameError(v, cur) {
-    if (!v) return "Nama baru wajib diisi.";
-    if (v.length > 140) return "Nama paling panjang 140 karakter.";
-    if (v.trim() !== v) return "Nama tidak boleh diawali atau diakhiri spasi.";
-    if (v.indexOf("/") >= 0) return "Nama tidak boleh memuat garis miring (/).";
-    if (/^DRAFT-/.test(v)) return "Awalan DRAFT- dipakai untuk draf yang belum diajukan.";
-    if (/[\u0000-\u001f\u007f]/.test(v)) return "Nama tidak boleh memuat karakter kendali.";
-    if (v === cur) return "Nama baru sama dengan nama sekarang.";
+    if (!v) return T("Nama baru wajib diisi.");
+    if (v.length > 140) return T("Nama paling panjang 140 karakter.");
+    if (v.trim() !== v) return T("Nama tidak boleh diawali atau diakhiri spasi.");
+    if (v.indexOf("/") >= 0) return T("Nama tidak boleh memuat garis miring (/).");
+    if (/^DRAFT-/.test(v)) return T("Awalan DRAFT- dipakai untuk draf yang belum diajukan.");
+    if (/[\u0000-\u001f\u007f]/.test(v)) return T("Nama tidak boleh memuat karakter kendali.");
+    if (v === cur) return T("Nama baru sama dengan nama sekarang.");
     return "";
   }
   function renameNote(cur, to, merge, trash) {
-    if (!merge) return "Semua tautan, komentar, tugas, dan lampiran ikut pindah ke nama baru.";
-    return "Semua tautan, komentar, tugas, dan lampiran " + cur + " pindah ke " + (to || "record tujuan") + ", lalu " + cur +
-      (trash ? " dipindahkan ke Sampah." : " dihapus permanen.");
+    if (!merge) return T("Semua tautan, komentar, tugas, dan lampiran ikut pindah ke nama baru.");
+    var v = { from: cur, to: to || T("record tujuan") };
+    return trash ? T("Semua tautan, komentar, tugas, dan lampiran {from} pindah ke {to}, lalu {from} dipindahkan ke Sampah.", v)
+      : T("Semua tautan, komentar, tugas, dan lampiran {from} pindah ke {to}, lalu {from} dihapus permanen.", v);
   }
   function renameFailure(e, canMerge) {
     if (!e) return { message: "", merge: false };
-    if (e.status === 0) return { message: "Tidak bisa terhubung ke server. Coba lagi.", merge: false };
+    if (e.status === 0) return { message: T("Tidak bisa terhubung ke server. Coba lagi."), merge: false };
     if (e.status === 409 && e.code === "name_taken") {
-      return canMerge ? { message: "Nama ini sudah dipakai record lain. Centang Gabungkan untuk menyatukan keduanya.", merge: true } : { message: e.message, merge: false };
+      return canMerge ? { message: T("Nama ini sudah dipakai record lain. Centang Gabungkan untuk menyatukan keduanya."), merge: true } : { message: e.message, merge: false };
     }
-    if (e.status === 403) return { message: "Kamu tidak punya akses untuk ini. " + (e.message || ""), merge: false };
-    return { message: e.message || "Nama belum bisa diganti.", merge: false };
+    if (e.status === 403) return { message: T("Kamu tidak punya akses untuk ini.") + " " + (e.message || ""), merge: false };
+    return { message: e.message || T("Nama belum bisa diganti."), merge: false };
   }
   RA.renameOffered = renameOffered;
   RA.renameNameError = renameNameError;
@@ -668,14 +669,14 @@
         setBusy(null);
         setRdlg(null);
         if (res.approval) {
-          ctx.toast("info", "Menunggu persetujuan pemilik", "Penggabungan " + cur.name + " ke " + d.value + " menunggu persetujuan pemilik.");
+          ctx.toast("info", T("Menunggu persetujuan pemilik"), "Penggabungan " + cur.name + " ke " + d.value + " menunggu persetujuan pemilik.");
           setApproval(res.approval);
           setApRev(function (x) { return x + 1; });
           return;
         }
         var r = clean(res.record);
         markDirty(false);
-        ctx.toast("info", d.merge ? cur.name + " digabung ke " + r.name : "Nama diganti menjadi " + r.name, d.merge ? "Tautan, komentar, tugas, dan lampirannya kini ada di " + r.name + "." : "");
+        ctx.toast("info", d.merge ? T("{from} digabung ke {to}", { from: cur.name, to: r.name }) : T("Nama diganti menjadi {name}", { name: r.name }), d.merge ? T("Tautan, komentar, tugas, dan lampirannya kini ada di {name}.", { name: r.name }) : "");
         settle(r);
       }, function (e) {
         busyRef.current = null;
@@ -688,16 +689,16 @@
 
     function renameDialogEl() {
       var d = rdlg, working = busy === "rename";
-      var cancelB = h(R.Button, { key: "c", variant: "quiet", disabled: working, onClick: function () { setRdlg(null); } }, "Batal");
-      var okB = h(R.Button, { key: "o", variant: "primary", disabled: working, loading: working, onClick: sendRename }, d.merge ? "Gabungkan" : "Ganti nama");
-      return h(R.Dialog, { title: "Ganti nama " + rec.name, onClose: function () { if (!busyRef.current) setRdlg(null); }, footer: [cancelB, okB] },
+      var cancelB = h(R.Button, { key: "c", variant: "quiet", disabled: working, onClick: function () { setRdlg(null); } }, T("Batal"));
+      var okB = h(R.Button, { key: "o", variant: "primary", disabled: working, loading: working, onClick: sendRename }, d.merge ? T("Gabungkan") : T("Ganti nama"));
+      return h(R.Dialog, { title: T("Ganti nama {name}", { name: rec.name }), onClose: function () { if (!busyRef.current) setRdlg(null); }, footer: [cancelB, okB] },
         h("div", { className: "ap-rename" },
-          h(R.Field, { id: "ap-rename-name", label: "Nama baru", required: true, value: d.value, autoFocus: true, autoComplete: "off", maxLength: 140,
+          h(R.Field, { id: "ap-rename-name", label: T("Nama baru"), required: true, value: d.value, autoFocus: true, autoComplete: "off", maxLength: 140,
             error: d.error || undefined, disabled: working,
             onFocus: function (e) { if (e.target && e.target.select) e.target.select(); },
             onKeyDown: function (e) { if (e.key === "Enter") { e.preventDefault(); sendRename(); } },
             onChange: function (e) { setRdlg(Object.assign({}, d, { value: e.target.value, error: "" })); } }),
-          !sub ? h(R.Checkbox, { label: "Gabungkan ke record yang sudah ada dengan nama ini", checked: !!d.merge, disabled: working,
+          !sub ? h(R.Checkbox, { label: T("Gabungkan ke record yang sudah ada dengan nama ini"), checked: !!d.merge, disabled: working,
             onChange: function (e) { setRdlg(Object.assign({}, d, { merge: !!e.target.checked, error: "" })); } }) : null,
           h("p", { className: "ap-muted" }, renameNote(rec.name, d.value, d.merge, mm.trash))));
     }
@@ -1040,7 +1041,7 @@
     }
     // Ganti nama: a model with allow_rename, for who may rename (contract 0124 §7); not with unsaved edits
     if (renameOffered(mm, can, isNew, ctx.readOnly) && ctx.api.rename && !(sub && own && !bannerOn)) {
-      more.push({ label: "Ganti nama", icon: "edit", disabled: dirty || !!busy, onSelect: function () { if (!busyRef.current) setRdlg({ value: rec.name, merge: false, error: "" }); } });
+      more.push({ label: T("Ganti nama"), icon: "edit", disabled: dirty || !!busy, onSelect: function () { if (!busyRef.current) setRdlg({ value: rec.name, merge: false, error: "" }); } });
     }
     // Hapus: a saved record that is not submitted, for who may delete it; never while its request waits
     if (!ctx.readOnly && !isNew && allowed("delete") && ctx.api.remove && !(sub && docstatus === 1) && !(sub && own && !bannerOn)) {
@@ -1201,7 +1202,7 @@
         h("p", { className: "ap-muted" }, T("Persetujuanmu dicatat di riwayat dokumen."))) : null,
       tdlg ? transitionDialogEl() : null,
       rdlg ? renameDialogEl() : null,
-      confirmCancel ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Batalkan " + rec.name + "?", confirmLabel: "Ya, batalkan", cancelLabel: "Kembali",
+      confirmCancel ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Batalkan " + rec.name + "?", confirmLabel: T("Ya, batalkan"), cancelLabel: T("Kembali"),
         onClose: function () { setConfirmCancel(false); }, onConfirm: cancelDoc },
         T("Dokumen yang dibatalkan tetap tersimpan tapi tidak berlaku lagi. Untuk mengoreksi isinya, buat amandemen setelah ini.")) : null,
       confirmDel ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Hapus " + (titleText || rec.name) + "?", confirmLabel: T("Ya, hapus"), cancelLabel: T("Kembali"),

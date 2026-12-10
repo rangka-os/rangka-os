@@ -637,7 +637,7 @@
    *  InlineCell; the number is a link to the record (the row itself no longer opens it). */
   function inlineCell(ie, ctx, m, c, r) {
     var mm = ctx.meta.models[m], fd = ctx.eng.field(m, c), BE = RA.bulkedit;
-    if (c === "name") return h("a", { className: "rk-doc-no", href: "#/r/" + m + "/" + encodeURIComponent(r.name) }, /^DRAFT-/.test(r.name) ? "Draf baru" : r.name);
+    if (c === "name") return h("a", { className: "rk-doc-no", href: "#/r/" + m + "/" + encodeURIComponent(r.name) }, /^DRAFT-/.test(r.name) ? T("Draf baru") : r.name);
     if (!fd || !RA.InlineCell || !BE.isListEditable(mm, fd) || !BE.rowEditable(mm, r)) return cellFor(m, c, r, ctx);
     var key = r.name + "|" + c;
     return h(RA.InlineCell, { key: key, ctx: ctx, model: m, field: fd, rec: r, open: ie.open === key,
@@ -737,7 +737,7 @@
     var cols = p.columns.map(function (c) {
       var fd = eng.field(m, c), numeric = !!fd && (fd.type === "currency" || eng.numeric(fd));
       return { field: c, label: colLabel(eng, m, c), align: numeric ? "right" : undefined, render: function (v, r) {
-        if (c === "name") return h("a", { className: "rk-doc-no", href: "#/r/" + m + "/" + encodeURIComponent(r.name) }, /^DRAFT-/.test(r.name) ? "Draf baru" : r.name);
+        if (c === "name") return h("a", { className: "rk-doc-no", href: "#/r/" + m + "/" + encodeURIComponent(r.name) }, /^DRAFT-/.test(r.name) ? T("Draf baru") : r.name);
         return p.inline ? inlineCell(p.inline, ctx, m, c, r) : cellFor(m, c, r, ctx);
       } };
     });
@@ -766,7 +766,7 @@
     return h(ListBody, { key: m + "|" + rf, ctx: ctx, model: m, routeFilter: rf, routeNote: (p.route && p.route.ket) || "" });
   }
 
-  var VIEW_LABEL = { list: "Daftar", tree: "Pohon", kanban: "Papan", calendar: "Kalender", gantt: "Gantt", group: "Kelompok", report: "Laporan", pivot: "Pivot" };
+  var VIEW_LABEL = { list: T("Daftar"), tree: T("Pohon"), kanban: T("Papan"), calendar: T("Kalender"), gantt: T("Gantt"), group: T("Kelompok"), report: T("Laporan"), pivot: T("Pivot") };
   var VIEW_ICON = { calendar: "calendar", gantt: "time" };
   function localStore() { try { return global.localStorage; } catch (e) { return null; } }
   function andFilter(a, b) { return a && b ? "(" + a + ") && " + b : a || b; }
@@ -793,7 +793,7 @@
     if (view === "calendar" && !cspec) view = "list";
     if (view === "gantt" && !gspec) view = "list";
     var lane = typeof prefs.lane === "string" ? prefs.lane : gspec ? gspec.groupBy : "";
-    var cas = useState(function () { return new Date(); }), calAt = cas[0], setCalAt = cas[1];
+    var cas = useState(function () { return RA.nowWall ? RA.nowWall() : new Date(); }), calAt = cas[0], setCalAt = cas[1];
     var crange = view === "calendar" ? RA.calendarRange(prefs.cal, calAt) : null;
     var calClause = crange ? RA.rangeClause(cspec, crange.from, crange.to) : "";
     var sort = parseSort(prefs.sort), columns = prefs.columns;
@@ -1012,7 +1012,7 @@
       }));
     }
     function laneItems() {
-      return [{ heading: "Kelompokkan menurut" }, { label: "Tanpa kelompok", checked: !lane, onSelect: function () { setPrefs({ lane: "" }); } }].concat(laneFields(ctx.meta, m).map(function (f) {
+      return [{ heading: T("Kelompokkan menurut") }, { label: T("Tanpa kelompok"), checked: !lane, onSelect: function () { setPrefs({ lane: "" }); } }].concat(laneFields(ctx.meta, m).map(function (f) {
         return { label: colLabel(eng, m, f), checked: f === lane, onSelect: function () { setPrefs({ lane: f }); } };
       }));
     }
@@ -1023,7 +1023,7 @@
     }
     // rangka.pen: search and "Buat …" in the header; under it the views as tabs, the filters and tools on the right
     var search = h("label", { key: "q", className: "rk-search ap-head-search" }, h(R.Icon, { name: "search" }),
-      h("input", { placeholder: "Cari " + lower(label) + "…", value: query, onChange: function (e) { setQuery(e.target.value); }, "aria-label": "Cari" }));
+      h("input", { placeholder: "Cari " + lower(label) + "…", value: query, onChange: function (e) { setQuery(e.target.value); }, "aria-label": T("Cari") }));
     // "Ubah langsung" (contract 0119 §2): Daftar and Laporan, when a shown column is list-editable and the person may write
     var BE = RA.bulkedit;
     var editCols = BE && !ctx.readOnly && BE.canWrite(mm) ? columns.filter(function (c) { var fd = eng.field(m, c); return !!fd && BE.isListEditable(mm, fd); }) : [];
@@ -1036,16 +1036,16 @@
         "aria-pressed": mine ? "true" : "false", onClick: function () { setPrefs({ mine: !mine }); setPage(1); } }, T("Ditugaskan ke saya")) : null,
       view === "group" && gfields.length ? h(ToolMenu, { key: "g", icon: "group", label: "Kelompok: " + colLabel(eng, m, gfield), items: groupItems }) : null,
       board && bfields.length > 1 ? h(ToolMenu, { key: "b", icon: "group", label: "Papan: " + colLabel(eng, m, spec.group_by), items: boardItems }) : null,
-      view === "gantt" ? h(ToolMenu, { key: "l", icon: "group", label: "Kelompok: " + (lane ? colLabel(eng, m, lane) : "tidak ada"), items: laneItems }) : null,
-      board || view === "tree" || view === "calendar" || view === "gantt" || view === "pivot" ? null : h(ToolMenu, { key: "s", icon: "sort", label: "Urutkan", title: sort ? "Diurutkan menurut " + colLabel(eng, m, sort.key) : undefined, items: sortItems }),
-      board || view === "tree" || view === "calendar" || view === "gantt" || view === "pivot" ? null : h(ToolMenu, { key: "c", icon: "table", label: "Kolom", items: columnItems }));
+      view === "gantt" ? h(ToolMenu, { key: "l", icon: "group", label: T("Kelompok: {field}", { field: lane ? colLabel(eng, m, lane) : T("tidak ada") }), items: laneItems }) : null,
+      board || view === "tree" || view === "calendar" || view === "gantt" || view === "pivot" ? null : h(ToolMenu, { key: "s", icon: "sort", label: T("Urutkan"), title: sort ? "Diurutkan menurut " + colLabel(eng, m, sort.key) : undefined, items: sortItems }),
+      board || view === "tree" || view === "calendar" || view === "gantt" || view === "pivot" ? null : h(ToolMenu, { key: "c", icon: "table", label: T("Kolom"), items: columnItems }));
     // the pivot sits under the Laporan tab as its second form (contract 0120 §10), so the bar keeps one row
-    var viewTabs = h(R.ViewSwitcher, { value: view === "pivot" ? "report" : view, label: "Tampilan",
+    var viewTabs = h(R.ViewSwitcher, { value: view === "pivot" ? "report" : view, label: T("Tampilan"),
       options: viewIds.filter(function (v) { return v !== "pivot"; }).map(function (v) { return { id: v, label: VIEW_LABEL[v], icon: VIEW_ICON[v] }; }),
       onChange: function (v) { setPrefs({ view: v }); setPage(1); } });
     var reportForm = (view === "report" || view === "pivot") && viewIds.indexOf("pivot") >= 0 && R.Segmented
-      ? h("div", { className: "ap-report-form-switch" }, h(R.Segmented, { key: view, label: "Bentuk laporan", value: view,
-        options: [{ value: "report", label: "Rincian" }, { value: "pivot", label: "Pivot" }], onChange: function (v) { setPrefs({ view: v }); setPage(1); } }))
+      ? h("div", { className: "ap-report-form-switch" }, h(R.Segmented, { key: view, label: T("Bentuk laporan"), value: view,
+        options: [{ value: "report", label: T("Rincian") }, { value: "pivot", label: T("Pivot") }], onChange: function (v) { setPrefs({ view: v }); setPage(1); } }))
       : null;
     var filterBar = h(R.FilterBar, { key: "f", search: false, filters: filters, value: fval, onChange: onFilter });
     var picker = RA.ViewPicker && vlist ? h(RA.ViewPicker, { key: "vp", ctx: ctx, model: m, list: vlist, picked: picked, dirty: viewDirty, readOnly: ctx.readOnly,
@@ -1065,7 +1065,7 @@
     // "Ubah langsung" sits in the header beside search, so the view toolbar keeps one row on a laptop
     var inlineBtn = editCols.length && (view === "list" || view === "report") && !narrowList ? h(R.Button, { key: "ie", icon: "edit", variant: inlineOn ? "primary" : undefined,
       className: "ap-list-inline", "aria-pressed": inlineOn ? "true" : "false",
-      onClick: function () { setInlineOpen(null); setPrefs({ inline: !inlineOn }); } }, "Ubah langsung") : null;
+      onClick: function () { setInlineOpen(null); setPrefs({ inline: !inlineOn }); } }, T("Ubah langsung")) : null;
     var header = h(R.PageHeader, { title: label, tags: !busy && total ? h("span", { className: "ap-headcount" }, total.toLocaleString("id-ID") + " data") : null,
       extra: [inlineBtn, search, newBtn].filter(Boolean) });
     // in Ubah an empty board still shows its columns, so stages can be added and ordered before the first record;
@@ -1110,13 +1110,13 @@
     var bulkSel = matchAll ? { where: { filter: filter || "", q: dq || "", assignedTo: assignedTo || "" } } : { names: picked.map(function (r) { return r.name; }) };
     var bulk = view === "list" ? h(R.BulkBar, { count: bulkCount },
       canSubmit && !matchAll ? h(R.Button, { size: "sm", variant: "primary", disabled: !drafts.length || bulkBusy, loading: bulkBusy,
-        title: drafts.length ? undefined : "Yang dipilih sudah diajukan semua",
-        onClick: function () { submitPicked(drafts.map(function (r) { return r.name; }), false); } }, drafts.length ? "Ajukan " + drafts.length + " draf" : "Ajukan") : null,
-      canBulkEdit ? h(R.Button, { size: "sm", icon: "edit", className: "ap-bulk-edit", onClick: function () { setBulkEditing(true); } }, "Ubah kolom") : null,
+        title: drafts.length ? undefined : T("Yang dipilih sudah diajukan semua"),
+        onClick: function () { submitPicked(drafts.map(function (r) { return r.name; }), false); } }, drafts.length ? "Ajukan " + drafts.length + " draf" : T("Ajukan")) : null,
+      canBulkEdit ? h(R.Button, { size: "sm", icon: "edit", className: "ap-bulk-edit", onClick: function () { setBulkEditing(true); } }, T("Ubah kolom")) : null,
       canBulkEdit && pageAll && data.total > data.rows.length ? (matchAll
-        ? h(R.Button, { size: "sm", variant: "quiet", onClick: function () { setAllMatching(false); } }, "Pilih halaman ini saja")
-        : h(R.Button, { size: "sm", variant: "quiet", onClick: function () { setAllMatching(true); } }, "Pilih semua " + data.total.toLocaleString("id-ID") + " yang cocok")) : null,
-      h(R.Button, { size: "sm", variant: "quiet", onClick: function () { setSelected({}); setAllMatching(false); } }, "Hapus pilihan")) : null;
+        ? h(R.Button, { size: "sm", variant: "quiet", onClick: function () { setAllMatching(false); } }, T("Pilih halaman ini saja"))
+        : h(R.Button, { size: "sm", variant: "quiet", onClick: function () { setAllMatching(true); } }, T("Pilih semua {n} yang cocok", { n: data.total.toLocaleString("id-ID") }))) : null,
+      h(R.Button, { size: "sm", variant: "quiet", onClick: function () { setSelected({}); setAllMatching(false); } }, T("Hapus pilihan"))) : null;
     var bulkEditDialog = bulkEditing && canBulkEdit ? h(RA.BulkEditDialog, { ctx: ctx, model: m, selection: bulkSel, count: bulkCount,
       onClose: function () { setBulkEditing(false); },
       onEnded: function () { setSelected({}); setAllMatching(false); setReload(function (x) { return x + 1; }); } }) : null;

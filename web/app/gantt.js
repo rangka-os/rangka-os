@@ -12,6 +12,7 @@
  */
 (function (global) {
   "use strict";
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
   var DATE_TYPES = { date: 1, datetime: 1 }, GROUP_TYPES = { select: 1, link: 1, check: 1 }, NUM_TYPES = { int: 1, float: 1, percent: 1 };
@@ -27,6 +28,10 @@
   function ymd(d) { return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
   function parseDay(s) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || "")); return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null; }
   function isoUTC(d) { return d.toISOString().replace(/\.\d{3}Z$/, "Z"); }
+  // a datetime bar on the person's wall clock and back (contract 0125 §6, calendar.js wallOf / instantOf)
+  function wallOf(v) { return RA.wallOf ? RA.wallOf(v) : new Date(v); }
+  function wallUTC(d) { return isoUTC(RA.instantOf ? RA.instantOf(d) : d); }
+  function nowWall() { return RA.nowWall ? RA.nowWall() : new Date(); }
   function cmpText(a, b) { a = String(a || "").toLowerCase(); b = String(b || "").toLowerCase(); return a < b ? -1 : a > b ? 1 : 0; }
 
   /** The Gantt of a model as this viewer sees it: views.gantt when its start and end are fields in their meta, of one
@@ -45,7 +50,7 @@
   function barDays(spec, rec) {
     var s = rec[spec.start], e = rec[spec.end];
     if (!s || !e) return null;
-    var a = spec.type === "date" ? parseDay(s) : midnight(new Date(s)), b = spec.type === "date" ? parseDay(e) : midnight(new Date(e));
+    var a = spec.type === "date" ? parseDay(s) : midnight(wallOf(s)), b = spec.type === "date" ? parseDay(e) : midnight(wallOf(e));
     if (!a || !b || isNaN(a) || isNaN(b)) return null;
     return { start: a, end: b < a ? a : b };
   }
@@ -90,7 +95,7 @@
   /** The days the chart shows: from two days before the first bar to three after the last, at least MIN_DAYS[scale];
    *  today when there are no bars. {from, days}. */
   function ganttWindow(bars, today, scale) {
-    var t = midnight(today || new Date()), lo = null, hi = null;
+    var t = midnight(today || nowWall()), lo = null, hi = null;
     (bars || []).forEach(function (b) { if (!lo || b.start < lo) lo = b.start; if (!hi || b.end > hi) hi = b.end; });
     if (!lo) { lo = t; hi = t; }
     var from = addDays(lo, -2), days = Math.max(dayDiff(from, hi) + 4, MIN_DAYS[scale] || MIN_DAYS.week);
@@ -103,9 +108,9 @@
     var s = rec[spec.start], e = rec[spec.end];
     if (!s || !e || !days) return null;
     var date = spec.type === "date";
-    var a = date ? parseDay(s) : new Date(s), b = date ? parseDay(e) : new Date(e);
+    var a = date ? parseDay(s) : wallOf(s), b = date ? parseDay(e) : wallOf(e);
     if (!a || !b || isNaN(a) || isNaN(b)) return null;
-    var out = date ? ymd : isoUTC, patch = {};
+    var out = date ? ymd : wallUTC, patch = {};
     if (edge === "start") {
       var na = addDays(a, days);
       if (na > b) na = date ? b : new Date(Math.min(addDays(a, days), b));
@@ -172,7 +177,7 @@
   var h = React.createElement, useState = React.useState, useRef = React.useRef;
 
   function L(v) { return RA.L ? RA.L(v) : (v && (v.id || v.en)) || (typeof v === "string" ? v : ""); }
-  var SCALE_LABEL = [["day", "Hari"], ["week", "Minggu"], ["month", "Bulan"]];
+  var SCALE_LABEL = [["day", T("Hari")], ["week", RA.weekWord ? RA.weekWord() : "Minggu"], ["month", T("Bulan")]];
   var ROW = 40, LANE = 32, HEAD = 44;
 
   function dayText(d) { var M = RA.calDays.monthsShort; return d.getDate() + " " + M[d.getMonth()] + " " + d.getFullYear(); }
@@ -191,7 +196,7 @@
 
     function laneLabel(fd, k) {
       if (!fd) return k;
-      if (k === "") return "Tanpa " + L(fd.label).toLowerCase();
+      if (k === "") return T("Tanpa {field}", { field: L(fd.label).toLowerCase() });
       if (fd.type === "select") { var o = (fd.options || []).filter(function (x) { return x.value === k; })[0]; return o ? L(o.label) : k; }
       if (fd.type === "check") return (k === "true" ? "" : "Bukan ") + L(fd.label).toLowerCase();
       return ctx.cache.title(fd.to, k);
@@ -199,8 +204,8 @@
     var shownRows = (p.rows || []).map(function (r) { return rs.shown(r); });
     var all = ganttBars(spec, shownRows, function (r) { return eng.title(m, r); });
     var lanes = ganttLanes(all.bars, laneF, lfd, laneLabel);
-    var win = ganttWindow(all.bars, new Date(), scale);
-    var width = win.days * px, today = dayDiff(win.from, new Date());
+    var win = ganttWindow(all.bars, nowWall(), scale);
+    var width = win.days * px, today = dayDiff(win.from, nowWall());
 
     function preview(b) {
       if (!drag || drag.name !== b.name || !drag.delta) return b;
@@ -258,11 +263,11 @@
       pos[b.name] = { y: y + ROW / 2, x0: left, x1: left + w };
       y += ROW;
       var range = dayText(b.start) + " – " + dayText(b.end);
-      var label = b.title + ", " + range + (prog != null ? ", " + Math.round(prog) + "% selesai" : "") + (pred ? ", setelah " + pred.title : "") + (late ? ", mulai sebelum " + pred.title + " selesai" : "");
+      var label = b.title + ", " + range + (prog != null ? ", " + T("{n}% selesai", { n: Math.round(prog) }) : "") + (pred ? ", " + T("setelah {task}", { task: pred.title }) : "") + (late ? ", " + T("mulai sebelum {task} selesai", { task: pred.title }) : "");
       return h("div", { key: b.name, className: "ap-gantt-row", role: "row" },
         h("div", { className: "ap-gantt-name", role: "rowheader" },
           h("a", { href: "#/r/" + m + "/" + encodeURIComponent(b.name), className: "ap-gantt-link" }, b.title),
-          ro ? null : h("button", { type: "button", className: "ap-cal-ev-edit", "aria-label": "Ubah jadwal " + b.title, title: "Ubah jadwal", onClick: function () { setDlg(b.name); } }, h(R.Icon, { name: "calendar" }))),
+          ro ? null : h("button", { type: "button", className: "ap-cal-ev-edit", "aria-label": T("Ubah jadwal {record}", { record: b.title }), title: T("Ubah jadwal"), onClick: function () { setDlg(b.name); } }, h(R.Icon, { name: "calendar" }))),
         h("div", { className: "ap-gantt-track", role: "cell", style: { width: width + "px" } },
           h("div", Object.assign({ className: "ap-gantt-bar" + (late ? " late" : "") + (drag && drag.name === b.name ? " dragging" : "") + (rs.busy(b.name) ? " busy" : "") + (ro ? " ro" : ""),
               style: { left: left + "px", width: w + "px" }, tabIndex: 0, role: "button", "aria-label": label, title: label,
@@ -270,8 +275,8 @@
             prog != null ? h("span", { className: "ap-gantt-prog", style: { width: prog + "%" }, "aria-hidden": "true" }) : null,
             h("span", { className: "ap-gantt-bar-t", "aria-hidden": "true" }, b.title),
             late ? h("span", { className: "ap-gantt-late", "aria-hidden": "true" }, "!") : null,
-            ro ? null : h("span", Object.assign({ className: "ap-gantt-h start", "aria-hidden": "true", title: "Geser mulai" }, pointer(b0, "start"))),
-            ro ? null : h("span", Object.assign({ className: "ap-gantt-h end", "aria-hidden": "true", title: "Geser selesai" }, pointer(b0, "end"))))));
+            ro ? null : h("span", Object.assign({ className: "ap-gantt-h start", "aria-hidden": "true", title: T("Geser mulai") }, pointer(b0, "start"))),
+            ro ? null : h("span", Object.assign({ className: "ap-gantt-h end", "aria-hidden": "true", title: T("Geser selesai") }, pointer(b0, "end"))))));
     }
 
     lanes.forEach(function (ln) {
@@ -285,14 +290,14 @@
     });
     if (all.unscheduled.length) {
       rowsEl.push(h("div", { key: "lane:__none", className: "ap-gantt-lane", role: "row" },
-        h("div", { className: "ap-gantt-name", role: "rowheader" }, h("b", null, "Belum dijadwalkan"), h("span", { className: "n" }, all.unscheduled.length)),
+        h("div", { className: "ap-gantt-name", role: "rowheader" }, h("b", null, T("Belum dijadwalkan")), h("span", { className: "n" }, all.unscheduled.length)),
         h("div", { className: "ap-gantt-track", role: "cell", style: { width: width + "px" } })));
       all.unscheduled.forEach(function (u) {
         rowsEl.push(h("div", { key: u.name, className: "ap-gantt-row", role: "row" },
           h("div", { className: "ap-gantt-name", role: "rowheader" },
             h("a", { href: "#/r/" + m + "/" + encodeURIComponent(u.name), className: "ap-gantt-link" }, u.title),
-            ro ? null : h("button", { type: "button", className: "ap-cal-ev-edit", "aria-label": "Ubah jadwal " + u.title, title: "Ubah jadwal", onClick: function () { setDlg(u.name); } }, h(R.Icon, { name: "calendar" }))),
-          h("div", { className: "ap-gantt-track", role: "cell", style: { width: width + "px" } }, h("span", { className: "ap-gantt-nodate" }, "Belum ada tanggal"))));
+            ro ? null : h("button", { type: "button", className: "ap-cal-ev-edit", "aria-label": T("Ubah jadwal {record}", { record: u.title }), title: T("Ubah jadwal"), onClick: function () { setDlg(u.name); } }, h(R.Icon, { name: "calendar" }))),
+          h("div", { className: "ap-gantt-track", role: "cell", style: { width: width + "px" } }, h("span", { className: "ap-gantt-nodate" }, T("Belum ada tanggal")))));
       });
     }
 
@@ -318,19 +323,19 @@
     if (dlg) (p.rows || []).forEach(function (r) { if (r.name === dlg) rec = rs.shown(r); });
 
     var tools = h("div", { className: "ap-gantt-tools" },
-      h("div", { className: "rk-seg", role: "group", "aria-label": "Skala" }, SCALE_LABEL.map(function (x) {
+      h("div", { className: "rk-seg", role: "group", "aria-label": T("Skala") }, SCALE_LABEL.map(function (x) {
         return h("button", { key: x[0], type: "button", "aria-pressed": scale === x[0] ? "true" : "false", onClick: function () { if (scale !== x[0]) p.onScale(x[0]); } }, x[1]);
       })),
-      narrow ? h("span", { className: "ap-gantt-ro" }, "Hanya lihat di layar kecil. Ubah jadwal dari layar yang lebih lebar atau dari formulirnya.") : null);
+      narrow ? h("span", { className: "ap-gantt-ro" }, T("Hanya lihat di layar kecil. Ubah jadwal dari layar yang lebih lebar atau dari formulirnya.")) : null);
 
-    if (p.loading && !(p.rows || []).length) return h("div", { className: "ap-gantt" }, tools, h(R.Skeleton, { variant: "text", lines: 6 }), h("span", { className: "rk-sr", role: "status" }, "Memuat jadwal…"));
-    if (!(p.rows || []).length) return h("div", { className: "ap-gantt" }, tools, h("div", { className: "rk-cmd-empty" }, "Tidak ada data yang cocok dengan filter"));
+    if (p.loading && !(p.rows || []).length) return h("div", { className: "ap-gantt" }, tools, h(R.Skeleton, { variant: "text", lines: 6 }), h("span", { className: "rk-sr", role: "status" }, T("Memuat jadwal…")));
+    if (!(p.rows || []).length) return h("div", { className: "ap-gantt" }, tools, h("div", { className: "rk-cmd-empty" }, T("Tidak ada data yang cocok dengan filter")));
 
     return h("div", { className: "ap-gantt" + (narrow ? " narrow" : "") },
       tools,
-      p.total > (p.rows || []).length ? h(R.Alert, { tone: "info", title: "Sebagian saja" }, "Menampilkan " + (p.rows || []).length + " dari " + p.total + " data. Persempit dengan filter.") : null,
+      p.total > (p.rows || []).length ? h(R.Alert, { tone: "info", title: T("Sebagian saja") }, "Menampilkan " + (p.rows || []).length + " dari " + p.total + " data. Persempit dengan filter.") : null,
       h("div", { className: "ap-gantt-scroll" },
-        h("div", { className: "ap-gantt-table", role: "table", "aria-label": "Gantt " + L(mm.label).toLowerCase() },
+        h("div", { className: "ap-gantt-table", role: "table", "aria-label": T("Gantt {model}", { model: L(mm.label).toLowerCase() }) },
           ruler, rowsEl,
           today >= 0 && today < win.days ? h("span", { className: "ap-gantt-today", style: { left: "calc(var(--ap-gantt-name) + " + (today * px + px / 2) + "px)" }, "aria-hidden": "true" }) : null,
           arrows.length ? h("svg", { className: "ap-gantt-links", width: width, height: y, style: { left: "var(--ap-gantt-name)" }, "aria-hidden": "true" },

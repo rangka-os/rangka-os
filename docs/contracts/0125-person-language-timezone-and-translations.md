@@ -163,6 +163,16 @@ Made while implementing, with the option most consistent with the existing contr
 11. **Connector labels are not in the missing report**: the connector catalogue is not the business's metadata.
 12. **Time zones are IANA names validated by the kernel** (`time/tzdata` embedded, so a host without zoneinfo still
     loads a member's zone); `Local` is refused.
+13. **The views of 0118-0124 follow the person too (integration).** Their UI strings go through `T()` with English in
+    `i18n/en.js` (calendar and Gantt, inline and bulk edit, pivot and reports, dashboard filters and drill-down,
+    rename and merge), templates replacing concatenations. The calendar and the Gantt lay out a datetime on the
+    person's wall clock (`RangkaI18n.wall`) and write a moved or edited time back as that instant (`instant`), so a
+    person in Jayapura sees and drags 10.00 WIT whatever the device says; their month and day names follow the
+    language ("Minggu" as a week is written by the views, the catalogue's "Minggu" being Sunday). A pivot names its
+    date buckets and yes/no keys in the person's language, and a query report shows a datetime in their zone; the
+    buckets themselves, overdue tasks, date flows and dashboard ranges stay on the business's zone and days. Tugas
+    saya's "today" is the person's day. The bulk edit end notice (`bulk_edit.finished`) is written per reader like the
+    other kernel notices, its model and field labels in their language.
 
 ## Limits
 
@@ -191,3 +201,6 @@ Made while implementing, with the option most consistent with the existing contr
 - **Web:** node tests for `i18n.js` (t, L, dates in a zone, cache), the catalogue (placeholders, `i18n_report.py
   --strict`), `bahasa.js` helpers and the shell's `L`; Playwright switches to English at 400 and 1280 px, sees the menu,
   labels and a time in English, and back.
+- **Integration (waves 3-4):** `engine` `TestBulkEditNoticeInMemberLanguage`; node `test/locale-views.test.js` (wall
+  and instant, the calendar and the Gantt in the person's zone and language, pivot keys and report cells, the new
+  strings in English, Tugas saya's today).

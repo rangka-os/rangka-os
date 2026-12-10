@@ -29,8 +29,10 @@
 
   /* ================================================================ pure helpers */
 
-  /** Today on this device as YYYY-MM-DD (the date input's min). */
+  /** Today as YYYY-MM-DD (the date input's min): the person's day in their zone (contract 0125 §6); the kernel still
+   *  flags overdue by the business's day. now given: that Date's local day. */
   function todayISO(now) {
+    if (!now && global.RangkaI18n && global.RangkaI18n.dayOf) return global.RangkaI18n.dayOf(new Date());
     var d = now || new Date();
     return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
   }

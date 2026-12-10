@@ -473,24 +473,40 @@ func escapedAll(values []string) []string {
 	return out
 }
 
-// ScrubImports replaces values in the preview, errors and records of org's import runs.
+// importScrubCols are the jsonb columns of rk_imports that hold a file's values: 0012's preview, errors and records,
+// the stored inputs a commit writes (plan), and contract 0132's review (each record's fields before and after) and
+// link targets. A previewed entry whose plan is scrubbed writes the replacement, never the erased value; an update's
+// record changed by the erasure is refused as import_stale at commit anyway.
+var importScrubCols = []string{"preview", "errors", "records", "plan", "review", "targets"}
+
+// ScrubImports replaces values in the jsonb columns of org's import runs (importScrubCols).
 func ScrubImports(ctx context.Context, q pg.Querier, org string, values []string, with string) (int64, error) {
 	esc := pg.Array(escapedAll(values))
-	res, err := q.Query(ctx, "select id, preview::text, errors::text, records::text from rk_imports where org_id = $1 and ("+
-		anyValue("preview::text", 2)+" or "+anyValue("errors::text", 2)+" or "+anyValue("records::text", 2)+")", org, esc)
+	sel := make([]string, len(importScrubCols))
+	conds := make([]string, len(importScrubCols))
+	sets := make([]string, len(importScrubCols))
+	for i, c := range importScrubCols {
+		sel[i] = c + "::text"
+		conds[i] = anyValue(c+"::text", 2)
+		sets[i] = fmt.Sprintf("%s = $%d::jsonb", c, i+3)
+	}
+	res, err := q.Query(ctx, "select id, "+strings.Join(sel, ", ")+" from rk_imports where org_id = $1 and ("+strings.Join(conds, " or ")+")", org, esc)
 	if err != nil {
 		return 0, err
 	}
 	var n int64
 	for _, r := range res.Rows {
-		p, a := scrubJSON(str(r[1]), values, with)
-		e, b := scrubJSON(str(r[2]), values, with)
-		rc, c := scrubJSON(str(r[3]), values, with)
-		if !a && !b && !c {
+		args := []any{org, str(r[0])}
+		changed := false
+		for i := range importScrubCols {
+			v, ok := scrubJSON(str(r[i+1]), values, with)
+			changed = changed || ok
+			args = append(args, v)
+		}
+		if !changed {
 			continue
 		}
-		if _, err := q.Exec(ctx, "update rk_imports set preview = $3::jsonb, errors = $4::jsonb, records = $5::jsonb where org_id = $1 and id = $2",
-			org, str(r[0]), p, e, rc); err != nil {
+		if _, err := q.Exec(ctx, "update rk_imports set "+strings.Join(sets, ", ")+" where org_id = $1 and id = $2", args...); err != nil {
 			return n, err
 		}
 		n++

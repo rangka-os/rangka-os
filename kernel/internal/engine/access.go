@@ -25,7 +25,7 @@ type Access struct {
 	Report string
 	Models []string
 	// What is what a view opened: record (""), versions, timeline, trash, attachment, message (a message preview's
-	// record), merge (the target a merge answers); device for a device's copy; bulk_edit for a bulk edit's result; pivot for a pivot (report, export); data_request for a personal data copy (export)
+	// record), merge (the target a merge answers); device for a device's copy; bulk_edit for a bulk edit's result; import for an update import's review (0132); pivot for a pivot (report, export); data_request for a personal data copy (export)
 	What string
 	// Summary replaces the default words (a print keeps record.print's)
 	Summary string
@@ -227,6 +227,9 @@ func accessSummary(x Access, what string) string {
 	case "list":
 		if x.What == "bulk_edit" {
 			return "Membuka hasil ubah massal " + what
+		}
+		if x.What == "import" {
+			return "Membuka pratinjau impor " + what
 		}
 		return "Melihat daftar " + what
 	case "export":

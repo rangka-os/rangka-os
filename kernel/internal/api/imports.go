@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 	"github.com/rangka-os/rangka-os/kernel/internal/imports"
 )
 
@@ -33,6 +34,10 @@ func (s *Server) previewImport(w http.ResponseWriter, r *http.Request, c *caller
 	opts := imports.PreviewOpts{Outlet: r.FormValue("outlet"), ValuesJSON: r.FormValue("values")}
 	e, err := s.Imports.PreviewWith(r.Context(), c.actor, r.PathValue("import"), hdr.Filename, data, opts)
 	if err != nil {
+		fail(w, err)
+		return
+	}
+	if err := s.importAccess(r, c, e); err != nil {
 		fail(w, err)
 		return
 	}
@@ -72,6 +77,10 @@ func (s *Server) getImport(w http.ResponseWriter, r *http.Request, c *caller) {
 		fail(w, err)
 		return
 	}
+	if err := s.importAccess(r, c, e); err != nil {
+		fail(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, e)
 }
 
@@ -82,4 +91,17 @@ func (s *Server) listImports(w http.ResponseWriter, r *http.Request, c *caller) 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": list, "total": total})
+}
+
+// importAccess records the read of a sensitive model's stored records that an update or upsert import's review shows
+// (contract 0132 §3 x 0123 §2): each changed or unchanged record's values before the import. A create import reads no
+// stored record. When the entry cannot be written the answer is refused (fail closed).
+func (s *Server) importAccess(r *http.Request, c *caller, e *imports.Entry) error {
+	im := s.Engine.Reg().Imports[r.PathValue("import")]
+	read := e.Updated + e.Unchanged
+	if im == nil || e.Mode == "" || e.Mode == "create" || read == 0 {
+		return nil
+	}
+	return s.Engine.RecordAccess(r.Context(), c.actor, engine.Access{Action: "list", Model: im.Model, What: "import",
+		Data: map[string]any{"import": im.Name, "entry": e.ID, "rows": read}})
 }

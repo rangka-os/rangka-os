@@ -769,6 +769,11 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 	}
 	cur, err := o.lockLoad(m, name)
 	if err != nil {
+		if o.stamp != "" && IsNotFound(err) {
+			// the previewed record was renamed, merged away or deleted since the preview (contract 0132 x 0124)
+			o.stamp = ""
+			return nil, conflict("import_stale", "Data ini berubah sejak pratinjau; unggah ulang file")
+		}
 		return nil, err
 	}
 	curStamp := ""

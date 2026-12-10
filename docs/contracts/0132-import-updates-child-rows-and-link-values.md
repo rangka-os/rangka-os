@@ -235,6 +235,19 @@ strings) on the object form of a column.
     one rule for all imports.
 12. **No MCP tool** (as 0012): commits are made by people.
 
+### Beside waves 1-5
+
+- **Access log (0123).** The review of an update or upsert import on a sensitive model shows the stored values of the
+  records it changes: its preview and `GET /imports/{import}/{id}` write `access.list` on the model with `what:
+  import`, `import`, `entry` and `rows` (records read), collapsed like other list reads; a create import reads no
+  stored record and writes none. When the entry cannot be written the answer is refused (500 `audit_failed`).
+- **Rename and merge (0124).** A record renamed, merged away or deleted since the preview is `409 import_stale` at
+  commit, like one saved since: the stamp's record is gone.
+- **Personal data (0128).** An erasure replaces the subject's values in the entry's `review`, `plan` and `targets` as in
+  its preview, errors and records.
+- **Language (0125).** The wizard's words go through `T()` with English in `i18n/en.js` (`tools/i18n_report.py
+  --strict`: 0 missing); the kernel's row errors stay Indonesian like other server messages.
+
 ## Not in this contract
 
 - Deleting records or child rows missing from a file (except what `lines.mode: replace` implies), clearing a field from

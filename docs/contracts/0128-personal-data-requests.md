@@ -217,7 +217,7 @@ Then, in the same transaction:
    longest first) that the personal fields held before anything was replaced, on the subject, the linked records and
    their Sampah entries; they are gathered first, so every record is cleaned of every value. Every occurrence of one is
    replaced by `[dihapus]` in the `title` and `text` of notices linking one of the records, in the `args` of approval
-   requests on one of them, in the `preview`, `errors` and `records` of the org's import runs, in the `value` and
+   requests on one of them, in the `preview`, `errors`, `records`, `plan`, `review` and `targets` of the org's import runs (0132: a review holds each record's values before and after; a previewed entry's plan then writes `[dihapus]`, and its update commit is stale), in the `value` and
    `errors` of bulk edit runs (0119) over one of the live records, and in the `data` of access entries (0123,
    `access.*`) about the reached models (a search or filter typed over their lists): the entries keep their kind,
    target, summary and counts; and in the messages of the error log (0131: a group's latest message, each

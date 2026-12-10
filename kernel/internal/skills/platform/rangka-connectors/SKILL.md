@@ -160,6 +160,9 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
     actions `mqtt: {publish: 'plant/{settings.site}/cmd/{input.line}', qos: 1}` with `payload:` (a JSON template),
     and triggers `via: mqtt` with `topic: 'plant/{settings.site}/+/temperature'` and `emit` over `body` and `topic`.
     Emit the reading's id or time: two identical events are one.
+  - Devices at the outlet (contract 0138): a device connector has only `via: device` triggers named
+    `<device>.<event>` (`scanner.scanned`), `emit` over the read's data (`code`, `body`, plus `device`, `outlet`),
+    `auth: {type: none}` and no actions; rangka-edge runs it and flows use `on: <connector>.<device>.<event>`.
   - A database or broker on the company's network: `network: private` in the block and its name in `hosts:` (a
     warning, `private_network`). It works only when whoever runs the kernel allows that network
     (`RANGKA_CONNECTOR_PRIVATE_NETS`); never on Rangka Cloud. Say so to the owner before drafting.

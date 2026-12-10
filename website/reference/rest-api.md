@@ -392,6 +392,18 @@ expires a browser subscription is still delivered to for 3 days and an FCM devic
 re-attaches it. A subscribe or check that races the sign-out of its session gets `401 unauthenticated`. Push devices
 are in no backup archive.
 
+### Outlet devices and rangka-edge updates
+
+Paired till devices and rangka-edge PCs per outlet ([contract 0058](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0058-offline-outlet.md) §2, §11) and how
+rangka-edge updates itself per outlet ([contract 0138](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0138-edge-scanners-scales-and-self-update.md) §2). Owner and head office; writes need a person fully signed in.
+
+| Method | Path | |
+| --- | --- | --- |
+| GET | `/devices?outlet=` | `{items: [{id, outlet, code, name, kind, revoked_at, last_seen_at, status, status_at}]}`; `status` is the last heartbeat: version, queue, printers, and from rangka-edge `devices` (scanners and scales: name, driver, status, error, last_read_at) and `update` (state, version, error, checked_at) |
+| GET | `/devices/updates` | `{items: [{outlet, mode: rollout \| hold, manifest_url, version, updated_by, updated_at}]}` |
+| PUT | `/devices/updates/{outlet}` | `{mode, version?, manifest_url?}` → the setting; a hold needs a version like `1.4.2`, a manifest must be `https://`; 422 `update_invalid`, `unknown_outlet`; rangka-edge reads it from `/edge/config` as `update: {manifest_url, version}` |
+| DELETE | `/devices/updates/{outlet}` | `204`: the outlet's devices follow their own release source again |
+
 ## Imports
 
 Spreadsheet imports declared in `imports/<name>.rk` (contract 0012). `GET /meta` lists them under `imports`.

@@ -149,3 +149,37 @@ network only with `network: private` and when the kernel's operator lists that n
 Validator codes: `db_missing`, `db_password_not_secret`, `db_tls`, `db_query`, `db_param`, `db_limits`,
 `mqtt_missing`, `mqtt_password_not_secret`, `mqtt_tls`, `mqtt_topic`, `mqtt_payload`, `private_network` (warning),
 `private_network_catalogue`, and `secret_misplaced` for a secret anywhere but `password`.
+
+## Device connectors (rangka-edge)
+
+Scanners, scales and other hardware at the outlet are connectors too
+([contract 0138](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0138-edge-scanners-scales-and-self-update.md)).
+[rangka-edge](https://github.com/rangka-os/rangka-edge) runs them on the outlet's PC and sends each read to the kernel,
+which starts the flows with `on: <connector>.<trigger>`:
+
+```yaml
+name: barcode_scanner
+auth: {type: none}
+triggers:
+  - name: scanner.scanned
+    via: device
+    emit: {code: code, symbology: symbology}
+```
+
+```yaml
+name: catat_scan
+on: barcode_scanner.scanner.scanned
+steps:
+  - {create: scan_log, set: {code: event.code}}
+```
+
+| | |
+| --- | --- |
+| Triggers | `via: device`, named `<device>.<event>`; `emit` over the read's data (by name and as `body`), plus `device`, `outlet` and `edge` from the kernel; no `for_each` |
+| The connector | only device triggers, no actions, `auth: {type: none}`: the kernel sends the file to the Edge, which never holds keys |
+| Installing | like any connector: a flow on it or `config.connectors`; `/edge/config` then lists it and the Edge runs the device |
+| Duplicates | a resent read starts nothing; the same code scanned twice is two reads |
+
+rangka-connectors ships `barcode_scanner` (`scanner.scanned`: `code`, `symbology`) and `weighing_scale`
+(`scale.weighed`: `mg`, `value`, `unit`, `stable`, and the sale line's `item`, `qty`, `uom`). Validator codes:
+`trigger_name_dotted`, `device_trigger_key`, `device_connector_mixed`, `device_connector_auth`.

@@ -1,7 +1,7 @@
 /* Rangka end-user app: Pengaturan → Halaman publik (contract 0109 §7).
  *
  * RangkaApp.PublicPagesPage #/pengaturan/publik: for a member who may share an open page (meta.portals). Each page of
- * type catalogue or intake (GET /api/v1/portal) shows its public address(es) (GET /api/v1/portal/{page}/links):
+ * type catalogue, intake or booking (contract 0130) (GET /api/v1/portal) shows its public address(es) (GET /api/v1/portal/{page}/links):
  * a switch (on: POST …/open, off: POST …/open/close after a confirm), the address with "Salin alamat", "Unduh QR" and
  * how often it was opened. A page without an anchor has one address; an anchored page has one per record, and
  * "Tambah alamat" picks the record (and optionally a slug) and opens it. Closing keeps the row and its slug, so a
@@ -27,9 +27,9 @@
   function byText(a, b) { var x = String(a).toLowerCase(), y = String(b).toLowerCase(); return x < y ? -1 : x > y ? 1 : 0; }
   function isOn(link) { return !!link && !link.closed_at; }
 
-  /** The pages a member can open to the public (catalogue or intake), sorted by label. */
+  /** The pages a member can open to the public (catalogue, intake or booking), sorted by label. */
   function openPages(list) {
-    return (list || []).filter(function (p) { return p && (p.type === "catalogue" || p.type === "intake"); })
+    return (list || []).filter(function (p) { return p && (p.type === "catalogue" || p.type === "intake" || p.type === "booking"); })
       .sort(function (a, b) { return byText(a.label || a.name, b.label || b.name); });
   }
 
@@ -232,7 +232,7 @@
   if (!React || !R || !global.document) return;
   var h = React.createElement, useState = React.useState, useEffect = React.useEffect, useContext = React.useContext;
 
-  var TYPES = { catalogue: T("Katalog"), intake: T("Formulir") };
+  var TYPES = { catalogue: T("Katalog"), intake: T("Formulir"), booking: T("Reservasi") };
 
   function errText(e) { return (e && e.message) || T("Permintaan gagal. Coba lagi."); }
   function modelOf(meta, model) { return ((meta && meta.models) || {})[model] || {}; }

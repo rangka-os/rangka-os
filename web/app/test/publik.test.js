@@ -7,9 +7,9 @@ require("../publik.js");
 const A = global.RangkaApp;
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
-test("openPages keeps catalogue and intake pages, by label", () => {
-  const list = [{ name: "b", type: "intake", label: "Kontak" }, { name: "o", type: "order_page", label: "Pesan" }, { name: "a", type: "catalogue", label: "Katalog" }, { name: "r", type: "receipt", label: "Struk" }];
-  assert.deepStrictEqual(A.openPages(list).map((p) => p.name), ["a", "b"]);
+test("openPages keeps catalogue, intake and booking pages, by label", () => {
+  const list = [{ name: "c", type: "booking", label: "Reservasi" }, { name: "b", type: "intake", label: "Kontak" }, { name: "o", type: "order_page", label: "Pesan" }, { name: "a", type: "catalogue", label: "Katalog" }, { name: "r", type: "receipt", label: "Struk" }];
+  assert.deepStrictEqual(A.openPages(list).map((p) => p.name), ["a", "b", "c"]);
   assert.deepStrictEqual(A.openPages(null), []);
 });
 

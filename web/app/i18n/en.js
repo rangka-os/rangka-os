@@ -1382,6 +1382,7 @@
     "Rangka": "Rangka",
     "Rangka ID": "Rangka ID",
     "Rata-rata": "Average",
+    "Reservasi": "Booking",
     "Rekam suara": "Record voice",
     "Rentang data": "Data range",
     "Rentang kalender": "Calendar range",

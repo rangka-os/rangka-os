@@ -349,6 +349,8 @@ Messages a `notify` step sends ([contract 0116](https://github.com/rangka-os/ran
 | --- | --- | --- |
 | GET | `/messages` | `{data: [{name, label, model, channel, subject, body, attach, app, overridden, path, base_subject?, base_body?}]}`: the installed messages whose model the caller may read, with the company's words when it has some (`overridden`); `path` is the file Ubah writes. `/meta` carries the same list as `messages` |
 | POST | `/messages/{name}/preview` | `{record?, subject?, body?, language?}` → `{message, channel, model, record, sample, subject, body, language, problems: [{part, expr, error}]}`; `language` (`id` or `en`, contract 0125) renders the words a reader of that language gets, the business's language by default. The record named (read with the caller's rights), else the newest the caller can read, else a made-up one (`sample: true`); `subject` and `body` (a text or `{id, en}`, at most 4000 characters) replace the texts for this preview only. Needs `read` on the model (403); nothing is sent, stored or audited |
+| GET | `/print-designer/{format}` | The print format as the designer opens it (contract 0135): `{name, model, label, paper, default, output, unit, site, raw, template, design, manual, design_error?, files: {rk, html}}`; `files` gives the site files' change-set `path` and `base`, null where the site has none. Only for callers who may propose change sets (403); 404 `no_print_format`, 409 `xml_format` |
+| POST | `/print-designer/render` | `{model, record?, format?, paper?, label?, design \| template}` → `{template, html, record, sample}`: the template the design generates (or the one sent, at most 1 MB) rendered with a record, the page `GET /r/{model}/{name}/print?as=html` would serve. The record named (read with the caller's `print` right: 404, 403), else the caller's newest, else an empty sample. 422 `bad_design` (`block`, `column`), `template_error`, `render_failed`; 413 `too_large`. Only for callers who may propose change sets; nothing is stored or audited as a print (a sensitive model's record is an access entry) |
 
 ### Language, time zone and translations
 
@@ -608,6 +610,7 @@ migrating it (contract 0015). Only callers who may propose change sets can use i
 | --- | --- | --- |
 | GET | `/preview?changeset=<id>` | `{changeset: {id, title, status, risk, layers}, meta}` |
 | GET | `/preview/{id}/meta` · `/preview/{id}/r/{model}` · `/preview/{id}/r/{model}/{name}` · `/preview/{id}/dashboards/{name}` | Like the live routes |
+| GET | `/preview/{id}/r/{model}/{name}/print` | Like `GET /r/{model}/{name}/print`, with the change set's print formats (contract 0135) |
 
 Any other method answers 405 `preview_read_only`. A change set that changes permissions has no preview (409
 `preview_permissions`).

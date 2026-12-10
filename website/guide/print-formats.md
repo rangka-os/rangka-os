@@ -20,7 +20,7 @@ invoicing/
 name: sales_invoice          # same as the file name
 model: sales_invoice
 label: {id: Faktur, en: Invoice}
-paper: A4                    # A4, A5 or 80mm
+paper: A4                    # A4, A5, 80mm or 58mm
 template: sales_invoice.html
 default: true                # the format the print button uses first
 ```
@@ -60,6 +60,33 @@ entity and never inherits the site's `legal_name` or `npwp`. Its legal name is i
 `name`; its `pkp` is its merged `tax.pkp`. A listed organisation without its own
 `letterheads/<org>.rk` does not use `letterhead.rk` (that holds another entity's bank and signatory); its
 letterhead is built from its own data only.
+
+## Design a format in the app
+
+Owners and the people in `config.ai.approvers` or `config.ai.proposers` can lay a format out without writing HTML
+([contract 0135](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0135-visual-print-format-designer.md)).
+Switch to **Ubah**, open a record and choose **Desain cetakan**.
+
+- **Tambah** adds blocks: Kop surat (the letterhead), Judul, Teks, Kolom (a field, or a field of a linked record such
+  as *Pelanggan › Nama*), Tabel (a child table with the columns you pick, row numbers and totals), Gambar (the
+  letterhead logo, an uploaded PNG or JPEG up to 200 KB, or a QR code or barcode of a field), Rekening bank, Tanda
+  tangan, Garis and Jarak.
+- Blocks sit on a 12-column grid: give two blocks a width of 6 and they share a row. Drag a block to move it, or
+  select it and press Alt + arrow up/down; Delete removes it.
+- Paper is A4, A5, receipt 80 mm or receipt 58 mm.
+- The preview on the right is the kernel's own print of the open record (type another record number to check one
+  with more lines). It is the same page the print button and the PDF give.
+- **Simpan** proposes a change set with `print/<name>.html` and `print/<name>.rk` in the site. A module's format is
+  saved as a site copy of the same name, so the module's file stays as it was. The change is low risk: an approver's
+  own edit applies at once and can be undone with **Urungkan**.
+
+The design is stored at the top of the template file, as a template comment, above the HTML it produced. You can
+still edit that HTML (in **HTML** inside the designer, or in the file): the designer then opens the format as HTML,
+and going back to blocks replaces your hand edits after asking. Formats written by hand, like the reference layouts,
+open as HTML too.
+
+Texts and labels you type are printed as text, never as HTML, and a template may not loop over a number
+(<code v-pre>{{range 1000}}</code> is a `template_error`).
 
 ## Override per site
 
@@ -141,4 +168,7 @@ read the record but may not print it), 404 `not_found` (no such record for the c
 [REST API](/reference/rest-api).
 
 Run `rangka validate` after editing: it reports a missing template, a template path that leaves its folder, a
-template that does not parse and a missing logo.
+template that does not parse (or loops over a number) and a missing logo.
+
+While a change set with a print format is waiting for approval, its preview (`?preview=<id>` in the app) prints
+records with the new format.

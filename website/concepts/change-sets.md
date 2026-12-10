@@ -18,7 +18,8 @@ any REST or MCP client all propose the same thing — a diff of `.rk` files — 
 
 1. **Propose** — `POST /api/v1/changesets`. Ops are `create`, `replace`, `patch` (JSON Patch on the parsed file) or
    `delete` on paths such as `custom/<m>.rk`, `models/x_<m>.rk`, `flows/<f>.rk`, `dashboards/<d>.rk`,
-   `themes/<t>.rk`, `layouts/<l>.rk`, `config.rk`, `features.rk`, `system.rk`, `modules/**` or `apps/**`. The kernel computes the layers touched and the risk.
+   `themes/<t>.rk`, `layouts/<l>.rk`, `print/<p>.rk` and `print/<p>.html` (a site print format and its template; `patch`
+   works on `.rk` files only), `config.rk`, `features.rk`, `system.rk`, `modules/**` or `apps/**`. The kernel computes the layers touched and the risk.
 2. **Validate** — on a temporary copy, with the same checks as `rangka validate`. Failure ends as `invalid`.
 3. **Preview** — a dry run: the SQL that would run, affected record counts, and the full before/after text of every file.
    When the change brings data patches (below), the kernel rehearses them and shows what each would change.
@@ -34,8 +35,8 @@ any REST or MCP client all propose the same thing — a diff of `.rk` files — 
 | Risk | When |
 | --- | --- |
 | High — owner only | `system.rk`, roles and permissions, `config.tax`, `config.ai`, money or stock fields, existing fields of document models, edits to existing module or app files, any delete |
-| Medium | New overlay fields and rules, overlay approvals, overlay select `options` (high on a document model), new tables, flows, `features.rk`, `config.apps` |
-| Low | Themes, layouts, labels, dashboards (app and site `dashboards/<d>.rk`), overlays that only change `views` (form layout, list columns, kanban order) |
+| Medium | New overlay fields and rules, overlay approvals, overlay select `options` (high on a document model), new tables, flows, `features.rk`, `config.apps`, a site print format that adds or changes `related` or makes an XML file |
+| Low | Themes, layouts, labels, dashboards (app and site `dashboards/<d>.rk`), overlays that only change `views` (form layout, list columns, kanban order), site print formats and templates (`print/`) |
 
 A new table (model) without `permissions` stays medium but its reasons say so: every role has full access to it.
 Ubah's "Tambah tabel" copies `permissions` from a sibling model to avoid that.

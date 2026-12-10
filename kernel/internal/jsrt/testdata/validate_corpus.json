@@ -1,0 +1,449 @@
+{
+ "nowMs": 1796083200000,
+ "fixtures": {
+  "get": {
+   "customer/CUST-VIP": {
+    "name": "CUST-VIP",
+    "vip": true
+   },
+   "customer/CUST-BASE": {
+    "name": "CUST-BASE",
+    "vip": false
+   }
+  },
+  "find": {
+   "sales_order|customer == 'CUST-BASE'": [
+    {
+     "item": "ITEM-1",
+     "qty": 1,
+     "rate": 1001
+    },
+    {
+     "item": "ITEM-2",
+     "qty": 2,
+     "rate": 1002
+    },
+    {
+     "item": "ITEM-3",
+     "qty": 3,
+     "rate": 1003
+    },
+    {
+     "item": "ITEM-4",
+     "qty": 4,
+     "rate": 1004
+    },
+    {
+     "item": "ITEM-5",
+     "qty": 5,
+     "rate": 1005
+    },
+    {
+     "item": "ITEM-6",
+     "qty": 6,
+     "rate": 1006
+    },
+    {
+     "item": "ITEM-7",
+     "qty": 7,
+     "rate": 1007
+    },
+    {
+     "item": "ITEM-8",
+     "qty": 8,
+     "rate": 1008
+    },
+    {
+     "item": "ITEM-9",
+     "qty": 9,
+     "rate": 1009
+    },
+    {
+     "item": "ITEM-10",
+     "qty": 10,
+     "rate": 1010
+    },
+    {
+     "item": "ITEM-11",
+     "qty": 11,
+     "rate": 1011
+    },
+    {
+     "item": "ITEM-12",
+     "qty": 12,
+     "rate": 1012
+    },
+    {
+     "item": "ITEM-13",
+     "qty": 13,
+     "rate": 1013
+    },
+    {
+     "item": "ITEM-14",
+     "qty": 14,
+     "rate": 1014
+    },
+    {
+     "item": "ITEM-15",
+     "qty": 15,
+     "rate": 1015
+    },
+    {
+     "item": "ITEM-16",
+     "qty": 16,
+     "rate": 1016
+    },
+    {
+     "item": "ITEM-17",
+     "qty": 17,
+     "rate": 1017
+    },
+    {
+     "item": "ITEM-18",
+     "qty": 18,
+     "rate": 1018
+    },
+    {
+     "item": "ITEM-19",
+     "qty": 19,
+     "rate": 1019
+    },
+    {
+     "item": "ITEM-20",
+     "qty": 20,
+     "rate": 1020
+    },
+    {
+     "item": "ITEM-21",
+     "qty": 21,
+     "rate": 1021
+    },
+    {
+     "item": "ITEM-22",
+     "qty": 22,
+     "rate": 1022
+    },
+    {
+     "item": "ITEM-23",
+     "qty": 23,
+     "rate": 1023
+    },
+    {
+     "item": "ITEM-24",
+     "qty": 24,
+     "rate": 1024
+    },
+    {
+     "item": "ITEM-25",
+     "qty": 25,
+     "rate": 1025
+    },
+    {
+     "item": "ITEM-26",
+     "qty": 26,
+     "rate": 1026
+    },
+    {
+     "item": "ITEM-27",
+     "qty": 27,
+     "rate": 1027
+    },
+    {
+     "item": "ITEM-28",
+     "qty": 28,
+     "rate": 1028
+    },
+    {
+     "item": "ITEM-29",
+     "qty": 29,
+     "rate": 1029
+    },
+    {
+     "item": "ITEM-30",
+     "qty": 30,
+     "rate": 1030
+    }
+   ]
+  }
+ },
+ "cases": [
+  {
+   "id": "spec-vip-passes",
+   "fn": "validate",
+   "src": "function validate(doc, ctx) {\n  if (doc.tgl_kirim < doc.tgl_pesan && !rk.get(\"customer\", doc.customer).vip) {\n    return { error: \"Tanggal kirim harus sesudah tanggal pesan.\", field: \"tgl_kirim\" };\n  }\n}",
+   "doc": {
+    "customer": "CUST-VIP",
+    "tgl_pesan": "2026-12-05",
+    "tgl_kirim": "2026-12-01"
+   }
+  },
+  {
+   "id": "spec-base-refused",
+   "fn": "validate",
+   "src": "function validate(doc, ctx) {\n  if (doc.tgl_kirim < doc.tgl_pesan && !rk.get(\"customer\", doc.customer).vip) {\n    return { error: \"Tanggal kirim harus sesudah tanggal pesan.\", field: \"tgl_kirim\" };\n  }\n}",
+   "doc": {
+    "customer": "CUST-BASE",
+    "tgl_pesan": "2026-12-05",
+    "tgl_kirim": "2026-12-01"
+   }
+  },
+  {
+   "id": "spec-dates-ok",
+   "fn": "validate",
+   "src": "function validate(doc, ctx) {\n  if (doc.tgl_kirim < doc.tgl_pesan && !rk.get(\"customer\", doc.customer).vip) {\n    return { error: \"Tanggal kirim harus sesudah tanggal pesan.\", field: \"tgl_kirim\" };\n  }\n}",
+   "doc": {
+    "customer": "CUST-BASE",
+    "tgl_pesan": "2026-12-01",
+    "tgl_kirim": "2026-12-05"
+   }
+  },
+  {
+   "id": "multi-error-list",
+   "fn": "validate",
+   "src": "function validate(doc){ const e=[]; if(!doc.customer) e.push({error:\"Customer wajib.\",field:\"customer\"}); if(doc.qty<=0) e.push({error:\"Jumlah harus positif.\",field:\"qty\"}); return e.length?e:undefined; }",
+   "doc": {
+    "qty": 0
+   }
+  },
+  {
+   "id": "get-missing-throws",
+   "fn": "validate",
+   "src": "function validate(doc){ return rk.get(\"customer\", doc.customer).vip; }",
+   "doc": {
+    "customer": "NOPE"
+   }
+  },
+  {
+   "id": "get-missing-caught",
+   "fn": "validate",
+   "src": "function validate(doc){ try { rk.get(\"customer\", doc.customer); } catch (e) { return {error: e.message, field:\"customer\"}; } }",
+   "doc": {
+    "customer": "NOPE"
+   }
+  },
+  {
+   "id": "find-count",
+   "fn": "validate",
+   "src": "function validate(doc){ const r = rk.find(\"sales_order\", \"customer == 'CUST-BASE'\", {limit: 0}); return {n: r.length, first: r[0], total: r.reduce((a,x)=>a+x.qty*x.rate,0)}; }",
+   "doc": {}
+  },
+  {
+   "id": "find-limit",
+   "fn": "validate",
+   "src": "function validate(doc){ return rk.find(\"sales_order\", \"customer == 'CUST-BASE'\", {limit: 3}).map(r=>r.item); }",
+   "doc": {}
+  },
+  {
+   "id": "typical-ten-reads",
+   "fn": "validate",
+   "src": "function validate(doc){ const c = rk.get(\"customer\", doc.customer); let n = 0; for (const k of [\"a0\",\"a1\",\"a2\",\"a3\",\"a4\",\"a5\",\"a6\",\"a7\",\"a8\",\"a9\"]) n += doc[k].length; if (n > 20 && !c.vip) return {error:\"Terlalu panjang: \"+n, field:\"a0\"}; }",
+   "doc": {
+    "a0": "nilai-0",
+    "a1": "nilai-1",
+    "a2": "nilai-2",
+    "a3": "nilai-3",
+    "a4": "nilai-4",
+    "a5": "nilai-5",
+    "a6": "nilai-6",
+    "a7": "nilai-7",
+    "a8": "nilai-8",
+    "a9": "nilai-9",
+    "customer": "CUST-BASE"
+   }
+  },
+  {
+   "id": "log-and-console",
+   "fn": "validate",
+   "src": "function validate(doc){ rk.log(\"halo\", 1, {a:[1,2]}); console.log(\"dua\"); return doc.x; }",
+   "doc": {
+    "x": "é ok"
+   }
+  },
+  {
+   "id": "throw-line-3",
+   "fn": "validate",
+   "src": "function validate(doc){\n  const a = 1;\n  throw new Error(\"boom \" + a);\n}",
+   "doc": {}
+  },
+  {
+   "id": "syntax-error",
+   "fn": "validate",
+   "src": "function validate(doc){\n  return (1 +;\n}",
+   "doc": {}
+  },
+  {
+   "id": "fn-undefined",
+   "fn": "validate",
+   "src": "function other(doc){ return 1; }",
+   "doc": {}
+  },
+  {
+   "id": "import-refused",
+   "fn": "validate",
+   "src": "function validate(doc){ return typeof import; }",
+   "doc": {}
+  },
+  {
+   "id": "no-eval",
+   "fn": "validate",
+   "src": "function validate(doc){ const out={eval:typeof eval, Function:typeof Function}; for (const [k,f] of Object.entries({ctor:()=>(function(){}).constructor(\"return 1\")(), indirect:()=>(0,globalThis.eval)(\"1\")})) { try { f(); out[k]=\"ran\"; } catch(e){ out[k]=String(e.message); } } return out; }",
+   "doc": {}
+  },
+  {
+   "id": "ambient-probe",
+   "fn": "validate",
+   "src": "function validate(doc){ const names=[\"fetch\",\"self\",\"postMessage\",\"importScripts\",\"indexedDB\",\"XMLHttpRequest\",\"WebSocket\",\"caches\",\"navigator\",\"window\",\"document\",\"localStorage\",\"WebAssembly\",\"SharedArrayBuffer\",\"Atomics\",\"setTimeout\",\"setInterval\",\"queueMicrotask\",\"require\",\"process\",\"std\",\"os\",\"bjson\",\"print\",\"performance\",\"crypto\"]; const o={}; for (const n of names) o[n]=typeof globalThis[n]; o.nowIsFrozen = Date.now()===Date.now(); return o; }",
+   "doc": {}
+  },
+  {
+   "id": "clock-and-random",
+   "fn": "validate",
+   "src": "function validate(doc){ return [Date.now(), new Date().toISOString(), Math.random(), Math.random()]; }",
+   "doc": {}
+  },
+  {
+   "id": "number-edges",
+   "fn": "validate",
+   "src": "function validate(doc){ return {a:0.1+0.2, big:2**53+2, neg0:-0, tiny:1e-7, huge:1e21, fixed:(1234.5678).toFixed(2), s:\"é\\u2028\\u0001\", nan:NaN, d:new Date(0)}; }",
+   "doc": {}
+  },
+  {
+   "id": "proto-key-own",
+   "fn": "validate",
+   "src": "function validate(doc){ return {own: Object.prototype.hasOwnProperty.call(doc,\"__proto__\"), polluted: ({}).polluted === 1}; }",
+   "doc": {
+    "__proto__": {
+     "polluted": 1
+    }
+   }
+  },
+  {
+   "id": "bad-fn-name",
+   "fn": "1bad",
+   "src": "function validate(){ return 1; }",
+   "doc": {}
+  },
+  {
+   "id": "nul-byte-source",
+   "fn": "validate",
+   "src": "function validate(){ return 1; }\u0000",
+   "doc": {}
+  },
+  {
+   "id": "throw-string",
+   "fn": "validate",
+   "src": "function validate(){ throw \"just a string\"; }",
+   "doc": {}
+  },
+  {
+   "id": "throw-object",
+   "fn": "validate",
+   "src": "function validate(){ throw {code: 7, why: \"obj\"}; }",
+   "doc": {}
+  },
+  {
+   "id": "null-deref-typeerror",
+   "fn": "validate",
+   "src": "function validate(doc){\n  return doc.missing.x;\n}",
+   "doc": {}
+  },
+  {
+   "id": "astral-and-surrogates",
+   "fn": "validate",
+   "src": "function validate(doc){ const lone = \"a\\ud800b\"; return {astral: doc.s, len: doc.s.length, cp: doc.s.codePointAt(0), spread: [...doc.s].length, lone: lone, loneLen: lone.length, viaJSON: JSON.stringify(lone), up: \"straße\".toUpperCase(), norm: \"é\".normalize(\"NFC\").length}; }",
+   "doc": {
+    "s": "😀𝄞é"
+   }
+  },
+  {
+   "id": "throw-lone-surrogate",
+   "fn": "validate",
+   "src": "function validate(){ throw new Error(\"x\\ud800y\"); }",
+   "doc": {}
+  },
+  {
+   "id": "date-parse-local",
+   "fn": "validate",
+   "src": "function validate(){ const d = new Date(\"2026-12-01T10:30:00\"); return {h: d.getHours(), s: d.toString(), off: d.getTimezoneOffset(), iso: d.toISOString(), p: Date.parse(\"2026-12-01\"), loc: d.toLocaleString()}; }",
+   "doc": {}
+  },
+  {
+   "id": "doc-numbers",
+   "fn": "validate",
+   "src": "function validate(doc){ return {big: doc.big, one: doc.one, huge: doc.huge, negz: doc.negz, e: doc.e, text: JSON.stringify(doc), isInt: Number.isInteger(doc.one)}; }",
+   "doc": {
+    "big": 12345678901234567890,
+    "one": 1.0,
+    "huge": 1e+21,
+    "negz": -0.0,
+    "e": 100.0
+   }
+  },
+  {
+   "id": "realm-names",
+   "fn": "validate",
+   "src": "function validate(){ return Object.getOwnPropertyNames(globalThis).sort(); }",
+   "doc": {}
+  },
+  {
+   "id": "tamper-own-globals",
+   "fn": "validate",
+   "src": "function validate(doc){ JSON.stringify = () => \"\\\"x\\\"\"; return {error:\"tampered\", field:\"f\"}; }",
+   "doc": {}
+  },
+  {
+   "id": "deep-recursion-caught",
+   "fn": "validate",
+   "src": "function validate(doc){ function f(n){ return n === 0 ? 0 : f(n - 1) + 1; } let deep; try { f(1e6); } catch (e) { deep = e.name + \": \" + e.message; } return {ok600: f(600), deep: deep}; }",
+   "doc": {}
+  },
+  {
+   "id": "script-internal-error",
+   "fn": "validate",
+   "src": "function validate(){ throw new InternalError(\"mine\"); }",
+   "doc": {}
+  },
+  {
+   "id": "depth-plain",
+   "fn": "validate",
+   "src": "function validate(){ let d=0; function g(n){ d=n; return g(n+1)+1; } try { g(0); } catch(e){ return [e.name, d]; } }",
+   "doc": {}
+  },
+  {
+   "id": "depth-60-locals",
+   "fn": "validate",
+   "src": "function validate(){ let d=0; function g(n){ d=n; let v0=n+0;let v1=n+1;let v2=n+2;let v3=n+3;let v4=n+4;let v5=n+5;let v6=n+6;let v7=n+7;let v8=n+8;let v9=n+9;let v10=n+10;let v11=n+11;let v12=n+12;let v13=n+13;let v14=n+14;let v15=n+15;let v16=n+16;let v17=n+17;let v18=n+18;let v19=n+19;let v20=n+20;let v21=n+21;let v22=n+22;let v23=n+23;let v24=n+24;let v25=n+25;let v26=n+26;let v27=n+27;let v28=n+28;let v29=n+29;let v30=n+30;let v31=n+31;let v32=n+32;let v33=n+33;let v34=n+34;let v35=n+35;let v36=n+36;let v37=n+37;let v38=n+38;let v39=n+39;let v40=n+40;let v41=n+41;let v42=n+42;let v43=n+43;let v44=n+44;let v45=n+45;let v46=n+46;let v47=n+47;let v48=n+48;let v49=n+49;let v50=n+50;let v51=n+51;let v52=n+52;let v53=n+53;let v54=n+54;let v55=n+55;let v56=n+56;let v57=n+57;let v58=n+58;let v59=n+59; return g(n+1)+v0+v1+v2+v3+v4+v5+v6+v7+v8+v9+v10+v11+v12+v13+v14+v15+v16+v17+v18+v19+v20+v21+v22+v23+v24+v25+v26+v27+v28+v29+v30+v31+v32+v33+v34+v35+v36+v37+v38+v39+v40+v41+v42+v43+v44+v45+v46+v47+v48+v49+v50+v51+v52+v53+v54+v55+v56+v57+v58+v59; } try { g(0); } catch(e){ return [e.name, d]; } }",
+   "doc": {}
+  },
+  {
+   "id": "depth-via-map",
+   "fn": "validate",
+   "src": "function validate(){ let d=0; function g(n){ d=n; return [n].map(x=>g(x+1))[0]; } try { g(0); } catch(e){ return [e.name, d]; } }",
+   "doc": {}
+  },
+  {
+   "id": "depth-via-sort",
+   "fn": "validate",
+   "src": "function validate(){ let d=0; function g(n){ d=n; [2,1].sort(()=>{ g(n+1); return 0; }); } try { g(0); } catch(e){ return [e.name, d]; } }",
+   "doc": {}
+  },
+  {
+   "id": "depth-via-foreach",
+   "fn": "validate",
+   "src": "function validate(){ let d=0; function g(n){ d=n; [n].forEach(x=>g(x+1)); } try { g(0); } catch(e){ return [e.name, d]; } }",
+   "doc": {}
+  },
+  {
+   "id": "depth-via-reduce",
+   "fn": "validate",
+   "src": "function validate(){ let d=0; function g(n){ d=n; return [n].reduce((a,x)=>g(x+1), 0); } try { g(0); } catch(e){ return [e.name, d]; } }",
+   "doc": {}
+  },
+  {
+   "id": "depth-via-json-reviver",
+   "fn": "validate",
+   "src": "function validate(){ let d=0; function g(n){ d=n; return JSON.parse('[1]', (k,v)=>k===''?g(n+1):v); } try { g(0); } catch(e){ return [e.name, d]; } }",
+   "doc": {}
+  }
+ ]
+}

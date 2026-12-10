@@ -1,0 +1,24 @@
+# Contract 0108 A1: rkqjs.wasm (rangka's quickjs-ng WASI build) must be the output of its pinned build.
+# Rebuilds it from the pins in build.sh (checked wasi-sdk archive, quickjs-ng tag at the pinned commit,
+# rk-hooks.patch applied without fuzz) and fails unless the sha256 matches the committed file.
+name: rkqjs-build
+
+on:
+  push:
+    branches: [main]
+    paths: ['kernel/internal/jsrt/qjsbuild/**', 'kernel/internal/jsrt/rkqjs.wasm']
+  pull_request:
+    branches: [main]
+    paths: ['kernel/internal/jsrt/qjsbuild/**', 'kernel/internal/jsrt/rkqjs.wasm']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rebuild rkqjs.wasm and compare sha256
+        run: make -C kernel check-rkqjs

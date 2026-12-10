@@ -155,7 +155,7 @@ func flowVarModels(f map[string]any, all map[string]vis) map[string]string {
 			if src, ok := st["for_each"].(string); ok && as != "" && out[src] != "" {
 				out[as] = out[src]
 			}
-			for _, k := range []string{"then", "else", "do"} {
+			for _, k := range []string{"then", "else", "do", "on_fail"} {
 				walk(st[k])
 			}
 		}
@@ -210,7 +210,7 @@ func (v *validator) flowNotices(p string, f *Flow, all map[string]vis) {
 			if target, isNotify := st["notify"].(string); isNotify {
 				v.notifyStep(p, w, f, st, target, decls, declNames, vars, roles, all)
 			}
-			for _, k := range []string{"then", "else", "do"} {
+			for _, k := range []string{"then", "else", "do", "on_fail"} {
 				walk(w+"/"+k, st[k])
 			}
 		}

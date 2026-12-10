@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+# contract 0139: every call_answer_* code (call_answer_output only with --connectors), and run_flow_pause through an
+# answered call
+name: answer_bad
+on: lead.created
+steps:
+  - {find: lead, where: "name == event.name", as: l}
+  - call: whatsapp_business.send_template
+    with: {to: l.phone, template: "'halo'"}
+    answer: sent
+    as: queued
+  - call: whatsapp_business.send_template
+    with: {to: l.phone, template: "'halo'"}
+    on_fail: [{set: {x: "1"}}]
+    timeout: 5s
+  - {call: small_gaps_ok.list_orders, answer: event}
+  - if: "l != null"
+    then:
+      - {call: small_gaps_ok.list_orders, answer: a1}
+  - for_each: "[1, 2]"
+    as: nomor
+    do:
+      - {call: small_gaps_ok.list_orders, answer: a2}
+      - if: "nomor > 1"
+        then:
+          - {call: small_gaps_ok.list_orders, answer: a3}
+  - call: small_gaps_ok.list_orders
+    answer: a4
+    on_fail:
+      - wait: 1m
+      - {call: small_gaps_ok.list_orders, answer: a5}
+  - {run_flow: sub_answers}

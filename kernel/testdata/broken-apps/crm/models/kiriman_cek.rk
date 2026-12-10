@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# contract 0139 §5: flow actions, one valid and one per action_flow_* code, and one with both hook and flow (schema)
+name: kiriman_cek
+label: {id: Cek kiriman}
+naming: KC-{#####}
+fields:
+  - {name: catatan, type: data, label: {id: Catatan}, read_only: true}
+actions:
+  - {name: cek, label: {id: Cek}, flow: answer_ok}
+  - {name: cek_hilang, label: {id: Cek}, flow: answr_ok}
+  - {name: cek_event, label: {id: Cek}, flow: answer_bad}
+  - {name: cek_antre, label: {id: Cek}, flow: answer_ok, queue: {retries: 1}}
+  - {name: dua, label: {id: Dua}, hook: crm.convert_lead, flow: answer_ok}

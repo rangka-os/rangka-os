@@ -1235,7 +1235,7 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                 check_expr(rep, p, f"rules/{i}/check", r.get("check", ""), m, fields, visible)
                 check_edi_model_call(rep, p, f"rules/{i}/check", r.get("check", ""))
             for i, ac in enumerate(m.get("actions", [])):
-                if ac.get("hook") not in hooks:
+                if "flow" not in ac and ac.get("hook") not in hooks:  # a flow action has no hook (contract 0139 §5)
                     rep.add("error", p, f"actions/{i}/hook", "unknown_hook", f'"{ac.get("hook")}" is not declared in app.rk hooks or core')
                 if "if" in ac:
                     check_expr(rep, p, f"actions/{i}/if", ac["if"], m, fields, visible)
@@ -1764,7 +1764,7 @@ def money_by_flow(connector, flows, sensitive, mapping_target=None):
                 # run_flow (contract 0117 §4): the other flow's writes are not followed here, so it fails closed
                 if isinstance(s.get("run_flow"), str) and s["run_flow"]:
                     st["unresolved"] = True
-                for k in ("then", "else", "do"):
+                for k in ("then", "else", "do", "on_fail"):
                     walk(s.get(k))
 
         if "." in on and not touches:
@@ -3927,6 +3927,10 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
     check_limit_scopes(rep, apps, allmodels, only)  # contract 0057 §5
     # flows
     called = called_flows(flows)  # contract 0117 §4: a flow only run_flow runs needs no on: or schedule:
+    for _app, _p, _m in allmodels.values():  # nor one a flow action runs (contract 0139 §5)
+        for _ac in _m.get("actions") or [] if isinstance(_m, dict) and isinstance(_m.get("actions"), list) else []:
+            if isinstance(_ac, dict) and isinstance(_ac.get("flow"), str):
+                called.add(_ac["flow"])
     for fname in sorted(flows):
         app, p, f = flows[fname]
         if only and app not in only:
@@ -3955,6 +3959,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
         parens(rep, p, "if", f.get("if"))
         check_steps(rep, p, "steps", f.get("steps", []), allmodels, conns, mapping_by, on if isinstance(on, str) else "", flows)
         check_flow_notices(rep, p, app, f, apps, allmodels, msg_by)  # contract 0066 §1.2, §6; 0116 §6
+    check_action_flows(rep, allmodels, flows, only)  # contract 0139 §5
 
     # imports
     for app, st, p, d in sorted(app_imports, key=lambda x: (x[0], x[1])):
@@ -4306,6 +4311,8 @@ def check_steps(rep, p, at, steps, allmodels, conns, mappings=None, on="", flows
                 rep.add("error", p, f"{w}/call", "unknown_connector", f'"{cn}" is not a connector{suggest(cn, conns)}')
             elif act not in [x.get("name") for x in conns[cn][1].get("actions", [])]:
                 rep.add("error", p, f"{w}/call", "unknown_action", f'connector {cn} has no action "{act}"')
+        if "call" in st:
+            check_call_answer(rep, p, w, at, st, conns)  # contract 0139 §1
         check_mapping_step(rep, p, w, st, mappings or {}, on)  # contract 0081 §3
         if isinstance(st.get("run_flow"), str):
             check_run_flow_step(rep, p, f"{w}/run_flow", st["run_flow"], flows or {})
@@ -4325,10 +4332,79 @@ def check_steps(rep, p, at, steps, allmodels, conns, mappings=None, on="", flows
                     parens(rep, p, f"{w}/{k}/{fk}", st[k][fk])
             elif k == "return":
                 parens(rep, p, f"{w}/return", st.get(k))
-        for k in ("then", "else", "do"):
+        for k in ("then", "else", "do", "on_fail"):
             check_steps(rep, p, f"{w}/{k}", st.get(k), allmodels, conns, mappings, on, flows)
         if isinstance(st.get("do"), list):
             no_pause(rep, p, f"{w}/do", st["do"])
+
+
+ANSWER_AT = re.compile(r"^steps(/[0-9]+/do)?$")  # contract 0139 §2: top level, or directly in a top-level for_each
+
+
+def check_call_answer(rep, p, w, at, st, conns):
+    """a call step's answer:, on_fail: and timeout: (contract 0139 §1); mirrors validate_ext.go callAnswer."""
+    if "answer" not in st:
+        for k in ("on_fail", "timeout"):
+            if k in st:
+                rep.add("error", p, f"{w}/{k}", "call_answer_keys", f"{k} goes with answer: (contract 0139 §1)")
+        return
+    if "as" in st:
+        rep.add("error", p, f"{w}/as", "call_answer_keys", "as: holds a queued call; a call with answer: keeps the answer in its answer variable, so not both (contract 0139 §1)")
+    if st.get("answer") == "event":
+        rep.add("error", p, f"{w}/answer", "call_answer_keys", "answer: cannot be event, the run's trigger (contract 0139 §1)")
+    if not ANSWER_AT.match(at):
+        rep.add("error", p, f"{w}/answer", "call_answer_nested", "a call with answer: is allowed only at the top level of a flow or directly in the do: of a top-level for_each: the run goes on from the next step there, in a new transaction (contract 0139 §2)")
+    call = st.get("call")
+    if isinstance(call, str) and "." in call:
+        cn, act = call.split(".", 1)
+        if cn in (conns or {}):
+            acts = conns[cn][1].get("actions") if isinstance(conns[cn][1], dict) else None
+            for a in acts if isinstance(acts, list) else []:
+                a = a if isinstance(a, dict) else {}
+                if pystr(a.get("name")) == act and not (isinstance(a.get("output"), dict) and a["output"]):
+                    rep.add("error", p, f"{w}/answer", "call_answer_output", f"connector {cn} action {act} declares no output:; answer: holds only the fields an action declares (contract 0139 §3)")
+    on_fail_pause(rep, p, f"{w}/on_fail", st.get("on_fail"))
+
+
+def on_fail_pause(rep, p, at, steps):
+    """wait and approve under a call's on_fail: (contract 0139 §4); mirrors validate_ext.go onFailPause."""
+    for i, st in enumerate(steps if isinstance(steps, list) else []):
+        if not isinstance(st, dict):
+            continue
+        w = f"{at}/{i}"
+        for k in ("wait", "approve"):
+            if k in st:
+                rep.add("error", p, w, "call_answer_nested", f"{k} is not allowed in on_fail: those steps end the run (contract 0139 §4)")
+        for k in ("then", "else", "on_fail"):
+            on_fail_pause(rep, p, f"{w}/{k}", st.get(k))
+
+
+def answered(st):
+    """a call step with answer: (contract 0139): the run pauses there as at a wait."""
+    return "call" in st and "answer" in st
+
+
+def check_action_flows(rep, allmodels, flows, only):
+    """flow actions of models (contract 0139 §5); mirrors validate_ext.go actionFlows."""
+    for mn in sorted(allmodels):
+        app, p, m = allmodels[mn]
+        if only and app not in only:
+            continue
+        acts = m.get("actions") if isinstance(m, dict) else None
+        for i, ac in enumerate(acts if isinstance(acts, list) else []):
+            ac = ac if isinstance(ac, dict) else {}
+            name = ac.get("flow")
+            if not isinstance(name, str):
+                continue
+            at = f"actions/{i}"
+            if name not in flows:
+                rep.add("error", p, f"{at}/flow", "action_flow_unknown", f'"{name}" is not a flow{suggest(name, sorted(flows))}')
+            else:
+                on = flows[name][2].get("on")
+                if isinstance(on, str) and on:
+                    rep.add("error", p, f"{at}/flow", "action_flow_event", f"flow {name} starts on {on}; a flow action runs only flows without on:, so a press is never taken for an event the kernel or a connector saw (contract 0139 §5)")
+            if "queue" in ac:
+                rep.add("error", p, f"{at}/queue", "action_flow_queue", "a flow action does not take queue:: the press waits for its flow, whose calls with answer: go on in the background by themselves (contract 0139 §5)")
 
 
 
@@ -4957,7 +5033,7 @@ def check_patch_steps(rep, p, apps, unit, at, steps, allmodels):
         mn = st.get("create")
         if isinstance(mn, str) and mn in allmodels and not patch_owns(apps, unit, allmodels[mn][0]):
             rep.add("error", p, f"{w}/create", "patch_model", f'"{mn}" is a model of {allmodels[mn][0]}; a patch of {unit} writes only its own unit\'s models (contract 0134 §3)')
-        for k in ("then", "else", "do"):
+        for k in ("then", "else", "do", "on_fail"):
             check_patch_steps(rep, p, apps, unit, f"{w}/{k}", st.get(k), allmodels)
 
 
@@ -5218,7 +5294,7 @@ def flow_var_models(f, allmodels):
             src = st.get("for_each")
             if isinstance(src, str) and as_ and out.get(src):
                 out[as_] = out[src]
-            for k in ("then", "else", "do"):
+            for k in ("then", "else", "do", "on_fail"):
                 walk(st.get(k))
     walk(f.get("steps"))
     return out
@@ -5289,7 +5365,7 @@ def check_flow_notices(rep, p, app, f, apps, allmodels, msg_by=None):
             w = f"{at}/{i}"
             if isinstance(st.get("notify"), str):
                 step(w, st, st["notify"])
-            for k in ("then", "else", "do"):
+            for k in ("then", "else", "do", "on_fail"):
                 walk(f"{w}/{k}", st.get(k))
     walk("steps", f.get("steps"))
 
@@ -5306,7 +5382,7 @@ def check_run_flow_step(rep, p, at, name, flows):
     if flows[name][2].get("idempotency"):
         rep.add("error", p, at, "run_flow_idempotency", f"flow {name} has idempotency:, so run_flow cannot run it: only the flow a run started claims a key (contract 0117 §4)")
     if flow_pauses(flows, name, set()):
-        rep.add("error", p, at, "run_flow_pause", f"flow {name} waits or asks for approval (itself or through a flow it runs), so run_flow cannot run it: a sub-flow runs in its caller's transaction (contract 0117 §4)")
+        rep.add("error", p, at, "run_flow_pause", f"flow {name} waits, asks for approval or waits for a call's answer (itself or through a flow it runs), so run_flow cannot run it: a sub-flow runs in its caller's transaction (contract 0117 §4, 0139 §2)")
 
 
 def flow_pauses(flows, name, seen):
@@ -5322,7 +5398,9 @@ def steps_pause(steps, flows, seen):
             continue
         if "wait" in st or "approve" in st:
             return True
-        if any(steps_pause(st.get(k), flows, seen) for k in ("then", "else", "do")):
+        if answered(st):
+            return True
+        if any(steps_pause(st.get(k), flows, seen) for k in ("then", "else", "do", "on_fail")):
             return True
         if isinstance(st.get("run_flow"), str) and flow_pauses(flows, st["run_flow"], seen):
             return True
@@ -5339,7 +5417,7 @@ def called_flows(flows):
                 continue
             if isinstance(st.get("run_flow"), str):
                 out.add(st["run_flow"])
-            for k in ("then", "else", "do"):
+            for k in ("then", "else", "do", "on_fail"):
                 walk(st.get(k))
     for fname in flows:
         walk(flows[fname][2].get("steps"))
@@ -5355,7 +5433,7 @@ def no_pause(rep, p, at, steps):
         for k in ("wait", "approve"):
             if k in st:
                 rep.add("error", p, w, "for_each_pause", f"{k} is not allowed inside for_each (the loop runs in one transaction)")
-        for k in ("then", "else", "do"):
+        for k in ("then", "else", "do", "on_fail"):
             if isinstance(st.get(k), list):
                 no_pause(rep, p, f"{w}/{k}", st[k])
 
@@ -5671,7 +5749,7 @@ def flow_steps_uninstalled(p, at, steps, gone, say):
         for k in ("find", "find_all", "create"):
             if gone(st.get(k)):
                 say(p, f"{at}/{i}/{k}", st[k])
-        for k in ("then", "else", "do"):
+        for k in ("then", "else", "do", "on_fail"):
             flow_steps_uninstalled(p, f"{at}/{i}/{k}", st.get(k), gone, say)
 
 

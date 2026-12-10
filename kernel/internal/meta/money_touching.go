@@ -174,7 +174,7 @@ func (w *flowMoney) walk(steps []any) {
 		if rf, _ := st["run_flow"].(string); rf != "" {
 			w.unresolved = true
 		}
-		for _, k := range []string{"then", "else", "do"} {
+		for _, k := range []string{"then", "else", "do", "on_fail"} {
 			w.walk(AsList(st[k]))
 		}
 	}

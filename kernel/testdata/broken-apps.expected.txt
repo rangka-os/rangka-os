@@ -8,6 +8,7 @@ core/models/item.rk:2:7  error  name_mismatch  name  model name "items" must mat
 crm/app.rk:1:1  warn   deprecated_layout  (root)  0.4 app.rk: split into modules/crm/module.rk and an app (contract 0001)
 crm/models/deal.rk:54:11  error  schema  fields/4/type  'currencyy' is not one of ['data', 'text', 'int', 'float', 'currency', 'percent', 'check', 'select', 'multiselect', 'link', 'multilink', 'dynamic_link', 'tab…
 crm/models/deal.rk:150:11  error  schema  views/form/layout/2/columns  [['owner', 'source', 'sourse'], ['owner'], ['lost_reason']] is too long
+crm/models/kiriman_cek.rk:13:5  error  schema  actions/4  {'name': 'dua', 'label': {'id': 'Dua'}, 'hook': 'crm.convert_lead', 'flow': 'answer_ok'} is valid under each of {'required': ['flow']}, {'required': ['hook']}
 crm/models/pribadi_doc.rk:6:9  error  naming_field  naming  naming token {kode}: field "kode" is personal; a document name keeps it after an erasure (contract 0128)
 crm/models/struk.rk:6:9  error  schema  naming  'STRK-{deal.nope}-{kode}-{note.x}-{lines}-{nothing}-{secret}-{kode}{####}' is not valid under any of the given schemas
 crm/models/struk.rk:6:9  error  naming_field  naming  naming token {deal.nope}: model deal has no data, link, select or int field "nope"
@@ -131,6 +132,16 @@ sales/models/sales_invoice.rk:112:57  warn   unknown_role  approvals/1/approvers
 sales/models/sales_invoice.rk:9:3  error  compute_cycle  fields/grand_total/compute  grand_total → grand_total
 sales/models/sales_invoice_item.rk:31:21  error  bad_currency_field  fields/6/currency_field  "nope" is not a field of sales_invoice_item
 sales/models/sales_invoice_item.rk:29:5  error  missing_rate_field  fields/6  money fields need a rate field "fx_rate" (float, currency or int) on sales_invoice_item
+crm/flows/answer_bad.rk:11:9  error  call_answer_keys  steps/1/as  as: holds a queued call; a call with answer: keeps the answer in its answer variable, so not both (contract 0139 §1)
+crm/flows/answer_bad.rk:14:14  error  call_answer_keys  steps/2/on_fail  on_fail goes with answer: (contract 0139 §1)
+crm/flows/answer_bad.rk:15:14  error  call_answer_keys  steps/2/timeout  timeout goes with answer: (contract 0139 §1)
+crm/flows/answer_bad.rk:16:47  error  call_answer_keys  steps/3/answer  answer: cannot be event, the run's trigger (contract 0139 §1)
+crm/flows/answer_bad.rk:19:51  error  call_answer_nested  steps/4/then/0/answer  a call with answer: is allowed only at the top level of a flow or directly in the do: of a top-level for_each: the run goes on from the next step there, in a new transaction (contract 0139 §2)
+crm/flows/answer_bad.rk:26:55  error  call_answer_nested  steps/5/do/1/then/0/answer  a call with answer: is allowed only at the top level of a flow or directly in the do: of a top-level for_each: the run goes on from the next step there, in a new transaction (contract 0139 §2)
+crm/flows/answer_bad.rk:30:9  error  call_answer_nested  steps/6/on_fail/0  wait is not allowed in on_fail: those steps end the run (contract 0139 §4)
+crm/flows/answer_bad.rk:31:51  error  call_answer_nested  steps/6/on_fail/1/answer  a call with answer: is allowed only at the top level of a flow or directly in the do: of a top-level for_each: the run goes on from the next step there, in a new transaction (contract 0139 §2)
+crm/flows/answer_bad.rk:32:16  error  run_flow_pause  steps/7/run_flow  flow sub_answers waits, asks for approval or waits for a call's answer (itself or through a flow it runs), so run_flow cannot run it: a sub-flow runs in its caller's transaction (contract 0117 §4, 0139 §2)
+crm/flows/answer_timeout.rk:6:5  error  schema  steps/0  {'call': 'small_gaps_ok.list_orders', 'answer': 'o', 'timeout': '20s'} is not valid under any of the given schemas
 crm/flows/approve_gate.rk:5:50  error  cel_syntax  steps/0/approve/when  unbalanced parentheses in `size(x > 0`
 crm/flows/bad_flow.rk:10:5  error  schema  steps/2  {'if': 'size(won) > 0', 'then': [{'find_all': 'leadz', 'where': "status == 'new'", 'as': 'fresh'}, {'call': 'whatsapp_business.send_textt', 'with': {'to': "'…
 crm/flows/bad_flow.rk:17:5  error  schema  steps/4  {'update': 'won', 'set': {'stage': "'won'"}, 'where': '(x'} is not valid under any of the given schemas
@@ -149,12 +160,15 @@ crm/flows/no_trigger.rk:1:1  warn   never_runs  (root)  a flow needs on: (an eve
 crm/flows/sub_steps_bad.rk:9:5  error  schema  steps/4  {'set': {'event': '1'}} is not valid under any of the given schemas
 crm/flows/sub_steps_bad.rk:6:16  error  run_flow_unknown  steps/1/run_flow  "sub_keyd" is not a flow; did you mean "sub_keyed"?
 crm/flows/sub_steps_bad.rk:7:16  error  run_flow_idempotency  steps/2/run_flow  flow sub_keyed has idempotency:, so run_flow cannot run it: only the flow a run started claims a key (contract 0117 §4)
-crm/flows/sub_steps_bad.rk:8:16  error  run_flow_pause  steps/3/run_flow  flow sub_waits waits or asks for approval (itself or through a flow it runs), so run_flow cannot run it: a sub-flow runs in its caller's transaction (contract 0117 §4)
+crm/flows/sub_steps_bad.rk:8:16  error  run_flow_pause  steps/3/run_flow  flow sub_waits waits, asks for approval or waits for a call's answer (itself or through a flow it runs), so run_flow cannot run it: a sub-flow runs in its caller's transaction (contract 0117 §4, 0139 §2)
 crm/flows/sub_steps_bad.rk:8:53  error  cel_syntax  steps/3/with/n  unbalanced parentheses in `size(l.name`
 crm/flows/sub_steps_bad.rk:10:19  error  cel_syntax  steps/5/set/total  unbalanced parentheses in `(1 + 2`
 crm/flows/sub_steps_bad.rk:12:14  error  cel_syntax  steps/7/return  unbalanced parentheses in `size(k`
 crm/flows/sub_steps_bad.rk:13:16  error  run_flow_event  steps/8/run_flow  flow orders_poll starts on leaky.orders_no_action; run_flow runs only flows without on:, so an event a flow wrote is never taken for one the kernel or a connector saw (contract 0117 §4)
-crm/flows/sub_waits.rk:4:16  error  run_flow_pause  steps/0/run_flow  flow sub_pause_inner waits or asks for approval (itself or through a flow it runs), so run_flow cannot run it: a sub-flow runs in its caller's transaction (contract 0117 §4)
+crm/flows/sub_waits.rk:4:16  error  run_flow_pause  steps/0/run_flow  flow sub_pause_inner waits, asks for approval or waits for a call's answer (itself or through a flow it runs), so run_flow cannot run it: a sub-flow runs in its caller's transaction (contract 0117 §4, 0139 §2)
+crm/models/kiriman_cek.rk:10:48  error  action_flow_unknown  actions/1/flow  "answr_ok" is not a flow; did you mean "answer_ok"?
+crm/models/kiriman_cek.rk:11:47  error  action_flow_event  actions/2/flow  flow answer_bad starts on lead.created; a flow action runs only flows without on:, so a press is never taken for an event the kernel or a connector saw (contract 0139 §5)
+crm/models/kiriman_cek.rk:12:65  error  action_flow_queue  actions/3/queue  a flow action does not take queue:: the press waits for its flow, whose calls with answer: go on in the background by themselves (contract 0139 §5)
 sales/imports/bad_import.rk:11:10  error  not_a_table  lines/field  "notes" is not a table field of sales_invoice
 sales/imports/bad_import.rk:7:9  error  unknown_field  map/nope  "nope" is not a field of sales_invoice
 sales/imports/bad_import.rk:8:13  error  cel_syntax  map/customer  unbalanced parentheses in `lower(name`
@@ -191,4 +205,4 @@ crm/roles/territory_rep.rk:4:16  error  unknown_scope_field  scope/field  scope 
 crm/roles/viewer.rk:1:1  error  schema  (root)  'label' is a required property
 crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must match the file name "viewer"
 
-174 error(s), 18 warning(s)
+188 error(s), 18 warning(s)

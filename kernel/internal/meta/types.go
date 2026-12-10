@@ -119,8 +119,10 @@ type Approval struct {
 
 type Action struct {
 	Name, Hook, If string
-	Label          Label
-	Queue          map[string]any
+	// Flow is the flow a flow action runs instead of a hook (contract 0139 §5): the pressed record is its event
+	Flow  string
+	Label Label
+	Queue map[string]any
 }
 
 type Model struct {
@@ -612,7 +614,7 @@ func parseModel(app string, doc *rk.Doc) *Model {
 		if am == nil {
 			continue
 		}
-		m.Actions = append(m.Actions, Action{Name: str(am, "name"), Hook: str(am, "hook"), If: celText(am["if"]), Label: label(am["label"]), Queue: asMap(am["queue"])})
+		m.Actions = append(m.Actions, Action{Name: str(am, "name"), Hook: str(am, "hook"), Flow: str(am, "flow"), If: celText(am["if"]), Label: label(am["label"]), Queue: asMap(am["queue"])})
 	}
 	for _, av := range asList(raw["approvals"]) {
 		am := asMap(av)

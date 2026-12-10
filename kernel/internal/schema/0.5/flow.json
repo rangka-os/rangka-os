@@ -303,7 +303,7 @@
         {
           "type": "object",
           "title": "call",
-          "description": "",
+          "description": "Send a connector action. Without answer: it is queued and runs after the flow's transaction commits; as: holds {status, connector, action, job}. With answer: the run waits for the answer (contract 0139)",
           "required": [
             "call"
           ],
@@ -331,7 +331,24 @@
             },
             "as": {
               "$ref": "model.json#/$defs/name",
-              "description": "Variable that holds the result"
+              "description": "Variable that holds the queued call ({status: queued, connector, action, job}); not with answer:"
+            },
+            "answer": {
+              "$ref": "model.json#/$defs/name",
+              "description": "Wait for the action's answer (contract 0139): the run commits here, the call is sent after the commit, and the steps after this one run in a new transaction with this variable holding the action's declared output fields (scrubbed of secrets). At the top level of the flow, or directly in the do: of a top-level for_each (one call per item, in turn); the action must declare output:"
+            },
+            "on_fail": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/step"
+              },
+              "description": "With answer: the steps to run when the call fails for good (refused, or its retries ran out), in place of the rest of the list the call is in (the flow's, or the item's in a for_each); the answer variable then holds {error: {code, message, status}}. Without on_fail a failed call fails the run"
+            },
+            "timeout": {
+              "type": "string",
+              "pattern": "^([2-9]|1[0-5])s$",
+              "description": "With answer: how long a run started by a person (a flow action's button, POST /flows/{name}/run) waits for the answer before it answers waiting_call and the call goes on in the background; 2s to 15s, default 8s"
             }
           }
         },

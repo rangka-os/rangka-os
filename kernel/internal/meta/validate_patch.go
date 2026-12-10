@@ -55,7 +55,7 @@ func (v *validator) patchSteps(p, unit, at string, steps any, all map[string]vis
 				v.rep.extra("error", p, w+"/create", "patch_model", fmt.Sprintf(`"%s" is a model of %s; a patch of %s writes only its own unit's models (contract 0134 §3)`, mn, x.app, unit))
 			}
 		}
-		for _, k := range []string{"then", "else", "do"} {
+		for _, k := range []string{"then", "else", "do", "on_fail"} {
 			v.patchSteps(p, unit, w+"/"+k, st[k], all)
 		}
 	}

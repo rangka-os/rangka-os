@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+# contract 0139: a flow action's flow that waits for answers, at the top level and in a top-level for_each (valid)
+name: answer_ok
+label: {id: Cek pesanan toko}
+steps:
+  - call: small_gaps_ok.list_orders
+    answer: orders
+    timeout: 10s
+    on_fail:
+      - {find: kiriman_cek, where: "name == event.name", as: k}
+      - update: k
+        set: {catatan: orders.error.message}
+  - for_each: "[1, 2]"
+    as: nomor
+    do:
+      - {call: small_gaps_ok.list_orders, answer: page}
+      - {find: kiriman_cek, where: "name == event.name", as: k}
+      - update: k
+        set: {catatan: "string(page.total_pages)"}
+  - return: "'Ada ' + string(orders.total_pages) + ' halaman'"

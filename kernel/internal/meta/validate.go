@@ -477,7 +477,7 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 	}
 	for i, av := range asList(m.Raw["actions"]) {
 		ac := asMap(av)
-		if !hooks[pyStr(ac["hook"])] {
+		if _, isFlow := ac["flow"]; !isFlow && !hooks[pyStr(ac["hook"])] { // a flow action has no hook (contract 0139 §5)
 			v.rep.add("error", p, fmt.Sprintf("actions/%d/hook", i), "unknown_hook", fmt.Sprintf(`"%s" is not declared in app.rk hooks or core`, pyStr(ac["hook"])))
 		}
 		if x, ok := ac["if"]; ok {

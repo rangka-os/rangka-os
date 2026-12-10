@@ -342,8 +342,7 @@
         "type": "object",
         "required": [
           "name",
-          "label",
-          "hook"
+          "label"
         ],
         "properties": {
           "name": {
@@ -362,6 +361,10 @@
           "hook": {
             "type": "string",
             "pattern": "^[a-z_]+\\.[a-z_]+$"
+          },
+          "flow": {
+            "$ref": "#/$defs/name",
+            "description": "A flow action (contract 0139 §5): pressing it runs this flow (no on:) by hand as the person, with the pressed record as its event. A call step with answer: in it waits for the answer within the request, up to its timeout, so the person sees the answer on the record before going on"
           },
           "primary": {
             "type": "boolean"
@@ -390,7 +393,20 @@
             }
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "hook"
+            ]
+          },
+          {
+            "required": [
+              "flow"
+            ]
+          }
+        ],
+        "description": "A model action: exactly one of hook (Go code) or flow (a flow without on:, contract 0139 §5)"
       }
     },
     "automations": {

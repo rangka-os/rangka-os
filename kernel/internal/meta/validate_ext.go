@@ -96,6 +96,15 @@ func (v *validator) more() {
 	v.moduleNotices(all)               // contract 0066 §1.1
 	v.limitScopes(all)                 // contract 0057 §5
 	called := calledFlows(v.reg.Flows) // contract 0117 §4: a flow only run_flow runs needs no on: or schedule:
+	for _, x := range all {            // nor one a flow action runs (contract 0139 §5)
+		if x.own != nil {
+			for _, av := range asList(x.own.Raw["actions"]) {
+				if fn, ok := asMap(av)["flow"].(string); ok {
+					called[fn] = true
+				}
+			}
+		}
+	}
 	for _, fn := range sortedKeysM(v.reg.Flows) {
 		f := v.reg.Flows[fn]
 		if v.skip(f.App) {
@@ -133,6 +142,7 @@ func (v *validator) more() {
 		v.flowOn = ""
 		v.flowNotices(p, f, all) // contract 0066 §1.2, §6
 	}
+	v.actionFlows(all) // contract 0139 §5
 	v.imports(all, false)
 	for _, a := range v.reg.Apps {
 		if v.skip(a.Name) {
@@ -317,6 +327,9 @@ func (v *validator) steps(p, at string, steps any, all map[string]vis) {
 				v.rep.extra("error", p, w+"/call", "unknown_action", fmt.Sprintf(`connector %s has no action "%s"`, cn, act))
 			}
 		}
+		if _, ok := st["call"]; ok {
+			v.callAnswer(p, w, at, st) // contract 0139 §1
+		}
 		v.mappingStep(p, w, st) // contract 0081 §3
 		if rf, ok := st["run_flow"].(string); ok {
 			v.runFlowStep(p, w+"/run_flow", rf)
@@ -346,13 +359,81 @@ func (v *validator) steps(p, at string, steps any, all map[string]vis) {
 				v.parens(p, w+"/return", st[k])
 			}
 		}
-		for _, k := range []string{"then", "else", "do"} {
+		for _, k := range []string{"then", "else", "do", "on_fail"} {
 			v.steps(p, w+"/"+k, st[k], all)
 		}
 		if do, ok := st["do"].([]any); ok {
 			v.noPause(p, w+"/do", do)
 		}
 	}
+}
+
+// answerAtRe is where a call with answer: may wait (contract 0139 §2): the top level, or directly in the do: of a
+// top-level for_each
+var answerAtRe = regexp.MustCompile(`^steps(/[0-9]+/do)?$`)
+
+// callAnswer checks a call step's answer:, on_fail: and timeout: (contract 0139 §1): on_fail and timeout go with
+// answer, answer not with as: and never event; an answered call only at the top level of a flow or directly in the
+// do: of a top-level for_each; the action declares output:; on_fail steps never pause.
+func (v *validator) callAnswer(p, w, at string, st map[string]any) {
+	ans, hasAns := st["answer"]
+	if !hasAns {
+		for _, k := range []string{"on_fail", "timeout"} {
+			if _, has := st[k]; has {
+				v.rep.extra("error", p, w+"/"+k, "call_answer_keys", fmt.Sprintf("%s goes with answer: (contract 0139 §1)", k))
+			}
+		}
+		return
+	}
+	if _, has := st["as"]; has {
+		v.rep.extra("error", p, w+"/as", "call_answer_keys", "as: holds a queued call; a call with answer: keeps the answer in its answer variable, so not both (contract 0139 §1)")
+	}
+	if ans == "event" {
+		v.rep.extra("error", p, w+"/answer", "call_answer_keys", "answer: cannot be event, the run's trigger (contract 0139 §1)")
+	}
+	if !answerAtRe.MatchString(at) {
+		v.rep.extra("error", p, w+"/answer", "call_answer_nested", "a call with answer: is allowed only at the top level of a flow or directly in the do: of a top-level for_each: the run goes on from the next step there, in a new transaction (contract 0139 §2)")
+	}
+	if call, ok := st["call"].(string); ok && strings.Contains(call, ".") {
+		cn, act, _ := strings.Cut(call, ".")
+		if c := v.reg.Connectors[cn]; c != nil {
+			for _, x := range asList(asMap(c.Data)["actions"]) {
+				a := asMap(x)
+				if pyStr(a["name"]) == act && len(asMap(a["output"])) == 0 {
+					v.rep.extra("error", p, w+"/answer", "call_answer_output", fmt.Sprintf("connector %s action %s declares no output:; answer: holds only the fields an action declares (contract 0139 §3)", cn, act))
+				}
+			}
+		}
+	}
+	v.onFailPause(p, w+"/on_fail", st["on_fail"])
+}
+
+// onFailPause reports wait and approve steps under a call's on_fail: (contract 0139 §4): those steps run in the
+// resumed transaction and end the run, so nothing in them can pause. Answered calls there are steps' own
+// call_answer_nested, and a for_each's do: is noPause's.
+func (v *validator) onFailPause(p, at string, steps any) {
+	for i, sv := range asList(steps) {
+		st, ok := sv.(map[string]any)
+		if !ok {
+			continue
+		}
+		w := fmt.Sprintf("%s/%d", at, i)
+		for _, k := range []string{"wait", "approve"} {
+			if _, has := st[k]; has {
+				v.rep.extra("error", p, w, "call_answer_nested", fmt.Sprintf("%s is not allowed in on_fail: those steps end the run (contract 0139 §4)", k))
+			}
+		}
+		for _, k := range []string{"then", "else", "on_fail"} {
+			v.onFailPause(p, w+"/"+k, st[k])
+		}
+	}
+}
+
+// answered reports a call step with answer: (contract 0139): the run pauses there as at a wait.
+func answered(st map[string]any) bool {
+	_, isCall := st["call"]
+	_, hasAns := st["answer"]
+	return isCall && hasAns
 }
 
 // transitionStep checks a flow's transition: step (contract 0107 §5): the model has a workflow and the transition is
@@ -406,7 +487,7 @@ func (v *validator) runFlowStep(p, at, name string) {
 		v.rep.extra("error", p, at, "run_flow_idempotency", fmt.Sprintf("flow %s has idempotency:, so run_flow cannot run it: only the flow a run started claims a key (contract 0117 §4)", name))
 	}
 	if flowPauses(v.reg.Flows, name, map[string]bool{}) {
-		v.rep.extra("error", p, at, "run_flow_pause", fmt.Sprintf("flow %s waits or asks for approval (itself or through a flow it runs), so run_flow cannot run it: a sub-flow runs in its caller's transaction (contract 0117 §4)", name))
+		v.rep.extra("error", p, at, "run_flow_pause", fmt.Sprintf("flow %s waits, asks for approval or waits for a call's answer (itself or through a flow it runs), so run_flow cannot run it: a sub-flow runs in its caller's transaction (contract 0117 §4, 0139 §2)", name))
 	}
 }
 
@@ -432,7 +513,10 @@ func stepsPause(steps any, flows map[string]*Flow, seen map[string]bool) bool {
 				return true
 			}
 		}
-		for _, k := range []string{"then", "else", "do"} {
+		if answered(st) {
+			return true
+		}
+		for _, k := range []string{"then", "else", "do", "on_fail"} {
 			if stepsPause(st[k], flows, seen) {
 				return true
 			}
@@ -457,7 +541,7 @@ func calledFlows(flows map[string]*Flow) map[string]bool {
 			if rf, ok := st["run_flow"].(string); ok {
 				out[rf] = true
 			}
-			for _, k := range []string{"then", "else", "do"} {
+			for _, k := range []string{"then", "else", "do", "on_fail"} {
 				walk(st[k])
 			}
 		}
@@ -482,7 +566,7 @@ func (v *validator) noPause(p, at string, steps []any) {
 				v.rep.extra("error", p, w, "for_each_pause", fmt.Sprintf("%s is not allowed inside for_each (the loop runs in one transaction)", k))
 			}
 		}
-		for _, k := range []string{"then", "else", "do"} {
+		for _, k := range []string{"then", "else", "do", "on_fail"} {
 			if sub, ok := st[k].([]any); ok {
 				v.noPause(p, w+"/"+k, sub)
 			}
@@ -1532,3 +1616,32 @@ func (v *validator) appOverlays() {
 // namingOnDeviceMsg is the naming_on_device error: a device name carries the device's code, so two devices of one
 // outlet never make the same name (contract 0058 §3).
 const namingOnDeviceMsg = `naming_on: device needs a string naming with {device.code}, e.g. STRK-{outlet.code}-{device.code}-{YY}{MM}-{#####} (contract 0058 §3)`
+
+// actionFlows checks the flow actions of models (contract 0139 §5): the flow exists, has no on: (a person's press
+// is its event, never one the kernel or a connector saw) and the action has no queue: (the press waits for the
+// flow, and its answered calls queue themselves).
+func (v *validator) actionFlows(all map[string]vis) {
+	for _, mn := range sortedKeysM(all) {
+		x := all[mn]
+		if v.skip(x.app) || x.own == nil || x.own.Doc == nil {
+			continue
+		}
+		p := x.own.Doc.Path
+		for i, av := range asList(x.own.Raw["actions"]) {
+			ac := asMap(av)
+			name, ok := ac["flow"].(string)
+			if !ok {
+				continue
+			}
+			at := fmt.Sprintf("actions/%d", i)
+			if f := v.reg.Flows[name]; f == nil {
+				v.rep.extra("error", p, at+"/flow", "action_flow_unknown", fmt.Sprintf(`"%s" is not a flow%s`, name, suggest(name, keys(v.reg.Flows))))
+			} else if on, ok := f.Raw["on"].(string); ok && on != "" {
+				v.rep.extra("error", p, at+"/flow", "action_flow_event", fmt.Sprintf("flow %s starts on %s; a flow action runs only flows without on:, so a press is never taken for an event the kernel or a connector saw (contract 0139 §5)", name, on))
+			}
+			if _, has := ac["queue"]; has {
+				v.rep.extra("error", p, at+"/queue", "action_flow_queue", "a flow action does not take queue:: the press waits for its flow, whose calls with answer: go on in the background by themselves (contract 0139 §5)")
+			}
+		}
+	}
+}

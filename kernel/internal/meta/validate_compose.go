@@ -160,7 +160,7 @@ func (v *validator) flowStepsUninstalled(p, at string, steps any, gone func(any)
 				say(p, fmt.Sprintf("%s/%d/%s", at, i, k), st[k])
 			}
 		}
-		for _, k := range []string{"then", "else", "do"} {
+		for _, k := range []string{"then", "else", "do", "on_fail"} {
 			v.flowStepsUninstalled(p, fmt.Sprintf("%s/%d/%s", at, i, k), st[k], gone, say)
 		}
 	}

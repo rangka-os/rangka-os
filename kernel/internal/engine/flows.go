@@ -66,24 +66,41 @@ func (e *Engine) RunFlow(ctx context.Context, a Actor, flowName string, event ma
 	if e.RowScope(a) != nil {
 		return nil, Denied("flow", "run")
 	}
-	// a flow a connector event starts records what a gateway or a vendor said happened (a payment, a sale): run by
-	// hand, its event is whatever the caller writes, so only the owner may (audit rel uang B, temuan 6)
-	if f := e.Reg().Flows[flowName]; f != nil && flowConnector(e, f) != "" && !a.System && !hasAnyRole(a, []string{"owner"}) {
+	if f := e.Reg().Flows[flowName]; f != nil && !e.MayRunFlow(a, f) {
 		return nil, Denied("flow", "run")
 	}
 	// a flow on <model>.<event> trusts its event as what the kernel saw happen to a record: run by hand by someone
 	// other than the owner, the event is rebuilt from the stored record event.name names (read with the caller's
 	// rights), never taken from the body, so a member cannot feed a flow values the record does not hold
-	if f := e.Reg().Flows[flowName]; f != nil && !a.System && !hasAnyRole(a, []string{"owner"}) {
-		if m, op, ok := flowModelEvent(e, f); ok {
-			ev, err := e.manualRecordEvent(ctx, a, m, op, event)
-			if err != nil {
-				return nil, err
-			}
-			event = ev
+	if m, op, ok := e.FlowRecordEvent(a, e.Reg().Flows[flowName]); ok {
+		ev, err := e.manualRecordEvent(ctx, a, m, op, event)
+		if err != nil {
+			return nil, err
 		}
+		event = ev
 	}
 	return e.runFlowFrom(ctx, a, flowName, event, 0, nil, true, nil, FlowResume{})
+}
+
+// MayRunFlow reports whether a may start flow f by hand (POST /api/v1/flows/{name}/run): not with a row scope, since
+// flow steps are not row-scoped (contract 0010 §5), and a flow a connector event starts only as the owner or the
+// kernel. RunFlow refuses what this refuses; the OpenAPI document lists what it allows (contract 0133).
+func (e *Engine) MayRunFlow(a Actor, f *meta.Flow) bool {
+	if f == nil || e.RowScope(a) != nil {
+		return false
+	}
+	// a flow a connector event starts records what a gateway or a vendor said happened (a payment, a sale): run by
+	// hand, its event is whatever the caller writes, so only the owner may (audit rel uang B, temuan 6)
+	return flowConnector(e, f) == "" || a.System || hasAnyRole(a, []string{"owner"})
+}
+
+// FlowRecordEvent is the model and event of a flow on <model>.<event> whose run started by hand by a takes its event
+// from a stored record (body {name}) instead of the body: ok false when the body is the event as sent (contract 0133).
+func (e *Engine) FlowRecordEvent(a Actor, f *meta.Flow) (model, event string, ok bool) {
+	if f == nil || a.System || hasAnyRole(a, []string{"owner"}) {
+		return "", "", false
+	}
+	return flowModelEvent(e, f)
 }
 
 // flowModelEvent splits a flow's on: <model>.<event> (ok false for connector events and flows without on:).

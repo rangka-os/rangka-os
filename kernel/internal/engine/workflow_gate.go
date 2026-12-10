@@ -224,6 +224,25 @@ func (o *op) holdsStateRole(roles []string, rec store.Record) bool {
 	return false
 }
 
+// PersonTransitions are the transitions of m's workflow a may run as a person on some record: a holds one of its
+// roles, or its roles name the record's creator (decided per record). Auto-only transitions with no role a holds are
+// left out. The OpenAPI document lists them (contract 0133); the run itself still decides on the record.
+func PersonTransitions(a Actor, m *meta.Model) []meta.Transition {
+	if m == nil || m.Workflow == nil {
+		return nil
+	}
+	var out []meta.Transition
+	for _, t := range m.Workflow.Transitions {
+		for _, r := range t.Roles {
+			if r == workflowCreator || holds(a, r) {
+				out = append(out, t)
+				break
+			}
+		}
+	}
+	return out
+}
+
 // stateHidden reports whether m's workflow field is hidden from the caller (contract 0027): refusals then name no
 // state, as stateChanged does.
 func (o *op) stateHidden(m *meta.Model) bool {

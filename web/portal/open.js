@@ -118,12 +118,14 @@
     return e.message || "Belum terkirim. Coba lagi.";
   }
 
-  // which page script draws an open page's /data: a receipt (its data carries `receipt`), a catalogue or an intake
+  // which page script draws an open page's /data: a receipt (its data carries `receipt`), a catalogue, an intake or a booking
   function pick(d) {
     if (!d || !d.page) return "";
     if (d.receipt && d.page.type === "catalogue") return "RKReceiptPage";
     if (d.page.type === "catalogue") return "RKCataloguePage";
     if (d.page.type === "intake") return "RKIntakePage";
+    if (d.receipt && d.page.type === "booking") return "RKBookingReceipt";
+    if (d.page.type === "booking") return "RKBookingPage";
     return "";
   }
 

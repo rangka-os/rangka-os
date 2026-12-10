@@ -127,7 +127,7 @@ notify:
   call, connector, enabled}` with `call`, else `{driver: "log", enabled}`.
 - The connector `call` names counts as used by the site (the installed-connectors list), as `connector` does.
 - Plans may list the capability `notify_sms` (features.json), next to `notify_whatsapp`.
-- Scheduled deliveries (0121) keep `email` and `whatsapp`; SMS is not a delivery channel.
+- Scheduled deliveries (0121) take `channel: sms` too, text only like WhatsApp (see "Beside waves 1-8").
 
 ## Decisions
 

@@ -367,7 +367,10 @@ func phoneDigits(v string) string {
 // names a connector action (contract 0116 §10, 0136 §4): input {<to>: number, <text>: text}, plus {<ref>: id} when
 // ref names the action's input for a message id, as a call: step would. Without call, or without the queue, n stays
 // on the log driver.
-func (r *flowRun) notifyConnector(n *Notification, st map[string]any, index string) error {
+//
+// An SMS to the phone of a member of the organisation (their member record's phone, contract 0056 §2) carries the
+// text in that member's language and zone (contract 0125 §3); any other number, a customer's, gets the business's.
+func (r *flowRun) notifyConnector(n *Notification, st map[string]any, index string, texts *localTexts) error {
 	ch := n.Channel
 	cfg := meta.AsMap(r.registry().SystemConfig("notify." + ch))
 	call := str(cfg["call"])
@@ -400,6 +403,13 @@ func (r *flowRun) notifyConnector(n *Notification, st map[string]any, index stri
 		}
 	}
 	o, a := r.o, r.a
+	var members map[string]int64
+	if ch == "sms" && texts != nil {
+		var err error
+		if members, err = r.memberPhones(); err != nil {
+			return err
+		}
+	}
 	n.Driver = "connector"
 	seen := map[string]bool{}
 	for _, v := range n.Recipients {
@@ -412,7 +422,11 @@ func (r *flowRun) notifyConnector(n *Notification, st map[string]any, index stri
 			continue
 		}
 		seen[num] = true
-		input := map[string]any{toKey: num, textKey: n.Text}
+		text := n.Text
+		if uid, ok := members[num]; ok {
+			_, text = texts.get(r.e.PersonLocale(o.ctx, o.tx, uid))
+		}
+		input := map[string]any{toKey: num, textKey: text}
 		if refKey != "" {
 			input[refKey] = messageRef(a.Org, r.f.Name, ch, base, num)
 		}
@@ -442,10 +456,40 @@ func (r *flowRun) notifyConnector(n *Notification, st map[string]any, index stri
 	return nil
 }
 
+// memberPhones maps the phone numbers (as phoneDigits reads them) on the member records of the organisation's current
+// members to their accounts; nil without a member record model or a phone field.
+func (r *flowRun) memberPhones() (map[string]int64, error) {
+	m := memberRecord(r.registry())
+	if m == nil || m.Field("phone") == nil {
+		return nil, nil
+	}
+	res, err := r.o.tx.Query(r.o.ctx, fmt.Sprintf(`select t.phone::text, t.account_id::bigint from %s t
+		join rk_members mb on mb.org_id = t.org_id and mb.user_id = t.account_id::bigint
+		where t.org_id = $1 and coalesce(t.account_id, 0) <> 0 and coalesce(t.phone::text, '') <> ''`, pg.QuoteIdent(store.TableName(m.Name))), r.a.Org)
+	if err != nil {
+		return nil, fmt.Errorf("member phones: %w", err)
+	}
+	out := map[string]int64{}
+	for _, row := range res.Rows {
+		if d := phoneDigits(str(row[0])); d != "" {
+			if uid, ok := row[1].(int64); ok {
+				out[d] = uid
+			}
+		}
+	}
+	return out, nil
+}
+
 // messageRef is the message id a notify step gives a connector's ref input (contract 0136 §4): 32 hex characters
 // derived from the organisation, the flow, the channel, the step's id (or run and step) and the number, so the same
 // message to the same number always has the same id and another message never does.
 func messageRef(org, flow, ch, base, num string) string {
 	h := sha256.Sum256([]byte(org + "\x00" + flow + "\x00" + ch + "\x00" + base + "\x00" + num))
 	return hex.EncodeToString(h[:16])
+}
+
+// DeliveryMessageRef is the message id a scheduled delivery's text gives a connector's ref input (contract 0121, 0136
+// §4): the same for the same schedule, slot and number, so a retried run of a slot sends the message once.
+func DeliveryMessageRef(org, schedule, ch string, slot time.Time, num string) string {
+	return messageRef(org, "delivery:"+schedule, ch, "slot:"+slot.UTC().Format(time.RFC3339), num)
 }

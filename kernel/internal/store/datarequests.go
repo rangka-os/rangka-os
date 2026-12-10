@@ -658,3 +658,37 @@ func TrashOfName(ctx context.Context, q pg.Querier, org, model, name string) ([]
 	}
 	return out, nil
 }
+
+// ScrubMessageCalls replaces values in the stored input of org's call jobs that send a message through one of calls
+// (connector.action: system.rk notify.sms.call and notify.whatsapp.call, contracts 0116 §10 and 0136 §4), and cancels
+// those not yet run, so an erased person's phone number and text neither stay in the queue nor reach the provider
+// afterwards. It reports how many jobs changed.
+func ScrubMessageCalls(ctx context.Context, q pg.Querier, org string, calls, values []string, with string) (int64, error) {
+	if len(calls) == 0 || len(values) == 0 {
+		return 0, nil
+	}
+	esc := make([]string, 0, len(values))
+	for _, v := range values {
+		esc = append(esc, jsonInner(v))
+	}
+	res, err := q.Query(ctx, "select id, args::text from rk_jobs where org_id = $1 and kind = 'call' and (args->>'connector') || '.' || (args->>'action') = any($2) and "+
+		anyValue("(args->'input')::text", 3), org, pg.Array(calls), pg.Array(esc))
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	for _, r := range res.Rows {
+		args, ok := scrubJSON(str(r[1]), values, with)
+		if !ok {
+			continue
+		}
+		if _, err := q.Exec(ctx, `update rk_jobs set args = $3::jsonb,
+			state = case when state in ('available', 'retryable') then 'cancelled' else state end,
+			finalized_at = case when state in ('available', 'retryable') then now() else finalized_at end
+			where org_id = $1 and id = $2`, org, r[0], args); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}

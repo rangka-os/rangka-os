@@ -71,7 +71,11 @@ test("validateSchedule names every problem with its field", () => {
   assert.deepStrictEqual(fields({ ...ok, format: "pdf" }), ["format"], "WhatsApp takes text only");
   assert.match(K.validateSchedule({ ...ok, format: "xlsx" })[0].message, /WhatsApp hanya/);
   assert.deepStrictEqual(fields({ ...ok, channel: "email", format: "pdf" }), []);
-  assert.deepStrictEqual(fields({ ...ok, channel: "sms" }), ["channel"]);
+  // SMS is a delivery channel too (contract 0121 x 0136), text only like WhatsApp
+  assert.deepStrictEqual(fields({ ...ok, channel: "sms" }), []);
+  assert.deepStrictEqual(fields({ ...ok, channel: "sms", format: "pdf" }), ["format"]);
+  assert.match(K.validateSchedule({ ...ok, channel: "sms", format: "xlsx" })[0].message, /SMS hanya/);
+  assert.deepStrictEqual(fields({ ...ok, channel: "telegram" }), ["channel"]);
   assert.deepStrictEqual(fields({ ...ok, channel: "email", format: "doc" }), ["format"]);
   assert.deepStrictEqual(fields({ ...ok, recipients: [] }), ["recipients"]);
   assert.deepStrictEqual(fields({ ...ok, recipients: Array.from({ length: 21 }, (_, i) => i + "@x.id") }), ["recipients"]);
@@ -104,6 +108,7 @@ test("warningText words the save warnings, with the name when known", () => {
   assert.strictEqual(K.warningText({ code: "recipient_cannot_open", email: "a@x.id" }, "Ayu"), "Ayu belum bisa membuka sumbernya sekarang.");
   assert.strictEqual(K.warningText({ code: "recipient_cannot_export", email: "a@x.id" }), "a@x.id belum boleh mengunduh, jadi berkasnya tidak akan dikirim.");
   assert.strictEqual(K.warningText({ code: "recipient_no_phone", email: "a@x.id" }, "Ayu"), "Ayu belum punya nomor WhatsApp di data anggotanya.");
+  assert.strictEqual(K.warningText({ code: "recipient_no_phone", email: "a@x.id" }, "Ayu", "sms"), "Ayu belum punya nomor ponsel di data anggotanya.");
   assert.strictEqual(K.warningText({ code: "other", email: "a@x.id", message: "Pesan server." }), "Pesan server.");
 });
 
@@ -134,6 +139,8 @@ test("scheduleBody builds POST /schedules; WhatsApp forces text", () => {
   assert.strictEqual(e.format, "xlsx");
   assert.strictEqual(e.cron, "0 6 * * 1-5");
   assert.strictEqual(e.enabled, false);
+  assert.strictEqual(K.scheduleBody({ ...f, channel: "sms" }, src).format, "text", "SMS forces text too");
+  assert.strictEqual(K.scheduleBody({ ...f, channel: "telegram" }, src).channel, "email");
 });
 
 test("formFromSchedule: defaults for the caller, or the schedule's own values", () => {

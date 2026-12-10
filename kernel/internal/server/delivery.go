@@ -20,7 +20,7 @@ import (
 const deliveryKeep = 30 * 24 * time.Hour
 
 // runDeliveryJob runs one delivery (contract 0121 §6): for each recipient without an outcome for this slot yet, it
-// resolves their membership now, renders the source as them and sends it by e-mail or WhatsApp, and claims the
+// resolves their membership now, renders the source as them and sends it by e-mail, WhatsApp or SMS, and claims the
 // outcome in rk_delivery_sends. A transient failure (SMTP unavailable, a database error) leaves that recipient
 // unclaimed and fails the job, so the queue's retry sends only to them; on the last attempt they are claimed failed.
 func (s *Server) runDeliveryJob(ctx context.Context, j *jobs.Job) (any, error) {
@@ -113,7 +113,7 @@ func (s *Server) deliverOne(ctx context.Context, sch store.Schedule, src engine.
 		return store.Send{State: "skipped", Reason: why}, nil
 	}
 	phone := ""
-	if sch.Channel == "whatsapp" {
+	if sch.Channel == "whatsapp" || sch.Channel == "sms" { // contract 0121 §3, 0136 §4: the member record's phone
 		if phone = s.Engine.MemberPhone(ctx, a); phone == "" {
 			return store.Send{State: "skipped", Reason: engine.SkipNoPhone}, nil
 		}
@@ -135,13 +135,14 @@ func (s *Server) deliverOne(ctx context.Context, sch store.Schedule, src engine.
 		}
 		return store.Send{}, err
 	}
-	if sch.Channel == "whatsapp" {
-		job, queued, err := s.Engine.QueueWhatsApp(ctx, org, phone, content.Text, sch.ID)
+	if sch.Channel == "whatsapp" || sch.Channel == "sms" {
+		job, queued, err := s.Engine.QueueDeliveryText(ctx, sch.Channel, org, phone, content.Text, sch.ID,
+			engine.DeliveryMessageRef(org, sch.ID, sch.Channel, slot, phone))
 		if err != nil {
 			return store.Send{}, &deliveryFatal{err}
 		}
 		if !queued {
-			s.Cfg.Logf("delivery[whatsapp/log] %s %s: %s", sch.ID, phone, content.Text)
+			s.Cfg.Logf("delivery[%s/log] %s %s: %s", sch.Channel, sch.ID, phone, content.Text)
 			return store.Send{State: "sent", Reason: "log"}, nil
 		}
 		return store.Send{State: "sent", Job: &job}, nil

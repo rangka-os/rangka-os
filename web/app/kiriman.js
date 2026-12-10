@@ -27,7 +27,9 @@
   var DAYS = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
   var DAYS_SHORT = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
   var MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
-  var CHANNELS = { email: "Email", whatsapp: "WhatsApp" };
+  var CHANNELS = { email: "Email", whatsapp: "WhatsApp", sms: "SMS" };
+  // WhatsApp and SMS carry the summary text only, to the phone of the recipient's member record (contract 0136 §4)
+  function textOnly(channel) { return channel === "whatsapp" || channel === "sms"; }
   // label maps are read at call time through T(), so a language switch applies
   function FORMATS() { return { pdf: "PDF", xlsx: "Excel", text: T("Ringkasan teks") }; }
   function REASONS() {
@@ -120,7 +122,7 @@
   }
 
   /** The formats a channel offers: WhatsApp sends text only. */
-  function formatsFor(channel) { return channel === "whatsapp" ? ["text"] : ["pdf", "xlsx", "text"]; }
+  function formatsFor(channel) { return textOnly(channel) ? ["text"] : ["pdf", "xlsx", "text"]; }
 
   /** Problems of a schedule before it is sent: [{field, message}] (empty when it may be saved).
    *  s: {name, cron, channel, format, recipients: [email]}. */
@@ -131,9 +133,10 @@
     else if (name.length > NAME_MAX) out.push({ field: "name", message: T("Nama paling panjang {n} karakter.", { n: NAME_MAX }) });
     var cp = cronProblem(s.cron);
     if (cp) out.push({ field: "cron", message: cp });
-    if (!CHANNELS[s.channel]) out.push({ field: "channel", message: T("Pilih kirim lewat Email atau WhatsApp.") });
+    if (!CHANNELS[s.channel]) out.push({ field: "channel", message: T("Pilih kirim lewat Email, WhatsApp atau SMS.") });
     if (!FORMATS()[s.format]) out.push({ field: "format", message: T("Pilih bentuk kirimannya.") });
     else if (s.channel === "whatsapp" && s.format !== "text") out.push({ field: "format", message: T("WhatsApp hanya bisa mengirim ringkasan teks.") });
+    else if (s.channel === "sms" && s.format !== "text") out.push({ field: "format", message: T("SMS hanya bisa mengirim ringkasan teks.") });
     var r = s.recipients || [];
     if (!r.length) out.push({ field: "recipients", message: T("Pilih setidaknya satu penerima.") });
     else if (r.length > MAX_RECIPIENTS) out.push({ field: "recipients", message: T("Paling banyak {n} penerima.", { n: MAX_RECIPIENTS }) });
@@ -146,9 +149,10 @@
   function stateLabel(s) { return STATES()[s] || String(s || ""); }
 
   /** One save warning {code, email, message} as a sentence; who: the recipient's name when known. */
-  function warningText(w, who) {
+  function warningText(w, who, channel) {
     w = w || {};
     var name = who || w.email || T("Penerima");
+    if (w.code === "recipient_no_phone" && channel === "sms") return T("{name} belum punya nomor ponsel di data anggotanya.", { name: name });
     var t = WARNINGS(name)[w.code];
     if (t) return t;
     return w.message || name + ": " + (w.code || T("peringatan"));
@@ -217,13 +221,13 @@
   }
 
   function scheduleBody(f, source) {
-    var channel = f.channel === "whatsapp" ? "whatsapp" : "email";
+    var channel = CHANNELS[f.channel] ? f.channel : "email";
     return {
       name: String(f.name || "").trim(),
       source: source,
       cron: buildCron(f),
       channel: channel,
-      format: channel === "whatsapp" ? "text" : f.format || "pdf",
+      format: textOnly(channel) ? "text" : f.format || "pdf",
       recipients: (f.recipients || []).slice(),
       enabled: f.enabled !== false
     };
@@ -360,7 +364,7 @@
     function set(patch) {
       setF(function (cur) {
         var n = Object.assign({}, cur, patch);
-        if (n.channel === "whatsapp") n.format = "text";
+        if (textOnly(n.channel)) n.format = "text";
         return n;
       });
       setPreview(function (x) { return x && patch.channel ? null : x; });
@@ -369,7 +373,7 @@
 
     function runPreview() {
       setPreview({ busy: true });
-      api.schedulePreview({ source: source, format: f.channel === "whatsapp" ? "text" : f.format }).then(function (r) {
+      api.schedulePreview({ source: source, format: textOnly(f.channel) ? "text" : f.format }).then(function (r) {
         setPreview({ subject: (r && r.subject) || "", text: (r && r.text) || "" });
       }, function (e) { setPreview({ error: scheduleError(e) }); });
     }
@@ -411,7 +415,7 @@
         h("div", { className: "ap-kr-warn" },
           h(R.Alert, { tone: "warn", title: editing ? T("Kiriman disimpan, dengan catatan") : T("Kiriman dijadwalkan, dengan catatan") },
             h("ul", { className: "ap-kr-warn-list" }, warned.warnings.map(function (w, i) {
-              return h("li", { key: i }, warningText(w, names[w.email]));
+              return h("li", { key: i }, warningText(w, names[w.email], warned.schedule && warned.schedule.channel));
             })),
             h("p", null, T("Hak akses bisa berubah sebelum waktunya. Saat dikirim, penerima yang belum bisa akan dilewati.")))));
     }
@@ -458,10 +462,11 @@
         offerRange ? h(R.NativeSelect, { id: id + "-range", label: T("Rentang data"), value: range, options: rangeOptions(p.source.period), disabled: busy,
           hint: p.source.outlet ? T("Hanya outlet {outlet}, seperti saringan dasbor sekarang.", { outlet: p.source.outlet }) : undefined,
           onChange: function (ev) { setRange(ev.target.value); setPreview(null); } }) : null,
-        h(Radios, { legend: T("Kirim lewat"), name: id + "-ch", value: f.channel, disabled: busy, options: [{ value: "email", label: "Email" }, { value: "whatsapp", label: "WhatsApp" }],
+        h(Radios, { legend: T("Kirim lewat"), name: id + "-ch", value: f.channel, disabled: busy, options: [{ value: "email", label: "Email" }, { value: "whatsapp", label: "WhatsApp" }, { value: "sms", label: "SMS" }],
           onChange: function (v) { set({ channel: v }); } }),
-        h(Radios, { legend: T("Bentuk"), name: id + "-fmt", value: f.channel === "whatsapp" ? "text" : f.format, disabled: busy, options: formats,
-          hint: f.channel === "whatsapp" ? T("WhatsApp hanya mengirim ringkasan teks, ke nomor di data anggota penerima.") : T("Ringkasan teks selalu ada di badan email."),
+        h(Radios, { legend: T("Bentuk"), name: id + "-fmt", value: textOnly(f.channel) ? "text" : f.format, disabled: busy, options: formats,
+          hint: f.channel === "whatsapp" ? T("WhatsApp hanya mengirim ringkasan teks, ke nomor di data anggota penerima.") :
+            f.channel === "sms" ? T("SMS hanya mengirim ringkasan teks, ke nomor di data anggota penerima.") : T("Ringkasan teks selalu ada di badan email."),
           onChange: function (v) { set({ format: v }); } }),
         fieldErr.format ? h("p", { className: "ap-kr-field-err" }, fieldErr.format) : null,
         recipientsPart,

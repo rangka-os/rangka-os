@@ -94,8 +94,8 @@ create table if not exists rk_delivery_sends (
 | `name` | 1–80 characters, shown in the list and as the mail subject |
 | `source` | `{kind: dashboard, name, period?, outlet?, range?}` (period 1–366 days, the dashboard's default when absent; `outlet` and `range` only when the dashboard declares the `outlet` and `date_range` filters (0122), `range` one of `yesterday`, `this_week`, `last_week`, `this_month`, `last_month`, resolved on the business's day of each send, never with `period`), `{kind: report, name, params?}` (params: a query report's parameters as text, each a declared parameter, at most 20; a pivot report takes none), `{kind: view, model, view}` (a saved view id) |
 | `cron` | five fields or `@daily`, `@weekly`, `@monthly`, as `schedule:` in flows, in `system.rk` `scheduler.timezone`. The minute field must name one minute (`cron_too_often` otherwise): at most one run an hour |
-| `channel` | `email` or `whatsapp` |
-| `format` | `pdf`, `xlsx` or `text`. WhatsApp takes `text` only (`format_channel`) |
+| `channel` | `email`, `whatsapp` or `sms` (0136 §4) |
+| `format` | `pdf`, `xlsx` or `text`. WhatsApp and SMS take `text` only (`format_channel`) |
 | `recipients` | 1–20 member e-mails, unique. An address that is no member is `recipient_not_member` |
 | `enabled` | default true |
 
@@ -248,6 +248,10 @@ Made while implementing, with the option most consistent with the existing contr
   optional `name` (the subject's first part) and, for `pdf` or `xlsx`, answers `warning` when the caller could not
   receive the file.
 - A WhatsApp `call` job carries `delivery: <schedule id>` in its args, where a notify step's carries `flow`.
+- **SMS (0136 §4)** is a third channel shaped like WhatsApp: text only, to the member record's phone (`no_phone`
+  skips), through `notify.sms.call`, with `sms_available` in `GET /schedules`. When `notify.<channel>.ref` names the
+  action's message id input, it carries an id derived from the schedule, the slot and the number, so a rerun of the
+  slot sends the message once.
 - Audit kinds: `delivery.created`, `delivery.updated`, `delivery.deleted`, `delivery.unsubscribed`, `delivery.run_now`
   (as the person) and `delivery.run` (as `system`, once per run when every recipient has an outcome).
 - A run whose report parameters no longer fit the report (422 from the report) claims the recipient `failed` with the

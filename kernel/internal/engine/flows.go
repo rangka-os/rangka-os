@@ -860,7 +860,8 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 				ch = "email"
 			}
 			// the step's subject and text in a locale (contract 0125 §3): members read their language and zone; the
-			// business's version is what WhatsApp, SMS, the audit and the log carry
+			// business's version is what WhatsApp, the audit and the log carry, and an SMS to a number that is no
+			// member's phone
 			texts := &localTexts{fn: func(l locale.Locale) (string, string) {
 				if msg != nil {
 					rm := e.RenderMessageIn(r.registry(), l, a, msg, r.messageRecord(st), nil, nil)
@@ -891,7 +892,7 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 				}
 			}
 			if ch == "whatsapp" || ch == "sms" { // contract 0116 §10, 0136 §4
-				if err := r.notifyConnector(&n, st, i); err != nil {
+				if err := r.notifyConnector(&n, st, i, texts); err != nil {
 					return fmt.Errorf("step %s notify: %w", i, err)
 				}
 			}

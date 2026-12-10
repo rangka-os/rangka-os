@@ -1130,7 +1130,7 @@ func (o *op) erase(d *store.DataRequest) (map[string]any, []store.Attachment, er
 	}
 	er := &eraser{req: d.ID, values: map[string]bool{}}
 	var atts []store.Attachment
-	var versions, comments, trash, notices, accessLog, errorLog, schedules int64
+	var versions, comments, trash, notices, accessLog, errorLog, schedules, messages int64
 	records := 0
 	byModel := map[string][]string{} // live records the erasure reaches: comments, approvals
 	var links, targets, rids []string
@@ -1296,6 +1296,10 @@ func (o *op) erase(d *store.DataRequest) (map[string]any, []store.Attachment, er
 		if errorLog, err = store.ScrubErrorLog(o.ctx, o.tx, org, values, DataRequestScrub); err != nil {
 			return nil, nil, err
 		}
+		// an SMS or WhatsApp message queued to the person (0136 §4): the number as the step sent it (digits only)
+		if messages, err = store.ScrubMessageCalls(o.ctx, o.tx, org, messageCalls(reg), withPhoneDigits(values), DataRequestScrub); err != nil {
+			return nil, nil, err
+		}
 	}
 	// an erased member record (0056): the member leaves every delivery recipient list, their sends go (0121)
 	if mr := memberRecord(reg); mr != nil && mr.Name == r.subject.Name {
@@ -1309,7 +1313,36 @@ func (o *op) erase(d *store.DataRequest) (map[string]any, []store.Attachment, er
 		return nil, nil, err
 	}
 	return map[string]any{"records": records, "fields": er.fields, "versions": versions, "comments": comments,
-		"attachments": len(atts), "trash": trash, "notices": notices, "access_log": accessLog, "error_log": errorLog, "schedules": schedules}, atts, nil
+		"attachments": len(atts), "trash": trash, "notices": notices, "access_log": accessLog, "error_log": errorLog, "schedules": schedules, "messages": messages}, atts, nil
+}
+
+// messageCalls are the connector actions system.rk names to send SMS and WhatsApp messages (contracts 0116 §10, 0136 §4).
+func messageCalls(reg *meta.Registry) []string {
+	var out []string
+	for _, ch := range []string{"sms", "whatsapp"} {
+		if c := str(meta.AsMap(reg.SystemConfig("notify." + ch))["call"]); c != "" {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// withPhoneDigits is values plus, for each that is a phone number written with spaces, dashes or brackets, the digits a
+// notify step sends (phoneDigits), longest first as ScrubValues needs.
+func withPhoneDigits(values []string) []string {
+	out := append([]string{}, values...)
+	seen := map[string]bool{}
+	for _, v := range values {
+		seen[v] = true
+	}
+	for _, v := range values {
+		if d := phoneDigits(v); d != "" && !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return len(out[i]) > len(out[j]) })
+	return out
 }
 
 func copyNames(m map[string][]string) map[string][]string {

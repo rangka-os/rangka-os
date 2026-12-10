@@ -34,7 +34,7 @@ const (
 
 // Delivery channels, formats and source kinds.
 var (
-	DeliveryChannels = []string{"email", "whatsapp"}
+	DeliveryChannels = []string{"email", "whatsapp", "sms"}
 	DeliveryFormats  = []string{"pdf", "xlsx", "text"}
 	DeliveryKinds    = []string{"dashboard", "report", "view"}
 )
@@ -152,6 +152,7 @@ type ScheduleList struct {
 	Timezone       string        `json:"timezone"`
 	EmailAvailable bool          `json:"email_available"`
 	WhatsApp       bool          `json:"whatsapp_available"`
+	SMS            bool          `json:"sms_available"` // notify.sms names a connector action (contract 0136 §4)
 }
 
 var errScheduleNotFound = &StatusError{Status: 404, Code: "schedule_not_found", Msg: "Kiriman terjadwal tidak ditemukan."}
@@ -461,7 +462,7 @@ func (e *Engine) ListSchedules(ctx context.Context, a Actor) (*ScheduleList, err
 		return nil, err
 	}
 	out := &ScheduleList{Data: []ScheduleOut{}, CanSendOthers: IsViewManager(a), Timezone: e.scheduleTimezone(),
-		EmailAvailable: e.deliveryEmailOn(), WhatsApp: e.deliveryWhatsAppOn()}
+		EmailAvailable: e.deliveryEmailOn(), WhatsApp: e.deliveryConnectorOn("whatsapp"), SMS: e.deliveryConnectorOn("sms")}
 	for _, s := range rows {
 		if scheduleVisible(a, s) {
 			out.Data = append(out.Data, e.scheduleOut(ctx, a, s, members))
@@ -476,9 +477,9 @@ func (e *Engine) deliveryEmailOn() bool {
 	return d == "smtp"
 }
 
-// deliveryWhatsAppOn: notify.whatsapp names a connector action (contract 0116 §10).
-func (e *Engine) deliveryWhatsAppOn() bool {
-	cfg := meta.AsMap(e.Reg().SystemConfig("notify.whatsapp"))
+// deliveryConnectorOn: notify.<ch> (whatsapp, sms) names a connector action (contract 0116 §10, 0136 §4).
+func (e *Engine) deliveryConnectorOn(ch string) bool {
+	cfg := meta.AsMap(e.Reg().SystemConfig("notify." + ch))
 	return str(cfg["call"]) != "" && cfg["enabled"] != false
 }
 
@@ -597,7 +598,7 @@ func (e *Engine) applyScheduleInput(ctx context.Context, a Actor, s *store.Sched
 	}
 	if in.Channel != nil {
 		if !oneOf(*in.Channel, DeliveryChannels) {
-			return scheduleInvalid("bad_channel", "Kirim lewat email atau whatsapp.")
+			return scheduleInvalid("bad_channel", "Kirim lewat email, whatsapp atau sms.")
 		}
 		s.Channel = *in.Channel
 	}
@@ -609,6 +610,9 @@ func (e *Engine) applyScheduleInput(ctx context.Context, a Actor, s *store.Sched
 	}
 	if s.Channel == "whatsapp" && s.Format != "text" {
 		return scheduleInvalid("format_channel", "WhatsApp hanya bisa mengirim ringkasan teks.")
+	}
+	if s.Channel == "sms" && s.Format != "text" { // contract 0136 §4: an SMS carries the summary text, as WhatsApp
+		return scheduleInvalid("format_channel", "SMS hanya bisa mengirim ringkasan teks.")
 	}
 	if in.Recipients != nil {
 		seen := map[string]bool{}
@@ -689,6 +693,9 @@ func (e *Engine) recipientWarnings(ctx context.Context, org string, s store.Sche
 		}
 		if s.Channel == "whatsapp" && e.MemberPhone(ctx, ra) == "" {
 			out = append(out, ScheduleWarning{Code: "recipient_no_phone", Email: r, Message: m.display() + " belum punya nomor WhatsApp di data anggotanya."})
+		}
+		if s.Channel == "sms" && e.MemberPhone(ctx, ra) == "" {
+			out = append(out, ScheduleWarning{Code: "recipient_no_phone", Email: r, Message: m.display() + " belum punya nomor ponsel di data anggotanya."})
 		}
 	}
 	return out
@@ -884,12 +891,13 @@ func (e *Engine) auditSchedule(ctx context.Context, a Actor, kind string, s stor
 		"cron": s.Cron, "channel": s.Channel, "format": s.Format, "recipients": s.Recipients, "enabled": s.Enabled})
 }
 
-// QueueWhatsApp queues one call job that sends text to the phone number through system.rk notify.whatsapp (contract
-// 0116 §10), as a notify step does; ok is false when notify.whatsapp names no action (the log driver). ref names who
-// sent it in the job's args (delivery: <schedule id>).
-func (e *Engine) QueueWhatsApp(ctx context.Context, org, phone, text, ref string) (job int64, ok bool, err error) {
+// QueueDeliveryText queues one call job that sends text to phone through system.rk notify.<ch> (whatsapp, contract
+// 0116 §10; sms, contract 0136 §4); ok is false when notify.<ch> names no action (the log driver). ref names who sent it
+// in the job's args (delivery: <schedule id>); msgID, when notify.<ch>.ref names the action's message id input, is the
+// id it carries, so a retried run of the same slot sends the message once.
+func (e *Engine) QueueDeliveryText(ctx context.Context, ch, org, phone, text, ref, msgID string) (job int64, ok bool, err error) {
 	reg := e.Reg()
-	cfg := meta.AsMap(reg.SystemConfig("notify.whatsapp"))
+	cfg := meta.AsMap(reg.SystemConfig("notify." + ch))
 	call := str(cfg["call"])
 	if call == "" || cfg["enabled"] == false || e.Queue == nil || e.CallTarget == nil {
 		return 0, false, nil
@@ -902,9 +910,12 @@ func (e *Engine) QueueWhatsApp(ctx context.Context, org, phone, text, ref string
 		textKey = "text"
 	}
 	input := map[string]any{toKey: phone, textKey: text}
+	if refKey := str(cfg["ref"]); refKey != "" && msgID != "" {
+		input[refKey] = msgID
+	}
 	c, act, opts, err := e.CallTarget(reg, call, input)
 	if err != nil {
-		return 0, false, fmt.Errorf("notify.whatsapp %s: %w", call, err)
+		return 0, false, fmt.Errorf("notify.%s %s: %w", ch, call, err)
 	}
 	if opts.UniqueKey != "" {
 		opts.UniqueKey = "call:" + org + ":" + c + "." + act + ":" + opts.UniqueKey
@@ -922,7 +933,7 @@ func (e *Engine) QueueWhatsApp(ctx context.Context, org, phone, text, ref string
 	}
 	id, err := e.Queue.Enqueue(ctx, nil, "call", org, args, opts)
 	if err != nil {
-		return 0, false, fmt.Errorf("notify.whatsapp: queue call: %w", err)
+		return 0, false, fmt.Errorf("notify.%s: queue call: %w", ch, err)
 	}
 	return id, true, nil
 }

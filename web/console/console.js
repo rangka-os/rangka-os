@@ -730,6 +730,7 @@
           h("div", { className: "cn-detail-main" },
             c.reason ? h(R.Card, { title: "Alasan" }, h("p", { className: "cn-reason" }, c.reason)) : null,
             h(PackagePlanPanel, { plan: pv && pv.packages, onOpenUbah: function (path) { ctx.openPropose(path); } }),
+            h(DataPatchPanel, { patches: pv && pv.patches }),
             h(R.Card, { title: "Perubahan (" + (c.ops || []).length + " op)" }, h("div", { className: "cn-stackv" }, opsCards)),
             h(R.Card, { title: "Validasi", extra: v ? h(R.Lozenge, { tone: v.errors.length ? "bad" : v.warnings.length ? "warn" : "ok" }, v.errors.length + " galat · " + v.warnings.length + " peringatan") : h(R.Lozenge, null, "Belum") },
               v ? h(Findings, { v: v }) : h("p", { className: "cn-empty-line" }, "Belum divalidasi. Validasi menjalankan pemeriksaan sintaksis, skema dan makna (rangka_validate) di salinan.")),
@@ -937,6 +938,56 @@
         d.backup ? h("p", { className: "cn-note" }, "Cadangan: ", mono(d.backup)) : null));
   }
 
+  /** "Perbaikan data": preview.patches of a change set (contract 0134 §5), the data patches the apply runs once per
+   *  organisation, with the dry run's numbers in this organisation. Nothing when none is pending. Kernel strings are text. */
+  function patchCounts(x) {
+    var parts = [];
+    if (x.created) parts.push(num(x.created) + " dibuat");
+    if (x.updated) parts.push(num(x.updated) + " diubah");
+    if (x.deleted) parts.push(num(x.deleted) + " dihapus");
+    return parts.length ? parts.join(", ") : "tidak ada data yang berubah";
+  }
+  function DataPatchPanel(p) {
+    var list = p.patches || [];
+    if (!list.length) return null;
+    var failed = list.filter(function (x) { return x.error; }).length;
+    return h(R.Card, { title: "Perbaikan data", className: "cn-patchplan", extra: failed ? h(R.Lozenge, { tone: "bad" }, failed + " gagal") : h(R.Lozenge, { tone: "ok" }, list.length + " siap") },
+      h("div", { className: "cn-stackv" },
+        h("p", { className: "cn-note cn-note-top" }, "Dijalankan sekali per organisasi saat change set diterapkan, di dalam migrasi. Kalau satu gagal, semuanya dibatalkan. Angka di bawah dari uji coba di salinan; tidak ada data yang berubah."),
+        h("ul", { className: "cn-pkg-units" }, list.map(function (x) {
+          var title = L(x.label) || x.name;
+          return h("li", { key: x.org + x.unit + x.name, "data-patch": x.unit + "/" + x.name },
+            h("div", { className: "cn-op-head" },
+              x.error ? h(R.Lozenge, { tone: "bad" }, "Gagal") : x.ran === false ? h(R.Lozenge, { tone: "default" }, "Belum diuji") : x.idempotent === false ? h(R.Lozenge, { tone: "warn" }, "Berulang") : h(R.Lozenge, { tone: "ok" }, "Siap"),
+              h("b", null, title), mono(x.unit + "/" + x.name), h("span", { className: "cn-muted" }, "sejak " + x.since)),
+            x.error ? h("p", { className: "cn-note", role: "alert" }, x.error)
+              : x.ran === false ? null
+              : h("p", { className: "cn-note" }, patchCounts(x) + (x.org ? " di " + x.org : "") + "." + (x.idempotent === false ? " Kalau dijalankan lagi masih mengubah data: pilih hanya data yang belum diperbaiki." : "")),
+            (x.steps || []).length ? h("details", { className: "cn-patch-steps" }, h("summary", null, "Langkah uji coba (" + x.steps.length + ")"),
+              h("ul", { className: "cn-notes" }, x.steps.map(function (st, i) { return h("li", { key: i }, mono(st)); }))) : null);
+        }))));
+  }
+  /** "Perbaikan data" on Paket: GET /api/v1/patches, each patch with when it ran here (contract 0134 §6). */
+  function DataPatchesCard() {
+    var st = useLoad(function () { return api.patches(); }, []);
+    var list = (st.data && st.data.patches) || [];
+    var pending = list.filter(function (x) { return !x.applied_at; }).length;
+    var rows = list.map(function (x) { return { id: x.unit + "/" + x.name, x: x }; });
+    return h(R.Card, { title: "Perbaikan data", className: "cn-patches", extra: st.data ? h("span", { className: "rk-card-sub" }, list.length + " perbaikan" + (pending ? " · " + pending + " menunggu migrasi" : "")) : null },
+      st.error ? h(ErrorBox, { error: st.error, onRetry: st.reload })
+      : !st.data ? h(Loading, { lines: 3 })
+      : rows.length ? h(R.Table, { card: false, rows: rows,
+        columns: [{ key: "id", label: "Perbaikan", render: function (v, r) { return h("span", { className: "cn-cell-title" }, h("b", null, L(r.x.label) || r.x.name), h("small", null, mono(v))); } },
+          { key: "since", label: "Versi", render: function (v, r) { return mono(r.x.since); } },
+          { key: "at", label: "Di organisasi ini", render: function (v, r) {
+            var x = r.x;
+            if (!x.applied_at) return h(R.Lozenge, { tone: "warn" }, "Menunggu migrasi");
+            if (x.baseline) return h("span", null, h(R.Lozenge, { tone: "default" }, "Tidak perlu"), " ", h("span", { className: "cn-muted" }, "data dibuat versi ini · " + dt(x.applied_at)));
+            return h("span", null, h(R.Lozenge, { tone: "ok" }, "Selesai"), " ", h("span", { className: "cn-muted" }, patchCounts(x) + " · " + dt(x.applied_at)));
+          } }] })
+      : h("p", { className: "cn-empty-line" }, "Modul dan app yang terpasang tidak membawa perbaikan data."));
+  }
+
   function PackagesScreen(ctx) {
     var st = useLoad(function () { return api.packages(); }, [ctx.csRev]);
     var bs = useState(null), busy = bs[0], setBusy = bs[1], ps = useState(null), purge = ps[0], setPurge = ps[1], rs = useState(null), rowsOf = rs[0], setRowsOf = rs[1];
@@ -1016,6 +1067,7 @@
                     btn("purge:" + r.name, "Hapus data", function () { setPurge(r.name); }, { variant: "danger", disabled: ro || !isOwner, title: why }));
                 } }] })
             : h("p", { className: "cn-empty-line" }, "Tidak ada paket yang dilepas.")),
+          h(DataPatchesCard),
           h("p", { className: "cn-note cn-note-top" }, "Pasang, perbarui, lepas dan hapus data selalu lewat change set: divalidasi, dipratinjau, lalu disetujui. Memasang paket tidak dikembalikan lewat Kembalikan; lepas lewat Lepas."))),
       purge ? h(PurgeDialog, { unit: detached.filter(function (u) { return u.name === purge; })[0] || { name: purge, rows: {} }, onClose: function () { setPurge(null); },
         onDone: function (c) { setPurge(null); ctx.toast("ok", "Penghapusan diusulkan", c.title); ctx.csChanged(); ctx.nav("/changesets/" + c.id); } }) : null,

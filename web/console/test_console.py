@@ -264,6 +264,12 @@ with sync_playwright() as pw:
         for want in ("Terpasang", "Pembaruan", "Dilepas", "Indeks", "412", "pipeline", "campaigns", "bundled"):
             if want not in txt:
                 fail(f"{width} packages: missing {want!r}")
+        # data patches (contract 0134 §6): each patch with its record here, or waiting for the migration
+        page.wait_for_selector(".cn-patches .rk-table tbody tr", timeout=5000)
+        ptxt = page.locator(".cn-patches").inner_text()
+        for want in ("Perbaikan data", "Pisahkan nama depan dan belakang", "41 diubah", "Tidak perlu", "Menunggu migrasi", "1 menunggu migrasi", "parties/pisah_nama"):
+            if want not in ptxt:
+                fail(f"{width} packages data patches: missing {want!r} in {ptxt[:300]!r}")
         if page.locator(".cn-nav, .rk-sidebar").first.count() and width >= 1280 and "Paket" not in page.locator(".rk-sidebar, nav").first.inner_text():
             fail(f"{width} packages: no Paket entry in the sidebar")
         # Lepas follows installed_by membership (a list): enabled when it holds "config", disabled when only required
@@ -279,6 +285,19 @@ with sync_playwright() as pw:
         for want in ("Rencana paket", "1.0.0 \u2192 2.0.0", "sedang", "deal-value-to-amount", "custom/deal.rk", "Buka di Ubah", "tidak ada di model deal"):
             if want not in pl.replace("\n", " ") and want not in pl:
                 fail(f"{width} packages plan: missing {want!r} in {pl[:400]!r}")
+        # the data patch the upgrade ships, rehearsed in this org (contract 0134 §5); its steps open with the keyboard
+        page.wait_for_selector(".cn-patchplan", timeout=5000)
+        pp = page.locator(".cn-patchplan").inner_text()
+        for want in ("Perbaikan data", "Isi tim deal lama dari pemiliknya", "pipeline/isi_tim", "sejak 2.0.0", "6 diubah di kopi-senja", "Siap"):
+            if want not in pp:
+                fail(f"{width} packages plan data patch: missing {want!r} in {pp[:300]!r}")
+        summ = page.locator(".cn-patchplan summary").first
+        summ.focus()
+        page.keyboard.press("Enter")
+        if "update deal DEAL-00001" not in page.locator(".cn-patchplan").inner_text():
+            fail(f"{width} packages plan data patch: Enter on the summary did not show the steps")
+        if page.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1"):
+            fail(f"{width} packages plan: the page scrolls sideways")
         page.locator(".cn-pkgplan").get_by_role("button", name="Buka di Ubah").first.click()
         page.wait_for_selector(".rk-dialog", timeout=5000)
         try:

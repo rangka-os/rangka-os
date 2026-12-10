@@ -486,6 +486,7 @@
     [/^new model (\S+) with money\/stock field (.+)$/, "Model baru $1 dengan kolom uang atau stok $2"],
     [/^new model (\S+) without permissions: every role has full access$/, "Model baru $1 tanpa izin: semua peran bisa membuka dan mengubahnya"],
     [/^new model (.+)$/, "Model baru $1"],
+    [/^new data patch (\S+) \(changes the records of every organisation once\)$/, "Perbaikan data baru $1 (mengubah data setiap organisasi sekali)"],
     [/^new file (.+)$/, "Berkas baru $1"],
     [/^new overlay (\S+) with (.+)$/, "Lapisan perusahaan baru $1 dengan $2"],
     [/^site dashboard \((.+)\)$/, "Dasbor situs ($1)"],
@@ -526,7 +527,19 @@
     return r;
   };
 
-  /** The change set's dry run as display lines [{kind: migration|file|affected|note, text}]. meta (optional) names models. */
+  /** One data patch of a preview (contract 0134 §5) as a sentence: what its dry run would change here, or why it failed. */
+  RA.patchLine = function (x) {
+    var name = L(x.label) || (x.unit + "/" + x.name), parts = [];
+    if (x.error) return "Perbaikan data " + name + " gagal di uji coba: " + x.error;
+    if (x.ran === false) return "Perbaikan data " + name + " dijalankan saat diterapkan";
+    if (x.created) parts.push(x.created + " dibuat");
+    if (x.updated) parts.push(x.updated + " diubah");
+    if (x.deleted) parts.push(x.deleted + " dihapus");
+    return "Perbaikan data " + name + ": " + (parts.length ? parts.join(", ") : "tidak ada data yang berubah") +
+      (x.idempotent === false ? " (kalau dijalankan lagi masih mengubah data)" : "");
+  };
+
+  /** The change set's dry run as display lines [{kind: migration|file|affected|patch|note, text}]. meta (optional) names models. */
   RA.dryRunLines = function (cs, meta) {
     var p = cs && cs.preview, out = [];
     if (!p) return out;
@@ -539,6 +552,7 @@
       var n = p.affected[m];
       if (n > 0) out.push({ kind: "affected", text: n + " data " + (L((models[m] || {}).label) || m) + " terdampak" });
     });
+    (p.patches || []).forEach(function (x) { out.push({ kind: "patch", text: RA.patchLine(x) }); });
     (p.notes || []).forEach(function (t) { out.push({ kind: "note", text: t }); });
     if (p.reversible === false) out.push({ kind: "note", text: "Tidak bisa dibatalkan otomatis" });
     return out;
@@ -838,7 +852,7 @@
     var mayDecide = !!p.caps.approve && (cs.risk !== "high" || !!p.caps.approveHigh);
     var canApprove = mayDecide && cs.status === "previewed", canApply = mayDecide && cs.status === "approved";
     function group(kind) { return lines.filter(function (l) { return l.kind === kind; }); }
-    var mig = group("migration"), files = group("file"), aff = group("affected"), notes = group("note");
+    var mig = group("migration"), files = group("file"), aff = group("affected"), patches = group("patch"), notes = group("note");
     var body = h(React.Fragment, null,
       h("p", { className: "ap-ubah-card-cs" }, h("b", null, cs.title || cs.id), " ", h(R.Lozenge, { tone: invalid ? "bad" : TONE[cs.risk] }, invalid ? "Belum valid" : RA.riskLabel(cs.risk)),
         cs.source === "ai" ? h(React.Fragment, null, " ", h(R.Lozenge, { tone: "new" }, "Dari Zafdoz")) : null),
@@ -848,7 +862,7 @@
       })) : null,
       reasons.length ? h("ul", { className: "ap-ubah-reasons" }, reasons.map(function (r, i) { return h("li", { key: i }, RA.riskReasonText(r)); })) : null,
       mig.length ? h("pre", { className: "ap-ubah-sql" }, h("code", null, mig.map(function (l) { return l.text; }).join("\n"))) : null,
-      files.length || aff.length || notes.length ? h("ul", { className: "ap-ubah-dry" }, files.concat(aff, notes).map(function (l, i) { return h("li", { key: i, className: "k-" + l.kind }, l.text); })) : null,
+      files.length || aff.length || patches.length || notes.length ? h("ul", { className: "ap-ubah-dry" }, files.concat(aff, patches, notes).map(function (l, i) { return h("li", { key: i, className: "k-" + l.kind }, l.text); })) : null,
       !canApprove && !invalid && cs.status === "previewed" ? h("p", { className: "ap-muted" }, cs.risk === "high" ? "Perubahan berisiko tinggi hanya bisa disetujui pemilik usaha." : "Menunggu persetujuan orang yang berwenang.") : null);
     var acts = [];
     if (!invalid && OPEN[cs.status]) acts.push(h(R.Button, { key: "p", icon: "eye", disabled: !!busy, onClick: function () { p.onPreview(cs); } }, "Pratinjau"));

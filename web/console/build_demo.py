@@ -738,14 +738,25 @@ def build_packages():
         "dormant": [{"level": "warn", "file": "custom/campaign.rk", "pos": "1:8", "path": "model", "code": "detached_model",
                      "message": "campaign dilepas bersama paket campaigns; overlay ini disimpan dan tidak dimuat"}],
         "rows": {}, "risks": ["high: changes installed packages"],
+        # preview.patches of the same change set (contract 0134 §5): the data patch 2.0.0 ships, rehearsed in this org
+        "patches": [{"org": "kopi-senja", "unit": "pipeline", "name": "isi_tim", "since": "2.0.0", "label": {"id": "Isi tim deal lama dari pemiliknya"},
+                     "file": "modules/pipeline/patches/isi_tim.rk", "created": 0, "updated": 6, "deleted": 0,
+                     "steps": ["1: find_all deal", "2: for_each 6 item(s)", "2.1: update deal DEAL-00001"], "ran": True, "idempotent": True}],
     }
+    # GET /api/v1/patches (contract 0134 §6): the installed units' data patches and this org's record
+    patches = [{"unit": "parties", "name": "pisah_nama", "since": "1.2.0", "label": {"id": "Pisahkan nama depan dan belakang"},
+                "file": "modules/parties/patches/pisah_nama.rk", "applied_at": iso(NOW - dt.timedelta(days=12)), "baseline": False, "created": 0, "updated": 41, "deleted": 0},
+               {"unit": "pipeline", "name": "isi_sumber", "since": "1.0.0", "label": {"id": "Isi sumber deal lama"},
+                "file": "modules/pipeline/patches/isi_sumber.rk", "applied_at": iso(NOW - dt.timedelta(days=40)), "baseline": True, "created": 0, "updated": 0, "deleted": 0},
+               {"unit": "reports", "name": "ringkas_periode", "since": "0.4.0", "label": {"id": "Ringkas periode laporan lama"},
+                "file": "modules/reports/patches/ringkas_periode.rk", "applied_at": None, "baseline": False, "created": 0, "updated": 0, "deleted": 0}]
     rows = {"campaign": [{"name": "CMP-%05d" % i, "title": "Promo Lebaran %d" % i, "status": "selesai", "budget": 1500000 + i * 25000} for i in range(1, 9)],
             "campaign_member": [{"name": "CMM-%05d" % i, "campaign": "CMP-00001", "email": "pelanggan%d@contoh.id" % i} for i in range(1, 9)]}
     modules = [{"name": "pipeline", "kind": "module", "title": {"id": "Pipeline penjualan"}, "summary": {"id": "Tahap deal, target dan prakiraan"}, "category": "sales", "icon": "store",
                 "version": "1.0.0", "installed": True, "installed_by": ["config"], "requires": ["parties"], "required_by": [], "models": [], "in_plan": True, "plan": "", "source": "index"},
                {"name": "parties", "kind": "module", "title": {"id": "Pelanggan dan pemasok"}, "summary": {"id": "Data mitra bisnis"}, "category": "sales", "icon": "building",
                 "version": "1.2.0", "installed": True, "installed_by": ["pipeline"], "requires": [], "required_by": ["pipeline"], "models": [], "in_plan": True, "plan": "", "source": "bundled"}]
-    return {"status": status_, "upgrade": upgrade, "rows": rows, "catalogue_modules": modules}
+    return {"status": status_, "upgrade": upgrade, "rows": rows, "patches": patches, "catalogue_modules": modules}
 
 
 packages = build_packages()

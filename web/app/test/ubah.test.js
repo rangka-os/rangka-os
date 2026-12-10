@@ -266,6 +266,24 @@ test("dryRunLines lists migrations, files, affected records and notes", () => {
     { kind: "note", text: "Tidak bisa dibatalkan otomatis" },
   ]);
   assert.deepStrictEqual(RA.dryRunLines({}), []);
+  // data patches (contract 0134 §5): after the affected records, before the notes
+  const withPatches = { preview: { files: [], affected: {}, reversible: true, notes: ["n"], patches: [
+    { unit: "contacts", name: "pisah_nama", label: { id: "Pisahkan nama" }, created: 0, updated: 6, deleted: 1, ran: true, idempotent: true },
+    { unit: "contacts", name: "kosong", created: 0, updated: 0, deleted: 0, ran: true, idempotent: true },
+    { unit: "contacts", name: "berulang", created: 2, updated: 0, deleted: 0, ran: true, idempotent: false },
+    { unit: "contacts", name: "rusak", error: "step 2 update contact KTK-0001: nama wajib diisi" },
+    { unit: "contacts", name: "nanti", ran: false },
+  ] } };
+  assert.deepStrictEqual(RA.dryRunLines(withPatches), [
+    { kind: "patch", text: "Perbaikan data Pisahkan nama: 6 diubah, 1 dihapus" },
+    { kind: "patch", text: "Perbaikan data contacts/kosong: tidak ada data yang berubah" },
+    { kind: "patch", text: "Perbaikan data contacts/berulang: 2 dibuat (kalau dijalankan lagi masih mengubah data)" },
+    { kind: "patch", text: "Perbaikan data contacts/rusak gagal di uji coba: step 2 update contact KTK-0001: nama wajib diisi" },
+    { kind: "patch", text: "Perbaikan data contacts/nanti dijalankan saat diterapkan" },
+    { kind: "note", text: "n" },
+  ]);
+  assert.strictEqual(RA.riskReasonText("new data patch modules/contacts/patches/pisah_nama.rk (changes the records of every organisation once)"),
+    "Perbaikan data baru modules/contacts/patches/pisah_nama.rk (mengubah data setiap organisasi sekali)");
   assert.deepStrictEqual(RA.dryRunLines({ preview: { files: [], migrations: null, affected: { lead: 3 }, reversible: true } }), [{ kind: "affected", text: "3 data lead terdampak" }]);
 });
 

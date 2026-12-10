@@ -402,10 +402,12 @@
       var after = "lock: 1\nunits:\n" + d.units.map(function (u) { return "  " + u.name + ": {version: " + (u.to || u.from) + ", source: " + (u.source || "index") + "}\n"; }).join("");
       var before = "lock: 1\nunits:\n" + d.units.map(function (u) { return u.from ? "  " + u.name + ": {version: " + u.from + ", source: " + (u.source || "index") + "}\n" : ""; }).join("");
       var errors = d.conflicts.map(function (x) { return clone(x); });
+      var patches = d.patches; // preview.patches beside preview.packages (contract 0134 §5)
+      delete d.patches;
       var cs = { id: id, title: title, reason: source === "package-purge" ? "Menghapus permanen data paket yang sudah dilepas" : "Dari layar Paket", author: { kind: "user", id: who }, org: null,
         ops: [{ op: "replace", path: "rangka.lock", content: after }], layers: [5], risk: "high", status: valid ? "previewed" : "invalid", created_at: at, updated_at: at, source: source,
         validation: { errors: errors, warnings: d.changed.concat(d.dormant) },
-        preview: { migrations: d.steps.map(function (x) { return x.sql; }), affected: d.rows, reversible: source !== "package-purge", notes: [], files: [{ path: "rangka.lock", before: before, after: after, parsed_before: null, parsed_after: null }], packages: d },
+        preview: { migrations: d.steps.map(function (x) { return x.sql; }), affected: d.rows, reversible: source !== "package-purge", notes: [], files: [{ path: "rangka.lock", before: before, after: after, parsed_before: null, parsed_after: null }], packages: d, patches: patches },
         history: [{ status: "proposed", at: at, by: who }, { status: valid ? "validated" : "invalid", at: at, by: "kernel" }].concat(valid ? [{ status: "previewed", at: at, by: "kernel" }] : []) };
       db.changesets.unshift(cs);
       audit(who, "changeset.proposed", cs.id, cs.title + " · proposed", cs.org);
@@ -928,6 +930,10 @@
         st.index.request_only = requestOnly(); st.index.offline = st.index.offline || requestOnly();
         return reply(st);
       },
+      /** GET /api/v1/patches in demo mode: the installed units' data patches and this org's record (contract 0134 §6). */
+      patches: function () {
+        return reply({ patches: clone((db.packages || {}).patches || []) });
+      },
       packagesRefresh: function () {
         if (requestOnly()) return fail(409, "package_fetch_unavailable", "Kernel ini hanya menerima usulan (request-only): indeks paket tidak diambil dari jaringan");
         var ix = db.packages.status.index; ix.serial += 1; ix.refreshed_at = nowIso();
@@ -1140,6 +1146,8 @@
       /** POST /api/v1/packages/plan {install|upgrade|uninstall: [names], to?} → the change set, validated and previewed with preview.packages.
        *  Install mixed with uninstall is 422. */
       packagesPlan: pick(function (body) { return post("/api/v1/packages/plan", body); }, function (body) { return demo.packagesPlan(body); }),
+      /** GET /api/v1/patches → {patches: [{unit, name, since, label, file, applied_at, baseline, created, updated, deleted}]} (contract 0134 §6). */
+      patches: pick(function () { return get("/api/v1/patches"); }, function () { return demo.patches(); }),
       /** POST /api/v1/packages/refresh → {serial, refreshed_at}. 409 package_fetch_unavailable on a request-only kernel. */
       packagesRefresh: pick(function () { return post("/api/v1/packages/refresh"); }, function () { return demo.packagesRefresh(); }),
       /** POST /api/v1/packages/purge {name, confirm} → the purge change set (owner only). Apply stays with the operator: 409 purge_needs_operator. */

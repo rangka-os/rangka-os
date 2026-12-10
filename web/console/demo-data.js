@@ -8282,6 +8282,28 @@ window.RANGKA_CONSOLE_DEMO = {
    "rows": {},
    "risks": [
     "high: changes installed packages"
+   ],
+   "patches": [
+    {
+     "org": "kopi-senja",
+     "unit": "pipeline",
+     "name": "isi_tim",
+     "since": "2.0.0",
+     "label": {
+      "id": "Isi tim deal lama dari pemiliknya"
+     },
+     "file": "modules/pipeline/patches/isi_tim.rk",
+     "created": 0,
+     "updated": 6,
+     "deleted": 0,
+     "steps": [
+      "1: find_all deal",
+      "2: for_each 6 item(s)",
+      "2.1: update deal DEAL-00001"
+     ],
+     "ran": true,
+     "idempotent": true
+    }
    ]
   },
   "rows": {
@@ -8377,7 +8399,51 @@ window.RANGKA_CONSOLE_DEMO = {
      "email": "pelanggan8@contoh.id"
     }
    ]
-  }
+  },
+  "patches": [
+   {
+    "unit": "parties",
+    "name": "pisah_nama",
+    "since": "1.2.0",
+    "label": {
+     "id": "Pisahkan nama depan dan belakang"
+    },
+    "file": "modules/parties/patches/pisah_nama.rk",
+    "applied_at": "2026-10-18T02:12:00Z",
+    "baseline": false,
+    "created": 0,
+    "updated": 41,
+    "deleted": 0
+   },
+   {
+    "unit": "pipeline",
+    "name": "isi_sumber",
+    "since": "1.0.0",
+    "label": {
+     "id": "Isi sumber deal lama"
+    },
+    "file": "modules/pipeline/patches/isi_sumber.rk",
+    "applied_at": "2026-09-20T02:12:00Z",
+    "baseline": true,
+    "created": 0,
+    "updated": 0,
+    "deleted": 0
+   },
+   {
+    "unit": "reports",
+    "name": "ringkas_periode",
+    "since": "0.4.0",
+    "label": {
+     "id": "Ringkas periode laporan lama"
+    },
+    "file": "modules/reports/patches/ringkas_periode.rk",
+    "applied_at": null,
+    "baseline": false,
+    "created": 0,
+    "updated": 0,
+    "deleted": 0
+   }
+  ]
  },
  "base_tokens": {
   "light": {

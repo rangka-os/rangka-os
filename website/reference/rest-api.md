@@ -1034,7 +1034,7 @@ of a person who now must use it (opened before the upgrade, before a promotion, 
 | POST | `/auth/two-factor/verify` | `{code}`: a 6-digit code or a recovery code → `200 {user, recovery_left?}` and a new full session. `401 two_factor_invalid` (the 5th ends the pending session), `401 two_factor_expired`, `429 too_many_attempts`, `503 two_factor_key_missing` (a sealed secret and no or another `RANGKA_MASTER_KEY`). A code works once |
 | POST | `/auth/two-factor/enrol` | `{password?, enrol_code?, email_code?}` → `{secret, uri, qr}` (base32, `otpauth://` URI, PNG data URI). The password only from a full session. From a pending session: the enrolment code an owner or the operator handed over after a reset, owed until an enrolment is confirmed (`403 enrol_code_required`, `422 enrol_code_invalid`, `403 enrol_code_expired` after 72 hours until a new reset), else, when the kernel mails (SMTP), a mailed code (`202 {step: "email_code", to}`, then `{email_code}`; `422 email_code_invalid`; `502 mail_unavailable`; at most 3 mails per account per hour, then `429`), else, for a session held because it never passed the second step, the current password (`403 password_required`, `401 bad_login`). `403 two_factor_off`, `409 two_factor_enabled`, `401 bad_login` |
 | POST | `/auth/two-factor/confirm` | `{code}` → `{recovery_codes}` (10, shown once); from a pending session also `{user}` and a full session. `422 two_factor_invalid`. Every confirmation sends the notice `kernel.auth.two_factor_enabled` to the person, and to the other owners when the person is an owner, with the time and the address |
-| GET | `/api/v1/me/security` | `{two_factor: {mode, available, enabled, required, confirmed_at, recovery_left}, password: {min_length, can_change, breached_check}}` |
+| GET | `/api/v1/me/security` | `{two_factor: {mode, available, enabled, required, confirmed_at, recovery_left, passkey}, password: {min_length, can_change, breached_check}, passkeys: {on, available, rp_id}}` |
 | DELETE | `/api/v1/me/two-factor` | `{code}` → `204`; `403 two_factor_required` when the person must use it |
 | POST | `/api/v1/me/two-factor/recovery-codes` | `{code}` → `{recovery_codes}`; the old codes stop working |
 | DELETE | `/api/v1/members/{user_id}/two-factor` | An owner resets a member (not themselves) → `200 {enrol_code, expires_in}` (the one-time code the member needs to enrol again, 72 hours; hand it over yourself), ends the member's sessions, revokes their `rk_known`, audited `auth.two_factor_reset`, notice `kernel.auth.two_factor_reset` to the member. `403 two_factor_reset_elsewhere` when the account belongs to an organisation where the caller is not an owner |
@@ -1042,6 +1042,37 @@ of a person who now must use it (opened before the upgrade, before a promotion, 
 `GET /api/v1/orgs/{id}/members` and `GET /api/v1/team` report `two_factor` (a confirmed enrolment) and `locked`;
 `/system/status` `capabilities.auth` adds `two_factor`, `two_factor_roles`, `password_min_length` and
 `breached_passwords: {online, list}`.
+
+### Passkeys
+
+[Contract 0127](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0127-passkeys.md). WebAuthn with the
+kernel as relying party: its id is the host of `auth.issuer`, its origin the issuer's (plus the exact origins of
+`RANGKA_PASSKEY_ORIGINS` on that host or below it; any `localhost` port when the issuer is `localhost`). `system.rk`
+`auth.passkeys` (default `true`) turns them on; an issuer that is an IP address cannot be a relying party, and every
+ceremony then answers `409 passkeys_unavailable`. Each ceremony is two calls: the first answers `{challenge_id,
+options: {publicKey}}` for `navigator.credentials`, the second takes `{challenge_id, credential}` (the
+`PublicKeyCredential` as WebAuthn JSON). A challenge lasts 5 minutes and is used once (`409 passkey_expired`); a
+ceremony begun from another origin, or without an `Origin` header, is `403 passkey_origin`. Attestation is `none`; the
+sign counter must move forward unless the authenticator keeps none (`401 passkey_cloned` when it went back).
+
+A passkey is a second factor: a password sign-in of a person with one answers `{"step": "two_factor", "methods":
+["totp", "recovery", "passkey"]}` (the methods the account has), the same `methods` ride on `401
+two_factor_required`, and a person who must use two-factor is covered by a TOTP enrolment or a passkey.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/auth/passkey/sign-in/options` | A sign-in without a password begins: no account named, user verification required |
+| POST | `/auth/passkey/sign-in` | `{challenge_id, credential, org?}` → `200 {user}` and a full session (`method: passkey`, counts as two-factor), as `POST /auth/login`. `401 passkey_invalid`, `401 passkey_cloned`, `403 ip_not_allowed`, `403 password_disabled` (an organisation that requires SSO, for a member who is not an owner), `429 too_many_attempts` (failures count on the address only). `auth.password` does not apply |
+| POST | `/auth/two-factor/passkey/options` | The pending session's second step with a passkey (user verification preferred). `401 two_factor_expired`, `409 no_passkeys` |
+| POST | `/auth/two-factor/passkey` | `{challenge_id, credential}` → `200 {user}` and a new full session. A refused passkey counts like a wrong code (the 5th ends the pending session) |
+| POST | `/auth/passkey/register/options` | From a full browser session `{password}` (an account without one: a sign-in in the last 15 minutes, else `403 recent_sign_in_required`; `403 password_required`, `401 bad_login`); from the pending enrolment the proof of `/auth/two-factor/enrol` (`enrol_code`, `email_code`, `202 {step: "email_code", to}`). `409 passkey_limit` (20 per account) |
+| POST | `/auth/passkey/register` | `{challenge_id, credential, name}` → `{passkey: {id, name, created_at, synced}}`; from the pending enrolment also `{user}` and a full session. `422 passkey_invalid` (user not verified, wrong origin or relying party), `409 passkey_exists`. Notice `kernel.auth.passkey_added` to the person, and to the other owners when the person is an owner |
+| GET | `/api/v1/me/passkeys` | `{available, max, passkeys: [{id, name, created_at, last_used_at, synced}]}` |
+| DELETE | `/api/v1/me/passkeys/{id}` | `{password}` → `204`; ends the sessions the passkey opened. `403 two_factor_required` for the last second factor of a person who must use one, `404 not_found` |
+
+`GET /auth/providers` adds `passkeys` and `passkey_rp_id`; `GET /api/v1/me/security` adds `two_factor.passkey` and
+`passkeys: {on, available, rp_id}`; the members lists report `two_factor` true for an account with a passkey;
+`/system/status` `capabilities.auth.passkeys`. The owner's two-factor reset removes the member's passkeys too.
 
 ## Browsers and CORS
 

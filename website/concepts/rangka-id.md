@@ -52,5 +52,11 @@ anywhere else, for sessions, API tokens and MCP alike, and an owner locked out b
 another owner or by the operator with `rangka ip-allowlist clear`
 ([contract 0114](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0114-sessions-and-ip-allowlist.md)).
 
-Not built yet: passkeys, OIDC refresh tokens, SAML single logout, and per-domain upstream routing (`config.rk sso` is in
+Passkeys sign a person in with the fingerprint, face or screen PIN of their phone or laptop, without a password, and
+count as the second factor: after a password, "Pakai passkey" answers the second step, and an owner who must use
+two-factor can enrol with a passkey instead of an authenticator app. Passkeys are added and removed in Pengaturan →
+Keamanan; the relying party is the host of `auth.issuer`, so a kernel whose issuer is an IP address offers none
+([contract 0127](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0127-passkeys.md)).
+
+Not built yet: OIDC refresh tokens, SAML single logout, and per-domain upstream routing (`config.rk sso` is in
 the schema but the kernel does not act on it yet; per-organisation SSO lives in the Console, contract 0096).

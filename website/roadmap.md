@@ -14,7 +14,7 @@ Pre-releases `v0.5.0-alpha.*` are on GitHub Releases and npm (`next` tag). Not r
 | Model permissions in REST, MCP, SSE, print and attachments; multi-org with row scope per outlet and Postgres RLS | Done |
 | Attachments (local files), print formats (HTML, PDF through headless Chromium), spreadsheet imports | Done |
 | Backup and restore (`rangka backup`, `rangka restore`); backup before migrations in production mode | Done (scheduled backups in `system.rk`: not yet) |
-| Rangka ID: passwords, sessions, API tokens, OIDC provider, org switching | Done (passkeys, two-factor, sign-in through another identity provider: not yet) |
+| Rangka ID: passwords, sessions, API tokens, OIDC provider, org switching | Done, with passkeys (0127), two-factor (0100) and sign-in through another identity provider (0042, 0096) |
 | Change sets with risk, approval, preview, live preview, apply, revert; MCP | Done |
 | Dashboards (number, bar, line, donut, funnel, list), process canvas | Done |
 | Work screens for staff (0030): entry screens, offline outbox with idempotency keys, the POS counter (cart, hold, split tender, sessions, receipt; `/compute`, 0034, stock per outlet 0039) | v0 (queue, geo, clock, roll, scan, handover, route: not yet) |
@@ -33,4 +33,4 @@ Pre-releases `v0.5.0-alpha.*` are on GitHub Releases and npm (`next` tag). Not r
 4. Relations: related lists and trees (`on_delete` and many-to-many shipped: contracts 0106, 0115).
 5. Edge agent for outlet devices and offline sync (contracts 0003, 0006).
 6. Rangka AI on a real model; Rangka Cloud onboarding.
-7. Passkeys, two-factor, single sign-on with Omilo; scheduled backups.
+7. Single sign-on with Omilo; scheduled backups.

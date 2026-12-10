@@ -217,6 +217,7 @@
     var htmlBase = useRef(null);                                        // the HTML as it was when HTML mode opened
     var handEdited = useRef(false);                                     // the file was opened as hand-edited HTML
     var titleRef = useRef(null);
+    var aks = useState(false), ask = aks[0], setAsk = aks[1];          // asking before blocks replace hand-edited HTML
     var ms = useState("design"), mode = ms[0], setMode = ms[1];
     var ts = useState(""), template = ts[0], setTemplate = ts[1];
     var ps = useState("A4"), paper = ps[0], setPaper = ps[1];
@@ -320,10 +321,9 @@
       setAnnounce(title(b) + " dihapus");
       if (next.length) focusAfter.current = to;
     }
-    function toDesign() {
-      if (handEdited.current || template !== htmlBase.current) {
-        if (!global.confirm("Kembali ke desain akan mengganti HTML yang diubah manual. Lanjutkan?")) return;
-      }
+    function toDesign(confirmed) {
+      if (!confirmed && (handEdited.current || template !== htmlBase.current)) { setAsk(true); return; }
+      setAsk(false);
       handEdited.current = false;
       setDesign(stored.current || RA.pdDefaultDesign(meta, model));
       setMode("design");
@@ -426,7 +426,7 @@
 
     var name = fmt === NEW ? RA.pdName(label, taken) : fmt;
     return h("div", { className: "ap-pd", role: "dialog", "aria-modal": "true", "aria-labelledby": "ap-pd-t",
-        onKeyDown: function (e) { if (e.key === "Escape" && !busy) { e.stopPropagation(); p.onClose(); } } },
+        onKeyDown: function (e) { if (e.key === "Escape" && !busy && !ask) { e.stopPropagation(); p.onClose(); } } },
       h("header", { className: "ap-pd-head" },
         h("h2", { id: "ap-pd-t", tabIndex: -1, ref: titleRef }, "Desain cetakan · " + (L(mm.label) || model)),
         h("div", { className: "ap-pd-headf" },
@@ -436,14 +436,17 @@
             hint: fmt === NEW ? "Berkas: print/" + name + ".html" : info && !info.site ? "Disimpan sebagai salinan perusahaan; format app tetap utuh" : undefined }),
           h(R.NativeSelect, { id: "ap-pd-paper", label: "Kertas", value: paper, options: RA.pdPapers, onChange: function (e) { setPaper(e.target.value); } }),
           h("div", { className: "ap-pd-mode", role: "group", "aria-label": "Cara mengubah" },
-            h("button", { type: "button", "aria-pressed": mode === "design" ? "true" : "false", onClick: function () { if (mode !== "design") toDesign(); } }, "Desain"),
+            h("button", { type: "button", "aria-pressed": mode === "design" ? "true" : "false", onClick: function () { if (mode !== "design") toDesign(false); } }, "Desain"),
             h("button", { type: "button", "aria-pressed": mode === "html" ? "true" : "false", onClick: function () { if (mode !== "html") toHTML(); } }, "HTML"))),
         h("div", { className: "ap-pd-acts" },
           h(R.Button, { variant: "quiet", onClick: p.onClose, disabled: busy }, "Batal"),
           h(R.Button, { variant: "primary", icon: "check", loading: busy, disabled: busy || loading, onClick: save }, "Simpan"))),
       err ? h(R.Alert, { tone: "bad", title: err }) : null,
       h("span", { className: "rk-sr", role: "status", "aria-live": "polite" }, announce),
-      loading ? h(R.Spinner, { label: "Memuat format" }) : h("div", { className: "ap-pd-body" }, palette, canvas, side));
+      loading ? h(R.Spinner, { label: "Memuat format" }) : h("div", { className: "ap-pd-body" }, palette, canvas, side),
+      ask ? h(R.Dialog, { title: "Ganti HTML dengan desain?", variant: "confirm", confirmLabel: "Ganti dengan desain", cancelLabel: "Tetap di HTML",
+        onConfirm: function () { toDesign(true); }, onClose: function () { setAsk(false); } },
+        h("p", null, "HTML yang diubah manual akan diganti oleh desain blok. Perubahan baru tersimpan setelah kamu menekan Simpan.")) : null);
   };
 
   /** The selected block's settings. */

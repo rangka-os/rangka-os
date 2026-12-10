@@ -6339,6 +6339,18 @@ def test_ubah_print_designer(page, ctx):
     dlg.get_by_role("button", name="Teks", exact=True).click()
     dlg.get_by_label("Teks", exact=True).fill("<script>alert(1)</script> Halo cetak")
     page.wait_for_function("() => (document.querySelector(\"iframe[title='Pratinjau cetak']\").getAttribute('srcdoc') || '').includes('&lt;script&gt;alert(1)&lt;/script&gt; Halo cetak')", timeout=15000)
+    # HTML stays editable: the generated template opens as text; going back to blocks asks before dropping the edit
+    dlg.get_by_role("button", name="HTML", exact=True).click()
+    code = dlg.get_by_label("HTML (Go template)")
+    assert code.input_value().startswith("{{/* rangka:design 1\n"), code.input_value()[:80]
+    code.fill(code.input_value() + "<p>Catatan tangan</p>\n")
+    page.wait_for_function("() => (document.querySelector(\"iframe[title='Pratinjau cetak']\").getAttribute('srcdoc') || '').includes('Catatan tangan')", timeout=15000)
+    dlg.get_by_role("button", name="Desain", exact=True).click()
+    ask = page.get_by_role("alertdialog", name="Ganti HTML dengan desain?")
+    ask.wait_for(timeout=5000)
+    ask.get_by_role("button", name="Ganti dengan desain").click()
+    dlg.locator(".ap-pd-block-b").first.wait_for(timeout=5000)
+    assert dlg.locator(".ap-pd-block-b").count() == blocks.count() and "Teks" in dlg.inner_text(), "the design is back with the added text block"
     dlg.get_by_label("Nama format").fill("Kartu peluang")
     dlg.get_by_label("Kertas").select_option("58mm")
     page.wait_for_function("() => (document.querySelector(\"iframe[title='Pratinjau cetak']\").getAttribute('srcdoc') || '').includes('print-58mm')", timeout=15000)

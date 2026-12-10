@@ -391,7 +391,10 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 		TwoFactor:      func() any { return s.Engine.Reg().SystemConfig("auth.two_factor") },
 		TwoFactorRoles: func() []string { return meta.StrList(s.Engine.Reg().SystemConfig("auth.two_factor_roles")) },
 		PasswordMin:    func() int { return intCfg(s.Engine.Reg(), "auth.password_min_length", 0) },
-		Breach:         func() *auth.BreachCheck { return breachCheck(s.Engine.Reg(), cfg.SiteDir, cfg.Logf) }}
+		Breach:         func() *auth.BreachCheck { return breachCheck(s.Engine.Reg(), cfg.SiteDir, cfg.Logf) },
+		// contract 0127: auth.passkeys defaults to true, as the schema says
+		Passkeys:       func() bool { v, ok := s.Engine.Reg().SystemConfig("auth.passkeys").(bool); return !ok || v },
+		PasskeyOrigins: strings.FieldsFunc(os.Getenv("RANGKA_PASSKEY_ORIGINS"), func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' })}
 	s.Auth.Notify = func(ctx context.Context, n auth.Notice) { // contracts 0099 §5, 0100 §7
 		link := n.Link
 		if link == "" {
@@ -486,6 +489,9 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.Auth.ClientIP = s.API.ClientIP
 	if kek == nil && s.Auth.TwoFactorMode() != auth.TwoFactorOff {
 		cfg.Logf("auth: two-factor secrets are stored without encryption: set RANGKA_MASTER_KEY (run rangka keygen)")
+	}
+	if s.Auth.PasskeysOn() && !s.Auth.PasskeysAvailable() { // contract 0127 §1
+		cfg.Logf("auth: passkeys need auth.issuer with a host name, not an IP address (%s); passkeys are unavailable", s.Auth.Issuer)
 	}
 	if kek == nil && s.API.Secrets.Driver() == "db" {
 		cfg.Logf("secrets: driver db without RANGKA_MASTER_KEY; connector secrets cannot be set (run rangka keygen)")

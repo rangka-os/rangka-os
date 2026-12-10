@@ -79,7 +79,11 @@ func writeSignIn(w http.ResponseWriter, r *http.Request, a *auth.Service, res *a
 	a.NoteSession(r.Context(), res.Token, a.RequestIP(r), r.UserAgent())
 	if res.Step != "" {
 		http.SetCookie(w, a.SessionCookie(res.Token, int(auth.PendingTTL.Seconds())))
-		writeJSON(w, 200, map[string]any{"step": res.Step, "expires_in": int(auth.PendingTTL.Seconds())})
+		out := map[string]any{"step": res.Step, "expires_in": int(auth.PendingTTL.Seconds())}
+		if res.Methods != nil { // contract 0127 §3
+			out["methods"] = res.Methods
+		}
+		writeJSON(w, 200, out)
 		return
 	}
 	a.SetSignedIn(w, r, res)

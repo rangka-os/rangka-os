@@ -230,7 +230,11 @@ func (s *Server) authed(h func(w http.ResponseWriter, r *http.Request, c *caller
 		}
 		var ns *auth.ErrNeedsSecondStep
 		if errors.As(err, &ns) { // contract 0100 §4: the session now waits for its second step
-			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": map[string]any{"code": "two_factor_required", "message": ns.Error(), "step": ns.Step}})
+			e := map[string]any{"code": "two_factor_required", "message": ns.Error(), "step": ns.Step}
+			if ns.Methods != nil { // contract 0127 §3: what the second step can be answered with
+				e["methods"] = ns.Methods
+			}
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": e})
 			return
 		}
 		if err != nil && !errors.Is(err, auth.ErrUnauthenticated) {
@@ -506,6 +510,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/me/security", a(s.getSecurity))
 	mux.HandleFunc("DELETE /api/v1/me/two-factor", a(s.deleteMyTwoFactor))
 	mux.HandleFunc("POST /api/v1/me/two-factor/recovery-codes", a(s.renewRecoveryCodes))
+	// passkeys (contract 0127)
+	mux.HandleFunc("POST /auth/passkey/sign-in/options", s.passkeySignInOptions)
+	mux.HandleFunc("POST /auth/passkey/sign-in", s.passkeySignIn)
+	mux.HandleFunc("POST /auth/two-factor/passkey/options", s.passkeySecondStepOptions)
+	mux.HandleFunc("POST /auth/two-factor/passkey", s.passkeySecondStep)
+	mux.HandleFunc("POST /auth/passkey/register/options", s.passkeyRegisterOptions)
+	mux.HandleFunc("POST /auth/passkey/register", s.passkeyRegister)
+	mux.HandleFunc("GET /api/v1/me/passkeys", a(s.listMyPasskeys))
+	mux.HandleFunc("DELETE /api/v1/me/passkeys/{id}", a(s.deleteMyPasskey))
 	mux.HandleFunc("POST /api/v1/me/password", a(s.changePassword))
 	mux.HandleFunc("POST /api/v1/me/sign-out-everywhere", a(s.signOutEverywhere))
 	s.sessionRoutes(mux, a) // contract 0114

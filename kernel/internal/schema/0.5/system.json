@@ -393,7 +393,8 @@
         },
         "passkeys": {
           "type": "boolean",
-          "default": true
+          "default": true,
+          "description": "WebAuthn passkeys (contract 0127): sign-in without a password and a second factor for two_factor. The relying party is the host of issuer; an issuer that is an IP address offers none. false: no passkey ceremony runs; stored passkeys are kept and count for nothing."
         },
         "two_factor": {
           "enum": [

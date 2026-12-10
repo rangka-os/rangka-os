@@ -252,7 +252,8 @@ func (s *Server) getSecurity(w http.ResponseWriter, r *http.Request, c *caller) 
 		return
 	}
 	writeJSON(w, 200, map[string]any{"two_factor": tf, "password": map[string]any{"min_length": s.Auth.MinPasswordLength(), "can_change": hasPw, "breached_check": b},
-		"network": map[string]any{"restricted": restricted, "address": s.ClientIP(r)}}) // contract 0114 §6
+		"network":  map[string]any{"restricted": restricted, "address": s.ClientIP(r)}, // contract 0114 §6
+		"passkeys": s.passkeyState()})                                                  // contract 0127 §5
 }
 
 // DELETE /api/v1/me/two-factor {code}: turns two-factor off (403 two_factor_required when the person must use it).

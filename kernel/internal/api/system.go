@@ -124,7 +124,8 @@ func (s *Server) Status(ctx context.Context, org string) map[string]any {
 	}
 	caps["auth"] = map[string]any{"issuer": s.Auth.Issuer, "clients": clients, "dev_open": s.Auth.DevOpen, "two_factor": s.Auth.TwoFactorMode(),
 		"two_factor_roles": tfRoles, "password_min_length": s.Auth.MinPasswordLength(), "breached_passwords": breach,
-		"ip_allowlist": true, // contract 0114 §6: the feature, never an organisation's list
+		"ip_allowlist": true,                       // contract 0114 §6: the feature, never an organisation's list
+		"passkeys":     s.Auth.PasskeysAvailable(), // contract 0127 §8
 		// contract 0099 §3: requests arrived with forwarding headers while RANGKA_TRUSTED_PROXIES is empty
 		"untrusted_forwarding": s.proxies.untrusted.Load()}
 	apps := []any{}
@@ -408,7 +409,7 @@ func (s *Server) openSessions(ctx context.Context, rows [][]any) (map[int64]int,
 }
 
 // memberSecurity reads, for member rows whose first column is the user id and second the email, which accounts have
-// two-factor on (contract 0100 §8) and which are locked now (contract 0099 §3).
+// two-factor on (contract 0100 §8; a passkey counts, 0127 §8) and which are locked now (contract 0099 §3).
 func (s *Server) memberSecurity(ctx context.Context, rows [][]any) (map[int64]bool, map[string]bool, error) {
 	ids, emails := []int64{}, []string{}
 	for _, r := range rows {
@@ -418,6 +419,16 @@ func (s *Server) memberSecurity(ctx context.Context, rows [][]any) (map[int64]bo
 	tf, err := auth.EnabledUsers(ctx, s.DB, ids)
 	if err != nil {
 		return nil, nil, err
+	}
+	// a passkey is a second factor too while passkeys are available (contract 0127 §8)
+	if s.Auth.PasskeysAvailable() {
+		pk, err := auth.PasskeyUsers(ctx, s.DB, ids)
+		if err != nil {
+			return nil, nil, err
+		}
+		for id := range pk {
+			tf[id] = true
+		}
 	}
 	locked, err := auth.LockedEmails(ctx, s.DB, emails, s.Auth.Clock())
 	return tf, locked, err

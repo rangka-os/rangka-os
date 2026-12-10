@@ -216,3 +216,26 @@ the message preview. The page is the one `GET …/print?as=html` would serve for
   `test_ubah_print_designer` at 1280 and 400 px (sandboxed frame, Alt+↓ move announced and focused, an added text
   printed escaped, HTML mode and the confirmation back to blocks, 58 mm, Simpan applies a low-risk change set, the
   record prints with it, revert).
+
+## Beside waves 1-8
+
+Built beside the contracts merged before it:
+
+- **Field types (0111).** `password` is never printable (block, link path, column or image source). A `field` block
+  on a `heading` field prints a section title, `<h3>` with the field's label (or the block's `label`), and takes no
+  `format`; the designer offers heading fields as "(judul bagian)". `format: auto` prints a `barcode` field as its
+  image through the `barcode` or `qr` helper by the field's `symbology` (50 mm and 25 mm wide), `richtext` and
+  `markdown` through their helpers.
+- **Many-to-many fields (0115).** `format: auto` prints a `multilink` as the linked names, comma separated.
+- **Overlay overrides (0126).** A field block's default label is the `label` helper, so it prints the label an
+  overlay gave the field.
+- **Languages (0125).** The designer's own words go through `T()` with English entries, field labels show in the
+  person's language; what goes into the template (the default title, the format's label, the labels the kernel
+  prints) stays in the business's words, so a preview by a person who reads English prints what everyone prints.
+- **Access log (0123).** A preview of a sensitive model's record is the previewer's `access.view` with `what:
+  print_preview`, and no `record.print` (test).
+- **Data patches (0134).** A change set may carry a site print format and a module data patch together: its risk is
+  the patch's (high), both reasons are listed, the preview rehearses the patch and keeps the print template's text.
+- **App tests (0137).** A designed site format validates for `rangka test` as for `serve`; a hand edit that ranges
+  over a number is `template_error` and stops the run.
+

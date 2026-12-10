@@ -14,11 +14,15 @@
   var RA = global.RangkaApp = global.RangkaApp || {};
   var SCHEMA = "https://rangka-os.github.io/rangka-os/schema/0.5/print.json";
 
+  // L: the words that go into a print (the business's language, contract 0125 §7); UL: a label shown in the designer,
+  // in the person's language; T: the designer's own words in the person's language (contract 0125 §5)
   function L(v) {
     if (v == null) return "";
     if (typeof v === "object") return v.id || v.en || "";
     return String(v);
   }
+  function UL(v) { return RA.L ? RA.L(v) : L(v); }
+  function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); }
   function clone(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
 
   RA.pdPapers = [{ value: "A4", label: "A4" }, { value: "A5", label: "A5" }, { value: "80mm", label: "Struk 80 mm" }, { value: "58mm", label: "Struk 58 mm" }];
@@ -38,13 +42,17 @@
     { type: "divider", label: "Garis", icon: "minus" },
     { type: "spacer", label: "Jarak", icon: "updown" }
   ];
-  var PALETTE_LABEL = {};
-  RA.pdPalette.forEach(function (x) { PALETTE_LABEL[x.type] = x.label; });
+  /** The palette's words in the person's language. */
+  function paletteLabel(type) {
+    return { letterhead: T("Kop surat"), heading: T("Judul"), text: T("Teks"), field: T("Kolom"), table: T("Tabel"), image: T("Gambar"),
+      bank_accounts: T("Rekening bank"), signature: T("Tanda tangan"), divider: T("Garis"), spacer: T("Jarak") }[type] || "";
+  }
+  function paperLabel(v) { return { "80mm": T("Struk 80 mm"), "58mm": T("Struk 58 mm") }[v] || v; }
 
   /* Field types the kernel cannot print as a value (docprint unprintable) and the numeric ones. */
   var UNPRINTABLE = { table: 1, password: 1, heading: 1, json: 1, attach: 1, image: 1, signature: 1, geo: 1 };
   var NUMERIC = { currency: 1, int: 1, float: 1, percent: 1, rating: 1, money: 1 };
-  var SYSTEM = [{ name: "name", type: "data", label: "Nomor" }, { name: "created_at", type: "datetime", label: "Dibuat" }, { name: "modified_at", type: "datetime", label: "Diubah" }];
+  function systemFields() { return [{ name: "name", type: "data", label: T("Nomor") }, { name: "created_at", type: "datetime", label: T("Dibuat") }, { name: "modified_at", type: "datetime", label: T("Diubah") }]; }
 
   function modelOf(meta, name) { return ((meta && meta.models) || {})[name] || null; }
   function fieldsOf(meta, name) {
@@ -55,15 +63,19 @@
   function withSystem(fields) {
     var have = {};
     fields.forEach(function (f) { have[f.name] = 1; });
-    return SYSTEM.filter(function (s) { return !have[s.name]; }).concat(fields);
+    return systemFields().filter(function (s) { return !have[s.name]; }).concat(fields);
   }
-  function fieldLabel(f) { return L(f.label) || f.name; }
+  function fieldLabel(f) { return UL(f.label) || f.name; }
 
   /** Fields a field block may print: the model's printable fields (with the record number first), then, per link field,
    *  the linked model's fields as "<link>.<field>". → [{value, label, type}] */
-  RA.pdFieldChoices = function (meta, model) {
+  RA.pdFieldChoices = function (meta, model, values) {
     var out = [], own = withSystem(fieldsOf(meta, model));
-    own.forEach(function (f) { if (printable(f)) out.push({ value: f.name, label: fieldLabel(f), type: f.type }); });
+    own.forEach(function (f) {
+      if (printable(f)) out.push({ value: f.name, label: fieldLabel(f), type: f.type });
+      // a heading field (contract 0111) prints as a section title with its label; it has no value for an image
+      else if (f.type === "heading" && !values) out.push({ value: f.name, label: fieldLabel(f) + " (" + T("judul bagian") + ")", type: f.type });
+    });
     own.forEach(function (f) {
       if (f.type !== "link" || !f.to || !modelOf(meta, f.to)) return;
       fieldsOf(meta, f.to).forEach(function (g) {
@@ -85,18 +97,21 @@
     return fieldsOf(meta, t.of).filter(printable).map(function (f) { return { value: f.name, label: fieldLabel(f), type: f.type }; });
   };
 
-  var FORMAT_LABEL = { auto: "Otomatis", text: "Teks apa adanya", rupiah: "Rupiah", money: "Uang (mata uang dokumen)", number: "Angka",
-    date: "Tanggal (27 Okt 2026)", date_long: "Tanggal panjang (27 Oktober 2026)", terbilang: "Terbilang", upper: "HURUF BESAR",
-    option: "Nama pilihan", check: "Ya / Tidak" };
+  function formatLabel(v) {
+    return { auto: T("Otomatis"), text: T("Teks apa adanya"), rupiah: T("Rupiah"), money: T("Uang (mata uang dokumen)"), number: T("Angka"),
+      date: T("Tanggal (27 Okt 2026)"), date_long: T("Tanggal panjang (27 Oktober 2026)"), terbilang: T("Terbilang"), upper: T("HURUF BESAR"),
+      option: T("Nama pilihan"), check: T("Ya / Tidak") }[v];
+  }
   /** The formats a field of type t takes (docprint formatFits) → [{value, label}]. */
   RA.pdFormats = function (t) {
+    if (t === "heading") return [{ value: "auto", label: formatLabel("auto") }];
     var out = ["auto", "text", "upper"];
     if (NUMERIC[t]) out.push("rupiah", "number", "terbilang");
     if (t === "money" || t === "currency") out.push("money");
     if (t === "date" || t === "datetime") out.push("date", "date_long");
     if (t === "select") out.push("option");
     if (t === "check") out.push("check");
-    return out.map(function (v) { return { value: v, label: FORMAT_LABEL[v] }; });
+    return out.map(function (v) { return { value: v, label: formatLabel(v) }; });
   };
 
   /** A new block of type with sensible defaults for the model. */
@@ -105,7 +120,7 @@
       case "heading": return { type: "heading", text: L((modelOf(meta, model) || {}).label) || "Judul" };
       case "text": return { type: "text", text: "Teks baru" };
       case "field": {
-        var f = RA.pdFieldChoices(meta, model)[0];
+        var f = RA.pdFieldChoices(meta, model, true)[0];
         return { type: "field", field: f ? f.value : "name", span: 6 };
       }
       case "table": {
@@ -139,15 +154,15 @@
 
   /** A block's line on the canvas: "Kolom · Pelanggan", "Tabel · Barang (4 kolom)". */
   RA.pdBlockTitle = function (b, meta, model) {
-    var kind = PALETTE_LABEL[b.type] || b.type, what = "";
+    var kind = paletteLabel(b.type) || b.type, what = "";
     if (b.type === "heading" || b.type === "text") what = String(b.text || "").split("\n")[0].slice(0, 40);
     else if (b.type === "field") {
       var c = RA.pdFieldChoices(meta, model).filter(function (x) { return x.value === b.field; })[0];
       what = c ? c.label : b.field;
     } else if (b.type === "table") {
       var t = RA.pdTables(meta, model).filter(function (x) { return x.value === b.field; })[0];
-      what = (t ? t.label : b.field) + " (" + (b.columns || []).length + " kolom)";
-    } else if (b.type === "image") what = { logo: "logo kop surat", upload: "gambar unggahan", qr: "kode QR", barcode: "barcode" }[b.source] || "";
+      what = (t ? t.label : b.field) + " (" + T("{n} kolom", { n: (b.columns || []).length }) + ")";
+    } else if (b.type === "image") what = { logo: T("logo kop surat"), upload: T("gambar unggahan"), qr: T("kode QR"), barcode: T("barcode") }[b.source] || "";
     else if (b.type === "spacer") what = (b.height || 5) + " mm";
     return what ? kind + " · " + what : kind;
   };
@@ -196,9 +211,9 @@
   if (!React || !R || !global.document) return;
   var h = React.createElement, useState = React.useState, useEffect = React.useEffect, useRef = React.useRef;
 
-  function errText(e) { return RA.ubahError ? RA.ubahError(e) : (e && e.message) || "Permintaan gagal"; }
-  var SPANS = [12, 9, 8, 6, 4, 3].map(function (n) { return { value: String(n), label: n === 12 ? "Penuh" : n + "/12" }; });
-  var ALIGNS = [{ value: "left", label: "Kiri" }, { value: "center", label: "Tengah" }, { value: "right", label: "Kanan" }];
+  function errText(e) { return RA.ubahError ? RA.ubahError(e) : (e && e.message) || T("Permintaan gagal"); }
+  var SPANS = [12, 9, 8, 6, 4, 3].map(function (n) { return { value: String(n), label: n === 12 ? T("Penuh") : n + "/12" }; });
+  function aligns() { return [{ value: "left", label: T("Kiri") }, { value: "center", label: T("Tengah") }, { value: "right", label: T("Kanan") }]; }
   var NEW = "__baru";
 
   /** Ubah › Desain cetakan: p.model, p.meta, p.api, p.u, p.record (the open record, optional), p.onClose. */
@@ -298,18 +313,18 @@
       var b = blocks[from];
       setBlocks(RA.pdMove(blocks, from, to));
       setSel(to);
-      setAnnounce(title(b) + " dipindah ke posisi " + (to + 1) + " dari " + blocks.length);
+      setAnnounce(T("{block} dipindah ke posisi {at} dari {n}", { block: title(b), at: to + 1, n: blocks.length }));
       if (focus) focusAfter.current = to;
     }
     function add(type, at) {
       var b = RA.pdNewBlock(type, meta, model);
-      if (!b) { setAnnounce("Tabel ini tidak punya baris untuk dicetak"); return; }
+      if (!b) { setAnnounce(T("Tabel ini tidak punya baris untuk dicetak")); return; }
       var i = at == null ? (blocks.length ? Math.min(sel + 1, blocks.length) : 0) : at;
       var next = blocks.slice();
       next.splice(i, 0, b);
       setBlocks(next);
       setSel(i);
-      setAnnounce(title(b) + " ditambahkan di posisi " + (i + 1));
+      setAnnounce(T("{block} ditambahkan di posisi {at}", { block: title(b), at: i + 1 }));
     }
     function remove(i) {
       var b = blocks[i];
@@ -318,7 +333,7 @@
       setBlocks(next);
       var to = Math.max(0, Math.min(i, next.length - 1));
       setSel(to);
-      setAnnounce(title(b) + " dihapus");
+      setAnnounce(T("{block} dihapus", { block: title(b) }));
       if (next.length) focusAfter.current = to;
     }
     function toDesign(confirmed) {
@@ -339,7 +354,7 @@
     function save() {
       if (busy) return;
       setErr(null);
-      if (mode === "html" && !template.trim()) { setErr("Template masih kosong."); return; }
+      if (mode === "html" && !template.trim()) { setErr(T("Template masih kosong.")); return; }
       var name = fmt === NEW ? RA.pdName(label, taken) : fmt;
       setBusy(true);
       // the template of the design as it is now (the preview may still be waiting for its 400 ms)
@@ -356,15 +371,15 @@
 
     /* ---------------------------------------------------------------- the three columns */
     var palette = h("section", { className: "ap-pd-palette", "aria-labelledby": "ap-pd-palette-t" },
-      h("h3", { id: "ap-pd-palette-t" }, "Tambah"),
-      h("p", { className: "ap-muted" }, "Klik untuk menambah setelah blok terpilih, atau seret ke halaman."),
+      h("h3", { id: "ap-pd-palette-t" }, T("Tambah")),
+      h("p", { className: "ap-muted" }, T("Klik untuk menambah setelah blok terpilih, atau seret ke halaman.")),
       h("ul", null, RA.pdPalette.map(function (x) {
         var off = mode !== "design" || (x.type === "table" && !RA.pdTables(meta, model).length);
         return h("li", { key: x.type },
           h("button", { type: "button", className: "ap-pd-pal", disabled: off, draggable: !off,
             onDragStart: function (e) { try { e.dataTransfer.setData("text/plain", x.type); e.dataTransfer.effectAllowed = "copy"; } catch (z) { /* some browsers refuse */ } setDrag({ type: x.type }); },
             onDragEnd: function () { setDrag(null); setOver(null); },
-            onClick: function () { add(x.type); } }, h(R.Icon, { name: x.icon }), x.label));
+            onClick: function () { add(x.type); } }, h(R.Icon, { name: x.icon }), paletteLabel(x.type)));
       })));
 
     function onDrop(i) {
@@ -375,10 +390,10 @@
       else if (typeof d.from === "number") move(d.from, i >= blocks.length ? blocks.length - 1 : i, false);
     }
     var canvas = h("section", { className: "ap-pd-canvas", "aria-labelledby": "ap-pd-canvas-t" },
-      h("h3", { id: "ap-pd-canvas-t" }, "Halaman"),
-      mode !== "design" ? h(R.Alert, { tone: "info", title: info && info.design ? "HTML format ini diubah manual" : "Format ini ditulis sebagai HTML" },
-        "Ubah HTML di bawah, atau pilih Desain untuk menyusun ulang dengan blok. " + (info && info.design ? "Desain tersimpan akan dibuka lagi, dan perubahan HTML manual diganti." : "Desain baru akan mengganti HTML ini."))
-        : h("p", { className: "ap-muted", id: "ap-pd-keys" }, "Pilih blok lalu tekan Alt + panah atas/bawah untuk memindah, Delete untuk menghapus."),
+      h("h3", { id: "ap-pd-canvas-t" }, T("Halaman")),
+      mode !== "design" ? h(R.Alert, { tone: "info", title: info && info.design ? T("HTML format ini diubah manual") : T("Format ini ditulis sebagai HTML") },
+        T("Ubah HTML di bawah, atau pilih Desain untuk menyusun ulang dengan blok.") + " " + (info && info.design ? T("Desain tersimpan akan dibuka lagi, dan perubahan HTML manual diganti.") : T("Desain baru akan mengganti HTML ini.")))
+        : h("p", { className: "ap-muted", id: "ap-pd-keys" }, T("Pilih blok lalu tekan Alt + panah atas/bawah untuk memindah, Delete untuk menghapus.")),
       mode === "design" ? h("ol", { className: "ap-pd-blocks", "aria-describedby": "ap-pd-keys",
           onDragOver: function (e) { e.preventDefault(); },
           onDrop: function (e) { e.preventDefault(); onDrop(blocks.length); } },
@@ -399,28 +414,28 @@
                 } },
               h("span", { className: "ap-pd-handle", "aria-hidden": "true" }, h(R.Icon, { name: "drag" })),
               h("span", { className: "ap-pd-block-t" }, title(b)),
-              bad ? h("span", { className: "rk-sr" }, " (perlu diperbaiki)") : null));
+              bad ? h("span", { className: "rk-sr" }, " (" + T("perlu diperbaiki") + ")") : null));
         }),
-        !blocks.length ? h("li", { className: "ap-pd-empty" }, "Halaman kosong. Tambah blok dari daftar di kiri.") : null)
-        : h(R.Textarea, { id: "ap-pd-html", label: "HTML (Go template)", rows: 22, value: template, spellCheck: false, className: "ap-pd-code",
+        !blocks.length ? h("li", { className: "ap-pd-empty" }, T("Halaman kosong. Tambah blok dari daftar di kiri.")) : null)
+        : h(R.Textarea, { id: "ap-pd-html", label: T("HTML (Go template)"), rows: 22, value: template, spellCheck: false, className: "ap-pd-code",
           onChange: function (e) { setTemplate(e.target.value); } }));
 
     var props = mode === "design" && blocks[sel] ? h(BlockProps, { key: sel, b: blocks[sel], i: sel, n: blocks.length, meta: meta, model: model,
       onChange: function (c) { patchBlock(sel, c); }, onMove: function (to) { move(sel, to, true); }, onRemove: function () { remove(sel); }, setErr: setErr }) : null;
 
-    var pv = !preview ? h(R.Spinner, { label: "Memuat pratinjau" })
-      : preview.error ? h(R.Alert, { tone: "bad", title: "Pratinjau gagal" }, preview.error)
+    var pv = !preview ? h(R.Spinner, { label: T("Memuat pratinjau") })
+      : preview.error ? h(R.Alert, { tone: "bad", title: T("Pratinjau gagal") }, preview.error)
         : h(React.Fragment, null,
-          h("p", { className: "ap-muted" }, preview.sample ? "Contoh kosong: belum ada dokumen yang bisa kamu cetak." : "Dengan data " + preview.record),
+          h("p", { className: "ap-muted" }, preview.sample ? T("Contoh kosong: belum ada dokumen yang bisa kamu cetak.") : T("Dengan data {record}", { record: preview.record })),
           h("div", { className: "ap-pd-paper" },
-            h("iframe", { title: "Pratinjau cetak", sandbox: "", srcDoc: preview.html, className: "ap-pd-frame", style: { width: RA.pdPaperWidth[paper] || "210mm" } })));
+            h("iframe", { title: T("Pratinjau cetak"), sandbox: "", srcDoc: preview.html, className: "ap-pd-frame", style: { width: RA.pdPaperWidth[paper] || "210mm" } })));
 
-    var side = h("section", { className: "ap-pd-side", "aria-label": "Pengaturan dan pratinjau" },
-      props ? h("div", { className: "ap-pd-props" }, h("h3", null, "Blok terpilih"), props) : null,
+    var side = h("section", { className: "ap-pd-side", "aria-label": T("Pengaturan dan pratinjau") },
+      props ? h("div", { className: "ap-pd-props" }, h("h3", null, T("Blok terpilih")), props) : null,
       h("div", { className: "ap-pd-preview", "aria-live": "polite" },
-        h("h3", null, "Pratinjau"),
+        h("h3", null, T("Pratinjau")),
         h("form", { className: "ap-pd-record", onSubmit: function (e) { e.preventDefault(); setRecord(recordDraft.trim()); } },
-          h(R.Field, { id: "ap-pd-record", label: "Dokumen contoh", hint: "Nomor dokumen; kosongkan untuk dokumen terakhir", value: recordDraft,
+          h(R.Field, { id: "ap-pd-record", label: T("Dokumen contoh"), hint: T("Nomor dokumen; kosongkan untuk dokumen terakhir"), value: recordDraft,
             onChange: function (e) { setRecordDraft(e.target.value); }, onBlur: function () { setRecord(recordDraft.trim()); } })),
         pv));
 
@@ -428,25 +443,25 @@
     return h("div", { className: "ap-pd", role: "dialog", "aria-modal": "true", "aria-labelledby": "ap-pd-t",
         onKeyDown: function (e) { if (e.key === "Escape" && !busy && !ask) { e.stopPropagation(); p.onClose(); } } },
       h("header", { className: "ap-pd-head" },
-        h("h2", { id: "ap-pd-t", tabIndex: -1, ref: titleRef }, "Desain cetakan · " + (L(mm.label) || model)),
+        h("h2", { id: "ap-pd-t", tabIndex: -1, ref: titleRef }, T("Desain cetakan") + " · " + (UL(mm.label) || model)),
         h("div", { className: "ap-pd-headf" },
-          h(R.NativeSelect, { id: "ap-pd-format", label: "Format", value: fmt, onChange: function (e) { setFmt(e.target.value); },
-            options: formats.map(function (f) { return { value: f.name, label: L(f.label) || f.name }; }).concat([{ value: NEW, label: "Format baru…" }]) }),
-          h(R.Field, { id: "ap-pd-label", label: "Nama format", value: label, placeholder: L(mm.label) || "Format cetak", onChange: function (e) { setLabel(e.target.value); },
-            hint: fmt === NEW ? "Berkas: print/" + name + ".html" : info && !info.site ? "Disimpan sebagai salinan perusahaan; format app tetap utuh" : undefined }),
-          h(R.NativeSelect, { id: "ap-pd-paper", label: "Kertas", value: paper, options: RA.pdPapers, onChange: function (e) { setPaper(e.target.value); } }),
-          h("div", { className: "ap-pd-mode", role: "group", "aria-label": "Cara mengubah" },
-            h("button", { type: "button", "aria-pressed": mode === "design" ? "true" : "false", onClick: function () { if (mode !== "design") toDesign(false); } }, "Desain"),
+          h(R.NativeSelect, { id: "ap-pd-format", label: T("Format"), value: fmt, onChange: function (e) { setFmt(e.target.value); },
+            options: formats.map(function (f) { return { value: f.name, label: UL(f.label) || f.name }; }).concat([{ value: NEW, label: T("Format baru…") }]) }),
+          h(R.Field, { id: "ap-pd-label", label: T("Nama format"), value: label, placeholder: L(mm.label) || T("Format cetak"), onChange: function (e) { setLabel(e.target.value); },
+            hint: fmt === NEW ? T("Berkas: {file}", { file: "print/" + name + ".html" }) : info && !info.site ? T("Disimpan sebagai salinan perusahaan; format app tetap utuh") : undefined }),
+          h(R.NativeSelect, { id: "ap-pd-paper", label: T("Kertas"), value: paper, options: RA.pdPapers.map(function (x) { return { value: x.value, label: paperLabel(x.value) }; }), onChange: function (e) { setPaper(e.target.value); } }),
+          h("div", { className: "ap-pd-mode", role: "group", "aria-label": T("Cara mengubah") },
+            h("button", { type: "button", "aria-pressed": mode === "design" ? "true" : "false", onClick: function () { if (mode !== "design") toDesign(false); } }, T("Desain")),
             h("button", { type: "button", "aria-pressed": mode === "html" ? "true" : "false", onClick: function () { if (mode !== "html") toHTML(); } }, "HTML"))),
         h("div", { className: "ap-pd-acts" },
-          h(R.Button, { variant: "quiet", onClick: p.onClose, disabled: busy }, "Batal"),
-          h(R.Button, { variant: "primary", icon: "check", loading: busy, disabled: busy || loading, onClick: save }, "Simpan"))),
+          h(R.Button, { variant: "quiet", onClick: p.onClose, disabled: busy }, T("Batal")),
+          h(R.Button, { variant: "primary", icon: "check", loading: busy, disabled: busy || loading, onClick: save }, T("Simpan")))),
       err ? h(R.Alert, { tone: "bad", title: err }) : null,
       h("span", { className: "rk-sr", role: "status", "aria-live": "polite" }, announce),
-      loading ? h(R.Spinner, { label: "Memuat format" }) : h("div", { className: "ap-pd-body" }, palette, canvas, side),
-      ask ? h(R.Dialog, { title: "Ganti HTML dengan desain?", variant: "confirm", confirmLabel: "Ganti dengan desain", cancelLabel: "Tetap di HTML",
+      loading ? h(R.Spinner, { label: T("Memuat format") }) : h("div", { className: "ap-pd-body" }, palette, canvas, side),
+      ask ? h(R.Dialog, { title: T("Ganti HTML dengan desain?"), variant: "confirm", confirmLabel: T("Ganti dengan desain"), cancelLabel: T("Tetap di HTML"),
         onConfirm: function () { toDesign(true); }, onClose: function () { setAsk(false); } },
-        h("p", null, "HTML yang diubah manual akan diganti oleh desain blok. Perubahan baru tersimpan setelah kamu menekan Simpan.")) : null);
+        h("p", null, T("HTML yang diubah manual akan diganti oleh desain blok. Perubahan baru tersimpan setelah kamu menekan Simpan."))) : null);
   };
 
   /** The selected block's settings. */
@@ -455,65 +470,65 @@
     function set(k) { return function (e) { var c = {}; c[k] = e.target.value; p.onChange(c); }; }
     var out = [];
     if (b.type === "heading") {
-      out.push(h(R.Field, { key: "t", id: id + "text", label: "Teks", value: b.text || "", onChange: set("text") }));
-      out.push(h(R.NativeSelect, { key: "l", id: id + "level", label: "Ukuran", value: String(b.level || 1),
-        options: [{ value: "1", label: "Besar" }, { value: "2", label: "Sedang" }, { value: "3", label: "Kecil" }],
+      out.push(h(R.Field, { key: "t", id: id + "text", label: T("Teks"), value: b.text || "", onChange: set("text") }));
+      out.push(h(R.NativeSelect, { key: "l", id: id + "level", label: T("Ukuran"), value: String(b.level || 1),
+        options: [{ value: "1", label: T("Besar") }, { value: "2", label: T("Sedang") }, { value: "3", label: T("Kecil") }],
         onChange: function (e) { p.onChange({ level: e.target.value === "1" ? undefined : Number(e.target.value) }); } }));
     }
     if (b.type === "text") {
-      out.push(h(R.Textarea, { key: "t", id: id + "text", label: "Teks", rows: 4, value: b.text || "", onChange: set("text") }));
-      out.push(h(R.NativeSelect, { key: "s", id: id + "style", label: "Gaya", value: b.style || "normal",
-        options: [{ value: "normal", label: "Biasa" }, { value: "muted", label: "Redup" }, { value: "small", label: "Kecil" }, { value: "bold", label: "Tebal" }, { value: "large", label: "Besar" }],
+      out.push(h(R.Textarea, { key: "t", id: id + "text", label: T("Teks"), rows: 4, value: b.text || "", onChange: set("text") }));
+      out.push(h(R.NativeSelect, { key: "s", id: id + "style", label: T("Gaya"), value: b.style || "normal",
+        options: [{ value: "normal", label: T("Biasa") }, { value: "muted", label: T("Redup") }, { value: "small", label: T("Kecil") }, { value: "bold", label: T("Tebal") }, { value: "large", label: T("Besar") }],
         onChange: function (e) { p.onChange({ style: e.target.value === "normal" ? undefined : e.target.value }); } }));
     }
     if (b.type === "field") {
       var choices = RA.pdFieldChoices(meta, model), cur = choices.filter(function (c) { return c.value === b.field; })[0];
-      out.push(h(R.NativeSelect, { key: "f", id: id + "field", label: "Kolom", value: b.field, options: choices,
+      out.push(h(R.NativeSelect, { key: "f", id: id + "field", label: T("Kolom"), value: b.field, options: choices,
         onChange: function (e) { p.onChange({ field: e.target.value, format: undefined }); } }));
-      out.push(h(R.Checkbox, { key: "sl", id: id + "showlabel", label: "Tampilkan label", checked: b.label !== "",
+      out.push(h(R.Checkbox, { key: "sl", id: id + "showlabel", label: T("Tampilkan label"), checked: b.label !== "",
         onChange: function (e) { p.onChange({ label: e.target.checked ? undefined : "" }); } }));
-      if (b.label !== "") out.push(h(R.Field, { key: "lb", id: id + "label", label: "Label", value: b.label || "", placeholder: cur ? cur.label.split(" › ").pop() : "",
-        hint: "Kosongkan untuk memakai nama kolom", onChange: function (e) { p.onChange({ label: e.target.value || undefined }); } }));
-      out.push(h(R.NativeSelect, { key: "fm", id: id + "format", label: "Format", value: b.format || "auto", options: RA.pdFormats(cur && cur.type),
+      if (b.label !== "") out.push(h(R.Field, { key: "lb", id: id + "label", label: T("Label"), value: b.label || "", placeholder: cur ? cur.label.split(" › ").pop() : "",
+        hint: T("Kosongkan untuk memakai nama kolom"), onChange: function (e) { p.onChange({ label: e.target.value || undefined }); } }));
+      out.push(h(R.NativeSelect, { key: "fm", id: id + "format", label: T("Format"), value: b.format || "auto", options: RA.pdFormats(cur && cur.type),
         onChange: function (e) { p.onChange({ format: e.target.value === "auto" ? undefined : e.target.value }); } }));
     }
     if (b.type === "table") out.push(h(TableProps, { key: "tb", b: b, meta: meta, model: model, onChange: p.onChange }));
     if (b.type === "image") {
-      out.push(h(R.NativeSelect, { key: "s", id: id + "source", label: "Sumber", value: b.source,
-        options: [{ value: "logo", label: "Logo kop surat" }, { value: "upload", label: "Unggah gambar" }, { value: "qr", label: "Kode QR dari kolom" }, { value: "barcode", label: "Barcode dari kolom" }],
+      out.push(h(R.NativeSelect, { key: "s", id: id + "source", label: T("Sumber"), value: b.source,
+        options: [{ value: "logo", label: T("Logo kop surat") }, { value: "upload", label: T("Unggah gambar") }, { value: "qr", label: T("Kode QR dari kolom") }, { value: "barcode", label: T("Barcode dari kolom") }],
         onChange: function (e) {
-          var s = e.target.value, f = RA.pdFieldChoices(meta, model)[0];
+          var s = e.target.value, f = RA.pdFieldChoices(meta, model, true)[0];
           p.onChange({ source: s, field: s === "qr" || s === "barcode" ? (b.field || (f && f.value)) : undefined, data: undefined });
         } }));
-      if (b.source === "qr" || b.source === "barcode") out.push(h(R.NativeSelect, { key: "f", id: id + "field", label: "Kolom", value: b.field, options: RA.pdFieldChoices(meta, model), onChange: set("field") }));
+      if (b.source === "qr" || b.source === "barcode") out.push(h(R.NativeSelect, { key: "f", id: id + "field", label: T("Kolom"), value: b.field, options: RA.pdFieldChoices(meta, model, true), onChange: set("field") }));
       if (b.source === "upload") {
         out.push(h("div", { key: "u", className: "rk-field" },
-          h("label", { htmlFor: id + "file" }, "Berkas PNG atau JPEG, paling besar 200 KB"),
+          h("label", { htmlFor: id + "file" }, T("Berkas PNG atau JPEG, paling besar 200 KB")),
           h("input", { id: id + "file", type: "file", accept: "image/png,image/jpeg", onChange: function (e) {
             var file = e.target.files && e.target.files[0];
             if (!file) return;
-            if (!/^image\/(png|jpeg)$/.test(file.type) || file.size > 200 * 1024) { p.setErr("Gambar harus PNG atau JPEG dan paling besar 200 KB."); return; }
+            if (!/^image\/(png|jpeg)$/.test(file.type) || file.size > 200 * 1024) { p.setErr(T("Gambar harus PNG atau JPEG dan paling besar 200 KB.")); return; }
             var rd = new global.FileReader();
             rd.onload = function () { p.setErr(null); p.onChange({ data: String(rd.result) }); };
             rd.readAsDataURL(file);
           } }),
-          b.data ? h("p", { className: "ap-muted" }, "Gambar sudah dipilih.") : null));
+          b.data ? h("p", { className: "ap-muted" }, T("Gambar sudah dipilih.")) : null));
       }
-      out.push(h(R.Field, { key: "w", id: id + "width", label: "Lebar gambar (mm)", type: "number", min: 5, max: 190, value: b.width || "",
+      out.push(h(R.Field, { key: "w", id: id + "width", label: T("Lebar gambar (mm)"), type: "number", min: 5, max: 190, value: b.width || "",
         onChange: function (e) { p.onChange({ width: e.target.value ? Number(e.target.value) : undefined }); } }));
     }
-    if (b.type === "spacer") out.push(h(R.Field, { key: "h", id: id + "height", label: "Tinggi (mm)", type: "number", min: 1, max: 100, value: b.height || 5,
+    if (b.type === "spacer") out.push(h(R.Field, { key: "h", id: id + "height", label: T("Tinggi (mm)"), type: "number", min: 1, max: 100, value: b.height || 5,
       onChange: function (e) { p.onChange({ height: e.target.value ? Number(e.target.value) : undefined }); } }));
-    out.push(h(R.NativeSelect, { key: "sp", id: id + "span", label: "Lebar", value: String(b.span || 12), options: SPANS,
+    out.push(h(R.NativeSelect, { key: "sp", id: id + "span", label: T("Lebar"), value: String(b.span || 12), options: SPANS,
       onChange: function (e) { p.onChange({ span: e.target.value === "12" ? undefined : Number(e.target.value) }); } }));
     if (b.type !== "letterhead" && b.type !== "divider" && b.type !== "spacer" && b.type !== "table") {
-      out.push(h(R.NativeSelect, { key: "al", id: id + "align", label: "Rata", value: b.align || "left", options: ALIGNS,
+      out.push(h(R.NativeSelect, { key: "al", id: id + "align", label: T("Rata"), value: b.align || "left", options: aligns(),
         onChange: function (e) { p.onChange({ align: e.target.value === "left" ? undefined : e.target.value }); } }));
     }
     out.push(h("div", { key: "acts", className: "ap-pd-bacts" },
-      h(R.Button, { size: "sm", icon: "arrowup", disabled: p.i === 0, onClick: function () { p.onMove(p.i - 1); } }, "Naik"),
-      h(R.Button, { size: "sm", icon: "arrowdown", disabled: p.i === p.n - 1, onClick: function () { p.onMove(p.i + 1); } }, "Turun"),
-      h(R.Button, { size: "sm", variant: "danger", icon: "delete", onClick: p.onRemove }, "Hapus blok")));
+      h(R.Button, { size: "sm", icon: "arrowup", disabled: p.i === 0, onClick: function () { p.onMove(p.i - 1); } }, T("Naik")),
+      h(R.Button, { size: "sm", icon: "arrowdown", disabled: p.i === p.n - 1, onClick: function () { p.onMove(p.i + 1); } }, T("Turun")),
+      h(R.Button, { size: "sm", variant: "danger", icon: "delete", onClick: p.onRemove }, T("Hapus blok"))));
     return h("div", { className: "ap-pd-form" }, h("p", { className: "ap-pd-kind" }, RA.pdBlockTitle(b, meta, model)), out);
   }
 
@@ -531,28 +546,28 @@
       }));
     }
     return h(React.Fragment, null,
-      h(R.NativeSelect, { id: "ap-pd-b-table", label: "Tabel", value: b.field, options: RA.pdTables(meta, model), onChange: function (e) {
+      h(R.NativeSelect, { id: "ap-pd-b-table", label: T("Tabel"), value: b.field, options: RA.pdTables(meta, model), onChange: function (e) {
         var t = e.target.value;
         p.onChange({ field: t, columns: RA.pdColumnChoices(meta, model, t).slice(0, 5).map(function (c) { return { field: c.value }; }) });
       } }),
-      h(R.Checkbox, { id: "ap-pd-b-rownum", label: "Nomor baris", checked: !!b.row_numbers, onChange: function (e) { p.onChange({ row_numbers: e.target.checked || undefined }); } }),
-      h("fieldset", { className: "ap-pd-cols" }, h("legend", null, "Kolom tabel"),
+      h(R.Checkbox, { id: "ap-pd-b-rownum", label: T("Nomor baris"), checked: !!b.row_numbers, onChange: function (e) { p.onChange({ row_numbers: e.target.checked || undefined }); } }),
+      h("fieldset", { className: "ap-pd-cols" }, h("legend", null, T("Kolom tabel")),
         h("ol", null, cols.map(function (c, i) {
           var cur = choices.filter(function (x) { return x.value === c.field; })[0], n = i + 1;
           return h("li", { key: i, className: "ap-pd-col" },
-            h(R.NativeSelect, { id: "ap-pd-c" + i + "-f", label: "Kolom " + n, value: c.field, options: choices,
+            h(R.NativeSelect, { id: "ap-pd-c" + i + "-f", label: T("Kolom {n}", { n: n }), value: c.field, options: choices,
               onChange: function (e) { setCol(i, { field: e.target.value, format: undefined, total: undefined }); } }),
-            h(R.Field, { id: "ap-pd-c" + i + "-l", label: "Judul kolom " + n, value: c.label || "", placeholder: cur ? cur.label : "",
+            h(R.Field, { id: "ap-pd-c" + i + "-l", label: T("Judul kolom {n}", { n: n }), value: c.label || "", placeholder: cur ? cur.label : "",
               onChange: function (e) { setCol(i, { label: e.target.value || undefined }); } }),
-            h(R.NativeSelect, { id: "ap-pd-c" + i + "-fm", label: "Format kolom " + n, value: c.format || "auto", options: RA.pdFormats(cur && cur.type),
+            h(R.NativeSelect, { id: "ap-pd-c" + i + "-fm", label: T("Format kolom {n}", { n: n }), value: c.format || "auto", options: RA.pdFormats(cur && cur.type),
               onChange: function (e) { setCol(i, { format: e.target.value === "auto" ? undefined : e.target.value }); } }),
-            cur && NUMERIC[cur.type] ? h(R.Checkbox, { id: "ap-pd-c" + i + "-t", label: "Jumlahkan di bawah", checked: !!c.total,
+            cur && NUMERIC[cur.type] ? h(R.Checkbox, { id: "ap-pd-c" + i + "-t", label: T("Jumlahkan di bawah"), checked: !!c.total,
               onChange: function (e) { setCol(i, { total: e.target.checked || undefined }); } }) : null,
             h("span", { className: "ap-pd-coltools" },
-              h(R.IconButton, { icon: "arrowup", label: "Naikkan kolom " + n, disabled: i === 0, onClick: function () { setCols(RA.pdMove(cols, i, i - 1)); } }),
-              h(R.IconButton, { icon: "arrowdown", label: "Turunkan kolom " + n, disabled: i === cols.length - 1, onClick: function () { setCols(RA.pdMove(cols, i, i + 1)); } }),
-              h(R.IconButton, { icon: "delete", label: "Hapus kolom " + n, disabled: cols.length <= 1, onClick: function () { setCols(cols.filter(function (_, j) { return j !== i; })); } })));
+              h(R.IconButton, { icon: "arrowup", label: T("Naikkan kolom {n}", { n: n }), disabled: i === 0, onClick: function () { setCols(RA.pdMove(cols, i, i - 1)); } }),
+              h(R.IconButton, { icon: "arrowdown", label: T("Turunkan kolom {n}", { n: n }), disabled: i === cols.length - 1, onClick: function () { setCols(RA.pdMove(cols, i, i + 1)); } }),
+              h(R.IconButton, { icon: "delete", label: T("Hapus kolom {n}", { n: n }), disabled: cols.length <= 1, onClick: function () { setCols(cols.filter(function (_, j) { return j !== i; })); } })));
         })),
-        cols.length < 12 && choices.length ? h(R.Button, { size: "sm", icon: "add", variant: "quiet", onClick: function () { setCols(cols.concat([{ field: choices[0].value }])); } }, "Tambah kolom") : null));
+        cols.length < 12 && choices.length ? h(R.Button, { size: "sm", icon: "add", variant: "quiet", onClick: function () { setCols(cols.concat([{ field: choices[0].value }])); } }, T("Tambah kolom")) : null));
   }
 })(typeof window !== "undefined" ? window : globalThis);

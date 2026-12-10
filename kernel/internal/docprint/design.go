@@ -484,6 +484,10 @@ func resolveFormat(f *meta.Field, format string) string {
 		return "richtext"
 	case f.Type == "markdown":
 		return "markdown"
+	case f.Type == "barcode": // contract 0111 §8: the code drawn, Code 128 or QR by the field's symbology
+		return "barcode"
+	case f.Type == "multilink": // contract 0115: the linked records' names, comma separated
+		return "list"
 	}
 	return "text"
 }
@@ -538,6 +542,14 @@ func value(f *meta.Field, format, x, cur string, top bool) string {
 		return "{{richtext " + x + "}}"
 	case "markdown":
 		return "{{markdown " + x + "}}"
+	case "barcode":
+		helper, w := "barcode", imageWidth["barcode"]
+		if sym, _ := f.Raw["symbology"].(string); sym == "qr" {
+			helper, w = "qr", imageWidth["qr"]
+		}
+		return "{{with " + helper + " " + x + `}}<img class="rk-d-img" src="{{.}}" alt="" style="width:` + strconv.Itoa(w) + `mm">{{end}}`
+	case "list":
+		return "{{range $li, $lv := " + x + "}}{{if $li}}, {{end}}{{$lv}}{{end}}"
 	case "option":
 		if top {
 			return `{{option "` + f.Name + `" ` + x + "}}"
@@ -574,6 +586,20 @@ func fieldText(f *meta.Field) string {
 func (g *gen) fieldBlock(b *Block) (string, error) {
 	if b.Field == "" {
 		return "", g.fail(-1, "pilih kolom yang dicetak")
+	}
+	// a heading field (contract 0111) has no value: it prints as the section title the form shows, its label
+	if f := g.env.Model.Field(b.Field); f != nil && f.Type == "heading" {
+		if b.Format != "" && b.Format != "auto" {
+			return "", g.fail(-1, "judul bagian %s tidak punya format", f.Name)
+		}
+		if err := g.label(-1, b.Label); err != nil {
+			return "", err
+		}
+		label := `{{label "` + f.Name + `"}}`
+		if b.Label != nil {
+			label = lit(*b.Label)
+		}
+		return `<h3 class="rk-d-h">` + label + `</h3>`, nil
 	}
 	r, err := g.resolve(-1, b.Field)
 	if err != nil {

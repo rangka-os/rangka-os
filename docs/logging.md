@@ -36,9 +36,10 @@ Present when known (absent otherwise, never empty strings):
 
 | Field | Meaning |
 | --- | --- |
-| `request_id` | the id of the HTTP request the line belongs to (see below) |
+| `request_id` | the id of the HTTP request the line belongs to (see below); in a job run, the request that queued the job, or a fresh id |
+| `trace_id` | the OTLP trace id, when the operator turned traces on (contract 0131 §4) |
 | `flow` | flow name |
-| `job_id` | queue job id |
+| `job_id` | queue job id (every line logged with a job run's context) |
 | `model` | model name, e.g. `sales.order` |
 | `record_id` | record name or id |
 | `actor` | user id (a number), never an e-mail address |
@@ -51,6 +52,9 @@ Until the call sites move to structured calls (follow-up of rangka-os#242), most
 always-present fields, and context sits in `msg`.
 
 ## Levels
+
+The JSON log writes `info` and above unless `system.rk observability.log_level` says otherwise (`debug`, `info`,
+`warn`, `error`; set at start and at every reload).
 
 | Level | Use |
 | --- | --- |
@@ -69,6 +73,10 @@ starts with `warning` (any case), else `info`.
 - Without a usable header, the kernel makes one: 32 lowercase hex characters.
 - The response always carries `X-Request-Id` with the id used, including errors and the request-only 503.
 - Every line logged with the request's context has `request_id`.
+
+A queued job carries the id of the request that queued it (`rk_jobs.request_id`): its run logs with that id, so a flow
+that waits and fails later joins the request that started it. A job queued by no request (the scheduler, the kernel)
+runs under a fresh id.
 
 ## Access lines
 
@@ -108,3 +116,16 @@ the fatal start-up error that `rangka serve` prints to stderr before exiting, an
 `info` line with the stack in `msg`).
 
 Context fields (`request_id`, ...) are top-level as long as no logger group is opened; the kernel opens none.
+
+## Error log, metrics and traces
+
+The log is for operators. Next to it (contract 0131):
+
+- **Error log.** A request that answers 5xx or panics, a flow run that fails and a job attempt that fails are also
+  stored, per organisation and grouped by cause, in `rk_error_groups` and `rk_errors`, with the request id; the owner
+  reads them in the Console (Log galat) and at `GET /api/v1/system/errors`. Every stored text passes the same
+  redaction as a log line.
+- **Metrics.** `GET /metrics` in the Prometheus text format, with the operator's `RANGKA_METRICS_TOKEN` as a bearer
+  token.
+- **Traces and metrics over OTLP.** Off unless `RANGKA_OTLP_ENDPOINT` is set: spans per request, job run and flow run,
+  and the metrics every minute, as OTLP/HTTP JSON.

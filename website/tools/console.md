@@ -14,6 +14,8 @@ reviewing changes. It ships in `rangka-os/web/console` and is served by the kern
 | Organisasi & member | Plan with usage bars, config defaults, members with roles and two-factor status |
 | Tampilan | Theme tokens in light and dark (overrides marked, derived dark values noted), a preview of the layout shell |
 | Audit log | Every write and change-set transition, filterable by kind, actor and organisation |
+| Monitor job | Every queue job with counts per state, filters (state, kind, queue) and a search; a job's attempts and errors, its arguments and result, the request that queued it; **Ulangi job** replays a dead-lettered job ([contract 0131](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0131-error-log-job-monitor-and-telemetry.md)) |
+| Log galat | What failed in the organisation, grouped by cause: requests that answered 5xx, flows that failed, jobs that failed, each with its request id; search by message, flow, route or request id; **Tandai selesai**. Owner only |
 
 The screens sit in a Frappe-style sidebar grouped by layer, with ⌘K search. When the kernel runs the AI sidecar,
 **Tanya Zafdoz** (⌘J) opens [Zafdoz](/guide/assistant) here too; a change Zafdoz proposes opens on the Change set screen,

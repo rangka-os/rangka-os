@@ -559,9 +559,13 @@ A process is a declared `processes/<name>.rk` file or one inferred from an app's
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/system/status` | Version, uptime, deploy target, schema version, every capability's driver and health, connectors health, OIDC clients |
-| GET | `/system/jobs?state=` · `/system/jobs/{id}` | Queue jobs |
+| GET | `/system/jobs` | Queue jobs, newest first → `{data, next}`. Filters `state`, `kind`, `queue`, `request_id` (the request that queued the job), `q` (a substring of the id, kind or last error), `since` (RFC 3339), `before` (the `next` of the previous page), `limit` (≤ 500); `facets=1` adds `counts` per state, `kinds` and `queues`. A member with a row scope sees only jobs they queued. An unknown state or a bad `before`/`since` → `400 bad_filter` ([contract 0131](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0131-error-log-job-monitor-and-telemetry.md) §2) |
+| GET | `/system/jobs/{id}` | One job with `request_id`, `replay_of` and `errors` (every failed attempt, redacted) |
 | POST | `/system/jobs/{id}/replay` | Queue a dead-lettered (`discarded`) job again as a new job → `202 {id, replay_of}`. The dead-letter row stays. A connector call is rendered again with the org's current keys, so set the missing key first, then replay. A second replay of the same job returns the first replay. Owner or a `connector_auth` role only (`403`; Zafdoz and helpers `403 ai_forbidden`); a job that is not dead-lettered → `409 job_not_dead`. Audited as `job.replay` |
 | GET | `/system/audit?kind=&actor=&org=&limit=` | Audit log; `access.*` and `audit.*` entries only for an owner |
+| GET | `/system/errors` | The error log, owner only (`403 forbidden`): `{data: [group], open: {http, flow, job}}`, most recently seen first. A group is one cause (source `http`, `flow` or `job`, its route, flow or job kind, the message with numbers and ids taken out) with `count`, `first_seen`, `last_seen`, `last_request_id`, `state` (`open`, `resolved`). Filters `source`, `state`, `level` (`error`, `warn`), `q`, `request_id`, `limit` (≤ 200); an unknown value → `400 bad_filter`. Messages are redacted before they are stored ([contract 0131](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0131-error-log-job-monitor-and-telemetry.md) §1) |
+| GET | `/system/errors/{id}` | The group with `occurrences`, its newest 50: `at`, `level`, `message`, `request_id`, `trace_id`, `job_id`, `attempt`, `flow`, `model`, `record`, `actor`, `status` |
+| POST | `/system/errors/{id}/resolve` · `/reopen` | Mark the group resolved, or open again → the group. A new occurrence opens a resolved group by itself. Owner only; audited `error.resolved` / `error.reopened` |
 | GET | `/orgs` · `/orgs/{id}/members` | Organisations (with plan and usage) and members |
 | GET | `/files` · `/files/{path}` | Every metadata file with kind and layer; one file's text and parsed form (`/files/meta/…` is an older alias) |
 | POST | `/tokens` | Create an API token: `{name, expires_in_days, scopes}` → `201`, the token shown once; scopes are `secrets:write`, `secrets:host` (an owner only), `members:write` and `webhooks:write` (an owner only). Browser sessions only: a token caller gets `403 forbidden` |
@@ -783,6 +787,13 @@ never created, changed or removed here), `422 unknown_role` (also `owner`), `422
 (body or e-mail), `409 identity_conflict` (the e-mail's account is linked to another subject at that provider), `409 account_elsewhere` (the e-mail's account has a membership in another organisation, or an e-mail change for an account another organisation also holds),
 `409 email_taken`, `403 plan_limit` (a new person past the plan's `users` limit).
 
+
+`GET /metrics` (outside `/api/v1`) is the installation's metrics in the Prometheus text format, for the operator's
+scraper: it answers only when `RANGKA_METRICS_TOKEN` is set and sent as `Authorization: Bearer <token>` (else `401`),
+and `system.rk observability.metrics` is not `false` (else `404`, as without the token).
+OTLP export of traces and metrics is turned on with `RANGKA_OTLP_ENDPOINT` ([contract
+0131](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0131-error-log-job-monitor-and-telemetry.md) §3,
+§4).
 ## Company SSO and SCIM
 
 [Contract 0096](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0096-enterprise-identity.md). The settings

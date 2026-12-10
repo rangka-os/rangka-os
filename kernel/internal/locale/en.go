@@ -73,4 +73,16 @@ var english = map[string]string{
 	// message and notice values (contract 0116 §5)
 	"Ya":    "Yes",
 	"Tidak": "No",
+
+	// passkeys (contract 0127 §5)
+	"Passkey baru ditambahkan": "New passkey added",
+	"Passkey \"{name}\" ditambahkan ke akunmu pada {at}. Kalau bukan kamu, hapus passkey itu di Keamanan dan hubungi pemilik usaha sekarang.":                  "Passkey \"{name}\" was added to your account on {at}. If it was not you, remove that passkey in Security and contact the business owner now.",
+	"Passkey \"{name}\" ditambahkan ke akunmu pada {at} dari alamat {ip}. Kalau bukan kamu, hapus passkey itu di Keamanan dan hubungi pemilik usaha sekarang.": "Passkey \"{name}\" was added to your account on {at} from address {ip}. If it was not you, remove that passkey in Security and contact the business owner now.",
+	"Pemilik lain menambahkan passkey": "Another owner added a passkey",
+	"{who} menambahkan passkey pada {at}. Kalau ini tidak wajar, reset verifikasi dua langkahnya di Tim.":                  "{who} added a passkey on {at}. If this looks wrong, reset their two-step verification in Team.",
+	"{who} menambahkan passkey pada {at} dari alamat {ip}. Kalau ini tidak wajar, reset verifikasi dua langkahnya di Tim.": "{who} added a passkey on {at} from address {ip}. If this looks wrong, reset their two-step verification in Team.",
+	"Passkey ditolak": "Passkey refused",
+	"Passkey \"{name}\" ditolak karena terlihat dipakai dari salinan lain. Hapus passkey itu di Keamanan, lalu buat yang baru. Kalau perlu, akhiri sesi lain.": "Passkey \"{name}\" was refused because it looks used from another copy. Remove that passkey in Security, then create a new one. If needed, end your other sessions.",
+	"Passkey dihapus": "Passkey removed",
+	"Passkey \"{name}\" dihapus dari akunmu. Kalau bukan kamu, ganti kata sandimu dan hubungi pemilik usaha.": "Passkey \"{name}\" was removed from your account. If it was not you, change your password and contact the business owner.",
 }

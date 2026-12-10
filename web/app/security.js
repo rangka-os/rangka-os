@@ -79,7 +79,7 @@
   function twoFactorLabel(tf) {
     if (!tf || tf.available === false) return { text: T("Tidak dipakai di usaha ini"), tone: "default" };
     if (tf.enabled) return { text: T("Aktif"), tone: "ok" };
-    if (tf.passkey) return { text: "Aktif lewat passkey", tone: "ok" }; // contract 0127 §3: a passkey is the second factor
+    if (tf.passkey) return { text: T("Aktif lewat passkey"), tone: "ok" }; // contract 0127 §3: a passkey is the second factor
     if (tf.required) return { text: T("Wajib, belum aktif"), tone: "bad" };
     return { text: T("Belum aktif"), tone: "default" };
   }
@@ -103,7 +103,7 @@
   /* ----- sessions and the IP allowlist (contract 0114) */
 
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
-  var METHODS = { password: T("kata sandi"), link: T("tautan masuk"), upstream: T("akun organisasi"), saml: "SSO", pin: T("PIN kasir"), passkey: "passkey" };
+  var METHODS = { password: T("kata sandi"), link: T("tautan masuk"), upstream: T("akun organisasi"), saml: "SSO", pin: T("PIN kasir"), passkey: T("passkey") };
 
   /** What a session runs on, from GET /api/v1/me/sessions: "Chrome di Android", the paired device of a PIN session,
    *  a system session, or "Perangkat tidak dikenal". */
@@ -141,7 +141,7 @@
     if (si.ip) out.push(si.ip);
     var seen = sessionSeenText(si, now);
     if (seen) out.push(seen);
-    if (METHODS[si.method]) out.push("lewat " + METHODS[si.method]);
+    if (METHODS[si.method]) out.push(T("lewat {method}", { method: METHODS[si.method] }));
     if (manyOrgs && si.org) out.push(si.org.name || si.org.id);
     return out.join(" · ");
   }
@@ -254,10 +254,10 @@
   function passkeyErrorText(e) {
     if (!e) return "";
     var n = e.name || "";
-    if (n === "NotAllowedError" || n === "AbortError") return "Passkey dibatalkan atau waktunya habis. Coba lagi.";
-    if (n === "InvalidStateError") return "Perangkat ini sudah menyimpan passkey untuk akunmu.";
-    if (n === "SecurityError") return "Passkey tidak bisa dipakai di alamat ini.";
-    if (n === "NotSupportedError") return "Perangkat ini belum mendukung passkey.";
+    if (n === "NotAllowedError" || n === "AbortError") return T("Passkey dibatalkan atau waktunya habis. Coba lagi.");
+    if (n === "InvalidStateError") return T("Perangkat ini sudah menyimpan passkey untuk akunmu.");
+    if (n === "SecurityError") return T("Passkey tidak bisa dipakai di alamat ini.");
+    if (n === "NotSupportedError") return T("Perangkat ini belum mendukung passkey.");
     return loginErrorText(e);
   }
 
@@ -266,7 +266,7 @@
     var u = String(ua || "");
     if (/iPhone/.test(u)) return "iPhone";
     if (/iPad/.test(u)) return "iPad";
-    if (/Android/.test(u)) return "HP Android";
+    if (/Android/.test(u)) return T("HP Android");
     if (/Macintosh|Mac OS X/.test(u)) return "Mac";
     if (/Windows/.test(u)) return "Windows";
     if (/CrOS/.test(u)) return "Chromebook";
@@ -290,9 +290,15 @@
   function passkeyMetaText(pk, now) {
     if (!pk) return "";
     var out = [];
-    if (pk.created_at) out.push("Dibuat " + shortDate(new Date(pk.created_at)));
-    out.push(pk.last_used_at ? "Terakhir dipakai " + sessionSeenText({ last_seen_at: pk.last_used_at }, now).replace(/^Aktif /, "") : "Belum pernah dipakai");
-    if (pk.synced) out.push("Tersinkron");
+    if (pk.created_at) out.push(T("Dibuat {date}", { date: shortDate(new Date(pk.created_at)) }));
+    if (!pk.last_used_at) out.push(T("Belum pernah dipakai"));
+    else {
+      var at = new Date(pk.last_used_at), n = now instanceof Date ? now : new Date();
+      var min = Math.floor((n.getTime() - at.getTime()) / 60000);
+      out.push(isNaN(min) ? T("Belum pernah dipakai") : min < 2 ? T("Terakhir dipakai baru saja") : min < 60 ? T("Terakhir dipakai {n} menit lalu", { n: min })
+        : min < 24 * 60 ? T("Terakhir dipakai {n} jam lalu", { n: Math.floor(min / 60) }) : T("Terakhir dipakai {date}", { date: shortDate(at) }));
+    }
+    if (pk.synced) out.push(T("Tersinkron"));
     return out.join(" · ");
   }
 
@@ -358,7 +364,7 @@
     }
     return h("div", { className: "ap-passkey-signin" },
       err ? h(R.Alert, { tone: "bad", title: passkeyErrorText(err) }) : null,
-      h(R.Button, { variant: p.primary ? "primary" : undefined, size: "lg", loading: busy, disabled: busy, onClick: go }, "Masuk dengan passkey"));
+      h(R.Button, { variant: p.primary ? "primary" : undefined, size: "lg", loading: busy, disabled: busy, onClick: go }, T("Masuk dengan passkey")));
   }
 
   /** The second step of a sign-in. p.api, p.idPrefix, p.onDone(body), p.onRestart (back to the password); p.methods
@@ -389,11 +395,11 @@
       }).then(function (b) { setBusy(false); p.onDone(b); }, function (x) { setBusy(false); setErr(x); });
     }
     var id = p.idPrefix + "-otp";
-    var passkeyBtn = canPasskey ? h(R.Button, { variant: hasCode ? undefined : "primary", size: "lg", loading: busy && !code, disabled: busy, onClick: usePasskey }, "Pakai passkey") : null;
-    var intro = !hasCode ? "Pakai passkey di perangkatmu (sidik jari, wajah, atau PIN layar) untuk melanjutkan."
-      : recovery ? "Masukkan salah satu kode pemulihan yang kamu simpan waktu mengaktifkan verifikasi dua langkah."
-      : canPasskey ? "Masukkan 6 angka dari aplikasi autentikator di HP-mu, atau pakai passkey."
-      : "Buka aplikasi autentikator di HP-mu dan masukkan 6 angka untuk Rangka.";
+    var passkeyBtn = canPasskey ? h(R.Button, { variant: hasCode ? undefined : "primary", size: "lg", loading: busy && !code, disabled: busy, onClick: usePasskey }, T("Pakai passkey")) : null;
+    var intro = !hasCode ? T("Pakai passkey di perangkatmu (sidik jari, wajah, atau PIN layar) untuk melanjutkan.")
+      : recovery ? T("Masukkan salah satu kode pemulihan yang kamu simpan waktu mengaktifkan verifikasi dua langkah.")
+      : canPasskey ? T("Masukkan 6 angka dari aplikasi autentikator di HP-mu, atau pakai passkey.")
+      : T("Buka aplikasi autentikator di HP-mu dan masukkan 6 angka untuk Rangka.");
     return h("form", { className: "ap-signin-form ap-twofactor", onSubmit: go, noValidate: true },
       h("p", { className: "ap-muted" }, intro),
       err ? h(R.Alert, { tone: "bad", title: passkeyErrorText(err) }) : null,
@@ -403,8 +409,8 @@
           onChange: function (e) { setCode(e.target.value); } }) : null,
         hasCode ? h(R.Button, { variant: "primary", type: "submit", size: "lg", loading: busy && !!code, disabled: busy }, T("Lanjut")) : null,
         passkeyBtn,
-        !hasCode && !canPasskey ? h(R.Alert, { tone: "warn", title: "Browser ini belum mendukung passkey" },
-          "Buka Rangka di perangkat tempat passkey-mu tersimpan, atau minta pemilik usaha mereset verifikasi dua langkahmu.") : null,
+        !hasCode && !canPasskey ? h(R.Alert, { tone: "warn", title: T("Browser ini belum mendukung passkey") },
+          T("Buka Rangka di perangkat tempat passkey-mu tersimpan, atau minta pemilik usaha mereset verifikasi dua langkahmu.")) : null,
         hasCode ? h("button", { type: "button", className: "ap-signin-owner", onClick: function () { setRecovery(!recovery); setCode(""); setErr(null); } },
           recovery ? T("Pakai kode dari aplikasi") : T("Pakai kode pemulihan")) : null,
         p.onRestart ? h("button", { type: "button", className: "ap-signin-owner", onClick: p.onRestart }, T("Kembali")) : null));
@@ -507,14 +513,14 @@
     var alert = err ? h(R.Alert, { tone: "bad", title: passkeyErrorText(err) }) : null;
     if (step === "choose" || step === "passkey") {
       return h("div", { className: "ap-twofactor" },
-        h("p", { className: "ap-muted" }, "Pilih langkah kedua: passkey di perangkat ini (sidik jari, wajah, atau PIN layar), atau kode dari aplikasi autentikator."),
+        h("p", { className: "ap-muted" }, T("Pilih langkah kedua: passkey di perangkat ini (sidik jari, wajah, atau PIN layar), atau kode dari aplikasi autentikator.")),
         alert,
-        h(R.Field, { id: id + "-pkname", label: "Nama passkey", value: pkName, maxLength: 60, hint: "Supaya kamu mengenalinya di Keamanan.",
+        h(R.Field, { id: id + "-pkname", label: T("Nama passkey"), value: pkName, maxLength: 60, hint: T("Supaya kamu mengenalinya di Keamanan."),
           onChange: function (e) { setPkName(e.target.value); } }),
         h("div", { className: "ap-recovery-actions" },
-          h(R.Button, { variant: "primary", loading: busy, disabled: busy, onClick: function () { beginPasskey(); } }, "Buat passkey"),
-          h(R.Button, { disabled: busy, onClick: function () { setVia("totp"); setErr(null); setStep("start"); beginTOTP(); } }, "Pakai aplikasi autentikator")),
-        p.onCancel ? h("button", { type: "button", className: "ap-signin-owner", onClick: p.onCancel }, "Kembali") : null);
+          h(R.Button, { variant: "primary", loading: busy, disabled: busy, onClick: function () { beginPasskey(); } }, T("Buat passkey")),
+          h(R.Button, { disabled: busy, onClick: function () { setVia("totp"); setErr(null); setStep("start"); beginTOTP(); } }, T("Pakai aplikasi autentikator"))),
+        p.onCancel ? h("button", { type: "button", className: "ap-signin-owner", onClick: p.onCancel }, T("Kembali")) : null);
     }
     if (step === "password") {
       return h("form", { className: "ap-twofactor", onSubmit: function (e) { e.preventDefault(); if (!busy) begin(pw); }, noValidate: true },
@@ -630,11 +636,11 @@
       p.act(pw).then(function () { setBusy(false); }, function (x) { setBusy(false); setErr(x); });
     }
     return h(R.Dialog, { title: p.title, onClose: function () { if (!busy) p.onClose(); }, footer: [
-      h(R.Button, { key: "c", onClick: p.onClose, disabled: busy }, "Batal"),
+      h(R.Button, { key: "c", onClick: p.onClose, disabled: busy }, T("Batal")),
       h(R.Button, { key: "g", variant: p.danger ? "danger" : "primary", onClick: go, loading: busy, disabled: busy || (p.needsPassword && !pw) }, p.label)] },
       p.children,
       err ? h(R.Alert, { tone: "bad", title: passkeyErrorText(err) }) : null,
-      p.needsPassword ? h(R.Field, { id: "ap-sec-dialog-pw", label: "Kata sandi", type: "password", value: pw, autoComplete: "current-password", autoFocus: true,
+      p.needsPassword ? h(R.Field, { id: "ap-sec-dialog-pw", label: T("Kata sandi"), type: "password", value: pw, autoComplete: "current-password", autoFocus: true,
         onChange: function (e) { setPw(e.target.value); }, onKeyDown: function (e) { if (e.key === "Enter") go(); } }) : null);
   }
 
@@ -664,51 +670,51 @@
         return createPasskey(o).then(function (cred) { return p.api.passkeyRegister(o.challenge_id, cred, name); });
       }).then(function (b) {
         setBusy(false); setAdding(false); setPw("");
-        p.toast("ok", "Passkey ditambahkan", (b && b.passkey && b.passkey.name) || "");
+        p.toast("ok", T("Passkey ditambahkan"), (b && b.passkey && b.passkey.name) || "");
         load(); if (p.onChange) p.onChange();
       }, function (x) { setBusy(false); setErr(x); if (x && x.code === "bad_login") setPw(""); });
     }
     var body;
     if (s.loading) body = h(R.Spinner, null);
-    else if (s.error) body = h(R.Alert, { tone: "bad", title: "Daftar passkey tidak bisa dimuat" }, loginErrorText(s.error));
-    else if (!s.list.length) body = h("p", { className: "ap-muted" }, "Belum ada passkey.");
-    else body = h("ul", { className: "ap-sessions ap-passkeys", "aria-label": "Passkey" }, s.list.map(function (pk) {
+    else if (s.error) body = h(R.Alert, { tone: "bad", title: T("Daftar passkey tidak bisa dimuat") }, loginErrorText(s.error));
+    else if (!s.list.length) body = h("p", { className: "ap-muted" }, T("Belum ada passkey."));
+    else body = h("ul", { className: "ap-sessions ap-passkeys", "aria-label": T("Passkey") }, s.list.map(function (pk) {
       return h("li", { key: pk.id, className: "ap-session" },
         h("div", { className: "ap-session-who" }, h("span", { className: "ap-session-dev" }, h("b", null, pk.name)),
           h("span", { className: "ap-muted" }, passkeyMetaText(pk))),
-        h(R.Button, { size: "sm", "aria-label": "Hapus passkey " + pk.name, onClick: function () { setRemoving(pk); } }, "Hapus"));
+        h(R.Button, { size: "sm", "aria-label": T("Hapus passkey {name}", { name: pk.name }), onClick: function () { setRemoving(pk); } }, T("Hapus")));
     }));
     var form = adding ? h("form", { className: "ap-security-form", onSubmit: add, noValidate: true },
       err ? h(R.Alert, { tone: "bad", title: passkeyErrorText(err) }) : null,
-      h(R.Field, { id: "ap-pk-name", label: "Nama passkey", value: name, maxLength: 60, hint: "Misalnya nama HP atau laptopnya.", autoFocus: true,
+      h(R.Field, { id: "ap-pk-name", label: T("Nama passkey"), value: name, maxLength: 60, hint: T("Misalnya nama HP atau laptopnya."), autoFocus: true,
         onChange: function (ev) { setName(ev.target.value); } }),
-      needsPassword ? h(R.Field, { id: "ap-pk-pw", label: "Kata sandi", type: "password", value: pw, autoComplete: "current-password",
+      needsPassword ? h(R.Field, { id: "ap-pk-pw", label: T("Kata sandi"), type: "password", value: pw, autoComplete: "current-password",
         onChange: function (ev) { setPw(ev.target.value); } }) : null,
       h("div", { className: "ap-recovery-actions" },
-        h(R.Button, { variant: "primary", type: "submit", loading: busy, disabled: busy || (needsPassword && !pw) }, "Buat passkey"),
-        h(R.Button, { disabled: busy, onClick: function () { setAdding(false); setErr(null); setPw(""); } }, "Batal"))) : null;
+        h(R.Button, { variant: "primary", type: "submit", loading: busy, disabled: busy || (needsPassword && !pw) }, T("Buat passkey")),
+        h(R.Button, { disabled: busy, onClick: function () { setAdding(false); setErr(null); setPw(""); } }, T("Batal")))) : null;
     var full = s.list.length >= s.max;
-    return h(R.Card, { title: "Passkey", className: "ap-security-card", extra: s.list.length ? h("span", { className: "ap-security-title" }, h(R.Lozenge, { tone: "ok" }, s.list.length + " passkey")) : null },
+    return h(R.Card, { title: T("Passkey"), className: "ap-security-card", extra: s.list.length ? h("span", { className: "ap-security-title" }, h(R.Lozenge, { tone: "ok" }, T("{n} passkey", { n: s.list.length }))) : null },
       h("div", { className: "ap-twofactor" },
-        h("p", { className: "ap-muted" }, "Masuk tanpa kata sandi dengan sidik jari, wajah, atau PIN layar perangkatmu. Passkey juga dihitung sebagai verifikasi dua langkah."),
-        !p.sec.passkeys.available ? h(R.Alert, { tone: "info", title: "Passkey belum bisa dipakai di server ini" },
-          "Alamat server belum memakai nama domain. Hubungi operator server.") : null,
-        p.sec.passkeys.available && !hostOk ? h(R.Alert, { tone: "info", title: "Buka Rangka lewat " + p.sec.passkeys.rp_id + " untuk memakai passkey" },
-          "Passkey terikat ke alamat itu, jadi tidak bisa dibuat dari alamat yang sedang kamu buka.") : null,
-        p.sec.passkeys.available && hostOk && !supported ? h(R.Alert, { tone: "info", title: "Browser ini belum mendukung passkey" },
-          "Buka halaman ini di browser terbaru di HP atau laptopmu untuk menambah passkey.") : null,
+        h("p", { className: "ap-muted" }, T("Masuk tanpa kata sandi dengan sidik jari, wajah, atau PIN layar perangkatmu. Passkey juga dihitung sebagai verifikasi dua langkah.")),
+        !p.sec.passkeys.available ? h(R.Alert, { tone: "info", title: T("Passkey belum bisa dipakai di server ini") },
+          T("Alamat server belum memakai nama domain. Hubungi operator server.")) : null,
+        p.sec.passkeys.available && !hostOk ? h(R.Alert, { tone: "info", title: T("Buka Rangka lewat {host} untuk memakai passkey", { host: p.sec.passkeys.rp_id }) },
+          T("Passkey terikat ke alamat itu, jadi tidak bisa dibuat dari alamat yang sedang kamu buka.")) : null,
+        p.sec.passkeys.available && hostOk && !supported ? h(R.Alert, { tone: "info", title: T("Browser ini belum mendukung passkey") },
+          T("Buka halaman ini di browser terbaru di HP atau laptopmu untuk menambah passkey.")) : null,
         body, form,
         !adding && p.sec.passkeys.available && hostOk && supported ? h("div", { className: "ap-recovery-actions" },
-          h(R.Button, { variant: s.list.length ? undefined : "primary", disabled: full, onClick: function () { setErr(null); setAdding(true); } }, "Tambah passkey"),
-          full ? h("span", { className: "ap-muted" }, "Paling banyak " + s.max + " passkey.") : null) : null),
-      removing ? h(PasswordDialog, { title: "Hapus passkey " + removing.name + "?", label: "Hapus", danger: true, needsPassword: needsPassword,
+          h(R.Button, { variant: s.list.length ? undefined : "primary", disabled: full, onClick: function () { setErr(null); setAdding(true); } }, T("Tambah passkey")),
+          full ? h("span", { className: "ap-muted" }, T("Paling banyak {n} passkey.", { n: s.max })) : null) : null),
+      removing ? h(PasswordDialog, { title: T("Hapus passkey {name}?", { name: removing.name }), label: T("Hapus"), danger: true, needsPassword: needsPassword,
         onClose: function () { setRemoving(null); },
         act: function (password) {
           return p.api.removePasskey(removing.id, password).then(function () {
             var n = removing.name;
-            setRemoving(null); p.toast("ok", "Passkey dihapus", n); load(); if (p.onChange) p.onChange();
+            setRemoving(null); p.toast("ok", T("Passkey dihapus"), n); load(); if (p.onChange) p.onChange();
           });
-        } }, h("p", { className: "ap-muted" }, "Perangkat itu tidak bisa lagi dipakai untuk masuk, dan sesi yang dibukanya berakhir.")) : null);
+        } }, h("p", { className: "ap-muted" }, T("Perangkat itu tidak bisa lagi dipakai untuk masuk, dan sesi yang dibukanya berakhir."))) : null);
   }
 
   /** Sesi aktif: every session of the account, ending one, the others, or all (contract 0114 §2). */
@@ -853,7 +859,7 @@
     } else {
       body = h(React.Fragment, null,
         h("p", { className: "ap-muted" }, tf.enabled ? T("Setiap kali masuk dengan kata sandi, Rangka juga meminta kode dari aplikasi autentikator di HP-mu.")
-          : tf.passkey ? "Setiap kali masuk dengan kata sandi, Rangka juga meminta passkey-mu. Kamu juga bisa menambah kode dari aplikasi autentikator sebagai cadangan."
+          : tf.passkey ? T("Setiap kali masuk dengan kata sandi, Rangka juga meminta passkey-mu. Kamu juga bisa menambah kode dari aplikasi autentikator sebagai cadangan.")
           : tf.required ? "Peranmu wajib memakai verifikasi dua langkah. Aktifkan sekarang; kalau belum, Rangka memintanya waktu kamu masuk lagi."
           : T("Tambahkan kode dari HP-mu setiap kali masuk dengan kata sandi, supaya akunmu tetap aman walau kata sandinya bocor.")),
         tf.enabled ? h("p", { className: "ap-muted" }, "Sisa kode pemulihan: " + (tf.recovery_left || 0) + " dari 10.") : null,

@@ -16,6 +16,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/locale"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
@@ -485,15 +486,35 @@ func (s *Service) noticePasskeyAdded(ctx context.Context, userID int64, email, n
 	}
 	id := "kernel.auth.passkey_added:" + strconv.FormatInt(userID, 10) + ":" + strconv.FormatInt(s.now().UnixNano(), 10)
 	ctx = context.WithoutCancel(ctx)
-	s.Notify(ctx, Notice{UserID: userID, Kind: "kernel.auth.passkey_added", ID: id, Title: "Passkey baru ditambahkan",
-		Text: "Passkey \"" + name + "\" ditambahkan ke akunmu pada " + at + where + ". Kalau bukan kamu, hapus passkey itu di Keamanan dan hubungi pemilik usaha sekarang."})
+	now := s.now()
 	who := email
 	if res, err := s.DB.Query(ctx, "select full_name from rk_users where id = $1", userID); err == nil && len(res.Rows) > 0 && strings.TrimSpace(res.Rows[0][0].(string)) != "" {
 		who = strings.TrimSpace(res.Rows[0][0].(string))
 	}
+	// contract 0125 §3: the words in the reader's language, the time in their zone
+	added := func(owners bool) func(locale.Locale) (string, string) {
+		return func(l locale.Locale) (string, string) {
+			lang := l.Language()
+			a := map[string]string{"at": locale.DateTime(lang, now, l.Zone()), "name": name, "who": who, "ip": ip}
+			title, text := "Passkey baru ditambahkan", "Passkey \"{name}\" ditambahkan ke akunmu pada {at}. Kalau bukan kamu, hapus passkey itu di Keamanan dan hubungi pemilik usaha sekarang."
+			if ip != "" {
+				text = "Passkey \"{name}\" ditambahkan ke akunmu pada {at} dari alamat {ip}. Kalau bukan kamu, hapus passkey itu di Keamanan dan hubungi pemilik usaha sekarang."
+			}
+			if owners {
+				title, text = "Pemilik lain menambahkan passkey", "{who} menambahkan passkey pada {at}. Kalau ini tidak wajar, reset verifikasi dua langkahnya di Tim."
+				if ip != "" {
+					text = "{who} menambahkan passkey pada {at} dari alamat {ip}. Kalau ini tidak wajar, reset verifikasi dua langkahnya di Tim."
+				}
+			}
+			return locale.T(lang, title, a), locale.T(lang, text, a)
+		}
+	}
+	s.Notify(ctx, Notice{UserID: userID, Kind: "kernel.auth.passkey_added", ID: id, Title: "Passkey baru ditambahkan",
+		Text:  "Passkey \"" + name + "\" ditambahkan ke akunmu pada " + at + where + ". Kalau bukan kamu, hapus passkey itu di Keamanan dan hubungi pemilik usaha sekarang.",
+		Local: added(false)})
 	s.Notify(ctx, Notice{UserID: userID, Owners: true, Kind: "kernel.auth.passkey_added", ID: id + ":owners", Title: "Pemilik lain menambahkan passkey",
 		Text: who + " menambahkan passkey pada " + at + where + ". Kalau ini tidak wajar, reset verifikasi dua langkahnya di Tim.",
-		Link: "/app/#/pengaturan/tim"})
+		Link: "/app/#/pengaturan/tim", Local: added(true)})
 }
 
 // BeginPasskeySignIn starts a sign-in without a password at origin: no account is named (the authenticator offers the
@@ -614,7 +635,8 @@ func (s *Service) passkeyCloned(ctx context.Context, v *verifiedPasskey) {
 	s.Notify(context.WithoutCancel(ctx), Notice{UserID: v.user.id, Kind: "kernel.auth.passkey_cloned",
 		ID:    "kernel.auth.passkey_cloned:" + strconv.FormatInt(v.user.id, 10) + ":" + strconv.FormatInt(s.now().Unix()/3600, 10),
 		Title: "Passkey ditolak",
-		Text:  "Passkey \"" + v.name + "\" ditolak karena terlihat dipakai dari salinan lain. Hapus passkey itu di Keamanan, lalu buat yang baru. Kalau perlu, akhiri sesi lain."})
+		Text:  "Passkey \"" + v.name + "\" ditolak karena terlihat dipakai dari salinan lain. Hapus passkey itu di Keamanan, lalu buat yang baru. Kalau perlu, akhiri sesi lain.",
+		Local: fixedNotice("Passkey ditolak", "Passkey \"{name}\" ditolak karena terlihat dipakai dari salinan lain. Hapus passkey itu di Keamanan, lalu buat yang baru. Kalau perlu, akhiri sesi lain.", map[string]string{"name": v.name})})
 }
 
 // FinishPasskeySignIn checks a sign-in without a password and opens a full session (method passkey) that counts as
@@ -979,7 +1001,8 @@ func (s *Service) RemovePasskey(ctx context.Context, u *User, id, ip string) err
 		s.Notify(context.WithoutCancel(ctx), Notice{UserID: u.ID, Kind: "kernel.auth.passkey_removed",
 			ID:    "kernel.auth.passkey_removed:" + strconv.FormatInt(u.ID, 10) + ":" + strconv.FormatInt(s.now().UnixNano(), 10),
 			Title: "Passkey dihapus",
-			Text:  "Passkey \"" + name + "\" dihapus dari akunmu. Kalau bukan kamu, ganti kata sandimu dan hubungi pemilik usaha."})
+			Text:  "Passkey \"" + name + "\" dihapus dari akunmu. Kalau bukan kamu, ganti kata sandimu dan hubungi pemilik usaha.",
+			Local: fixedNotice("Passkey dihapus", "Passkey \"{name}\" dihapus dari akunmu. Kalau bukan kamu, ganti kata sandimu dan hubungi pemilik usaha.", map[string]string{"name": name})})
 	}
 	return nil
 }

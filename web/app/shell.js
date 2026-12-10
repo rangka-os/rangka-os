@@ -891,7 +891,7 @@
     return h("div", { className: "ap-signin-options" }, buttons,
       buttons.length && showForm ? h("div", { className: "ap-signin-or", role: "separator" }, "atau") : null,
       showForm ? form : null, ownerLink,
-      passkeyBtn && (showForm || buttons.length) ? h("div", { className: "ap-signin-or", role: "separator" }, "atau") : null, passkeyBtn);
+      passkeyBtn && (showForm || buttons.length) ? h("div", { className: "ap-signin-or", role: "separator" }, T("atau")) : null, passkeyBtn);
   }
 
   function SignInScreen(p) {

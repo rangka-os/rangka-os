@@ -226,3 +226,20 @@ test("passkeyHostOk: the relying party's host or one below it, never an IP addre
   assert.strictEqual(A.passkeyHostOk("localhost", "LOCALHOST"), true);
   assert.strictEqual(A.passkeyHostOk("", "toko.id"), false);
 });
+
+test("the passkey words follow the person's language (contract 0127 x 0125)", () => {
+  const fs = require("fs"), path = require("path"), vm = require("vm");
+  const w = {};
+  const ctx = { window: w, Date, Intl };
+  for (const f of ["i18n.js", "i18n/en.js"]) vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", f), "utf8"), ctx, { filename: f });
+  w.RangkaI18n.set({ language: "en", timezone: "Asia/Jakarta" });
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "security.js"), "utf8"), ctx, { filename: "security.js" });
+  const S = w.RangkaApp;
+  const now = new Date("2026-12-10T10:00:00Z");
+  assert.strictEqual(S.passkeyMetaText({ created_at: "2026-12-01T03:00:00Z", last_used_at: "2026-12-10T09:55:00Z", synced: true }, now),
+    "Created 1 Dec 2026 · Last used 5 minutes ago · Synced");
+  assert.strictEqual(S.passkeyMetaText({ last_used_at: "" }, now), "Never used");
+  assert.strictEqual(S.passkeyErrorText({ name: "NotAllowedError" }), "The passkey was cancelled or timed out. Try again.");
+  assert.strictEqual(S.sessionMetaText({ ip: "10.20.30.40", current: true, method: "passkey" }, now), "10.20.30.40 · In use · via passkey");
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(S.twoFactorLabel({ passkey: true }))), { text: "On through a passkey", tone: "ok" });
+});

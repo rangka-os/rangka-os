@@ -127,7 +127,7 @@ share: [kasir]
   | `409 booking_too_many` | the visitor's phone already holds 3 bookings of this link that start in the future |
   | `409 booking_refused` | a rule of the model or of `<model>_guard` refused (its message; any other message stays in the log) |
 
-  plus 0109 §2's visitor codes, `portal_text`, `portal_form_stale`, `portal_daily_max`, `rate_limited`, `413` over 8 KB,
+  plus 0109 §2's visitor codes, `order_note` (a note over 140 characters, as an order's), `portal_form_stale`, `portal_daily_max`, `rate_limited`, `413` over 8 KB,
   and `Idempotency-Key` (0109 §5, scoped to the open link and the address). The honeypot answers a `201` with a fake
   name and receipt, as a catalogue does.
 - Created: `201 {name, url}` where `url` is a receipt link (0109 §3: kind `receipt`, a token, 30 days, made by the open
@@ -186,8 +186,8 @@ catalogue fixture `open-portal`, the table fixture `order-page`, the booking fix
 - **booking**: picks a service, a resource and a day, books the first free hour, lands on the receipt, sees the hour
   taken for the next visitor, cancels and sees it free again.
 
-Each scenario fails on a console error, a failed request, a horizontal scroll at that width, or a tap target under
-40 px high.
+Each scenario fails on a console error, an unexpected HTTP error or failed request, a horizontal scroll at that width,
+or a visible control smaller than 24 × 24 px (WCAG 2.5.8; a radio is measured by its label row).
 
 ## Decisions
 
@@ -219,6 +219,23 @@ Made while writing and building this contract, with the option most consistent w
     wrote.
 12. **Times are the organisation's zone** (`config.timezone`): the visitor's device zone is not asked for, the page
     shows times as the business says them ("jam 15.00").
+
+## As built (10 Dec 2026)
+
+- `meta/portal_booking.go` parses the slots, `meta/validate_portal_booking.go` and `check_booking` in
+  `tools/rangka_validate.py` validate them, `engine/insertcheck.go` is the seam of §4, `api/portal_booking.go` the routes,
+  `web/portal/booking.js` the page and its receipt, `web/portal/test_portal.py` the suite of §8 (`--cluster URL` or
+  `$RANGKA_TEST_DATABASE_URL` reuses a running Postgres instead of starting one).
+- No new table and no backup change: bookings are module records, receipts are `rk_portal_links` rows (0109).
+- No MCP tool and no skill change: no portal page type has either; a page is a module file the existing `.rk` skills
+  cover through the schema.
+- A model numbered by a counter (`naming: RS-{#####}`) already serialises its creates on the counter row, which hides a
+  missing lock in a concurrency test. The server tests therefore hold the booking lock themselves and check that no
+  visitor's booking is written until they let go (a removed lock fails them), and the capacity test books a submittable
+  model, whose drafts take no counter.
+- The test fixture `booking-portal` has an anchored page (services, chairs per outlet, `any`, closed dates) and an
+  unanchored class page with `capacity: 2`; `broken-booking-portal` carries every code of §1.
+- `broken-portal`'s reserved page now uses `documents`, the one type still refused as `portal_type_unbuilt`.
 
 ## Limits
 

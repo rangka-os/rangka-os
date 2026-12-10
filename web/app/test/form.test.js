@@ -344,3 +344,14 @@ test("rename helpers", () => {
   assert.strictEqual(A.renameFailure({ status: 0 }, true).message, "Tidak bisa terhubung ke server. Coba lagi.");
   assert.strictEqual(A.renameFailure({ status: 409, code: "rename_not_allowed", message: "Nama pelanggan tidak bisa diganti" }, true).message, "Nama pelanggan tidak bisa diganti");
 });
+
+test("serverErrors reads a script's refusal (422 script_failed, contract 0108 §6) as field errors", () => {
+  const A = load();
+  const listed = { error: { code: "script_failed", message: "Satu", script: "cek", field: "due_date", errors: [{ field: "due_date", code: "script_failed", message: "Satu" }, { field: "notes", code: "script_failed", message: "Dua" }] } };
+  assert.deepStrictEqual(plain(A.mapServerErrors(MODELS.sales_invoice, A.serverErrors(listed))), { fields: { due_date: "Satu", notes: "Dua" }, rest: [] });
+  const thrown = { error: { code: "script_failed", message: "Skrip cek berhenti: script_limit cpu", script: "cek", limit: "cpu" } };
+  assert.deepStrictEqual(plain(A.mapServerErrors(MODELS.sales_invoice, A.serverErrors(thrown))), { fields: {}, rest: ["Skrip cek berhenti: script_limit cpu"] });
+  assert.deepStrictEqual(plain(A.serverErrors({ errors: [{ field: "notes", message: "x" }] })), [{ field: "notes", message: "x" }]);
+  assert.deepStrictEqual(plain(A.serverErrors({ error: { code: "forbidden", message: "no" } })), []);
+  assert.deepStrictEqual(plain(A.serverErrors(null)), []);
+});

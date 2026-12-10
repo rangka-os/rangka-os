@@ -40,7 +40,7 @@
   function layerOf(path) {
     if (path === "system.rk") return 2;
     if (/^connectors\//.test(path)) return 3;
-    if (/^(features|config)\.rk$/.test(path) || /^(custom|mappings)\//.test(path)) return 4;
+    if (/^(features|config)\.rk$/.test(path) || /^(custom|mappings|scripts)\//.test(path)) return 4;
     if (/^(apps|modules)\//.test(path) || path === "rangka.lock") return 5;
     return 6;
   }
@@ -62,6 +62,7 @@
       var p = op.path || "", m;
       if (op.op === "delete") return up("high");
       if (p === "system.rk" || /\/roles\//.test(p)) return up("high");
+      if (/^((apps|modules)\/[a-z0-9_]+\/)?scripts\/[a-z0-9_]+\.(rk|js)$/.test(p)) return up("high"); // contract 0108 §2: every script change
       if (p === "features.rk") return up("medium");
       if (/^connectors\//.test(p)) return up("medium");
       if (/^mappings\//.test(p)) { // contract 0081 §4: medium, high when a money or stock field is mapped
@@ -318,6 +319,34 @@
     function nowIso() { return new Date().toISOString().replace(/\.\d{3}Z$/, "Z"); }
     function reply(v) { return new Promise(function (res) { setTimeout(function () { res(clone(v)); }, latency + Math.random() * latency * 0.6); }); }
     function fail(status, code, message, extra) { var body = Object.assign({ error: { code: code, message: message } }, extra || {}); return new Promise(function (_, rej) { setTimeout(function () { rej(ApiError(status, code, message, body)); }, latency); }); }
+    /** The demo site's scripts (contract 0108): one validate shared with the form, one api and one schedule, with runs. */
+    function demoScripts() {
+      if (db.scripts) return db.scripts;
+      var t0 = Date.now(), at = function (min) { return new Date(t0 - min * 60000).toISOString().replace(/\.\d{3}Z$/, "Z"); };
+      db.scripts = [
+        { name: "cek_tanggal_kirim", label: { id: "Tanggal kirim sesudah tanggal pesan" }, unit: "site", model: "deal", on: "validate", runs: ["form", "server"],
+          limits: { CPUMs: 200, MemoryMB: 16, Calls: 50, Rows: 2000 }, version: "9f2c4b7e1a0d3c5e8b6a4f2d1c0e9b8a7f6e5d4c3b2a1f0e9d8c7b6a5f4e3d2c", file: "scripts/cek_tanggal_kirim.rk",
+          disabled: null, stats: { last_run_at: at(4), last_outcome: "ok", runs: 128, failures: 2 },
+          manifest: { script: "cek_tanggal_kirim", model: "deal", on: "validate", runs: ["form", "server"] },
+          code: "function validate(doc, ctx) {\n  if (doc.close_date && doc.close_date < rk.now().slice(0, 10) && !rk.get(\"customer\", doc.customer).vip) {\n    return { error: \"Perkiraan closing harus sesudah hari ini.\", field: \"close_date\" };\n  }\n}\n",
+          runs_log: [
+            { id: 903, script: "cek_tanggal_kirim", trigger: "event", event: "validate", model: "deal", record: "DEAL-00042", actor: "rina@kopisenja.id", run_id: "run_4f1a9c2b7d3e5a60", started_at: at(4), cpu_us: 1840, memory_bytes: 1048576, calls: 2, outcome: "ok" },
+            { id: 902, script: "cek_tanggal_kirim", trigger: "event", event: "validate", model: "deal", record: "DEAL-00041", actor: "budi@kopisenja.id", run_id: "run_0c7e2a9b4f1d6e83", started_at: at(31), cpu_us: 201400, memory_bytes: 1048576, calls: 1, outcome: "limit", error: "script_limit cpu" },
+            { id: 899, script: "cek_tanggal_kirim", trigger: "event", event: "validate", model: "deal", record: "DEAL-00039", actor: "rina@kopisenja.id", run_id: "run_7b3d9e1f5a2c8b40", started_at: at(95), cpu_us: 2120, memory_bytes: 1048576, calls: 3, outcome: "failed", error: "Cannot read properties of null (reading 'vip')", line: 2, log: "pelanggan CUST-0099 tidak terbaca" }] },
+        { name: "rekap_penjualan", label: { id: "Rekap penjualan untuk kasir" }, unit: "site", on: "api", runs: ["server"], run_as: "sales_manager", path: "/api/v1/m/rekap_penjualan", callers: ["owner", "sales_manager"],
+          limits: { CPUMs: 2000, MemoryMB: 32, Calls: 200, Rows: 10000 }, version: "1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a", file: "scripts/rekap_penjualan.rk",
+          disabled: null, stats: { last_run_at: at(12), last_outcome: "ok", runs: 40, failures: 0 },
+          manifest: { script: "rekap_penjualan", on: "api", run_as: "sales_manager" },
+          code: "function api(body, ctx) {\n  const rows = rk.find(\"sales_invoice\", \"docstatus == 1\", { fields: [\"grand_total\"], limit: 200 });\n  rk.log(\"faktur \" + rows.length);\n  return { total: rows.reduce((s, r) => s + r.grand_total, 0) };\n}\n",
+          runs_log: [{ id: 901, script: "rekap_penjualan", trigger: "api", event: "api", caller: "ceo@saga.co.id", actor: "script:rekap_penjualan (run_as sales_manager)", run_id: "run_2d8f0b6a3c9e1f47", started_at: at(12), cpu_us: 9300, memory_bytes: 2097152, calls: 2, outcome: "ok", log: "faktur 37" }] },
+        { name: "pengingat_tempo", label: { id: "Pengingat faktur jatuh tempo" }, unit: "site", on: "schedule", runs: ["server"], run_as: "sales_manager", schedule: "0 7 * * *",
+          limits: { CPUMs: 10000, MemoryMB: 64, Calls: 1000, Rows: 50000 }, version: "aa11bb22cc33dd44ee55ff66aa77bb88cc99dd00ee11ff22aa33bb44cc55dd66", file: "scripts/pengingat_tempo.rk",
+          disabled: { disabled_at: at(600), disabled_by: "ceo@saga.co.id", version: "aa11bb22cc33dd44ee55ff66aa77bb88cc99dd00ee11ff22aa33bb44cc55dd66" }, stats: { last_run_at: at(1500), last_outcome: "failed", runs: 9, failures: 6 },
+          manifest: { script: "pengingat_tempo", on: "schedule", run_as: "sales_manager", schedule: "0 7 * * *" },
+          code: "function schedule(_, ctx) {\n  for (const inv of rk.find(\"sales_invoice\", \"docstatus == 1 && paid_amount < grand_total\", { limit: 200 })) {\n    rk.notify(\"sales_manager\", \"Jatuh tempo\", inv.name);\n  }\n}\n",
+          runs_log: [{ id: 700, script: "pengingat_tempo", trigger: "schedule", event: "schedule", actor: "script:pengingat_tempo (run_as sales_manager)", run_id: "job_1201", started_at: at(1500), cpu_us: 3100, memory_bytes: 4194304, calls: 21, outcome: "failed", error: "rk.notify: at most 20 notices per run" }] }];
+      return db.scripts;
+    }
     function emit(event, data) { listeners.forEach(function (l) { if (!l.models || event !== "record" || l.models.indexOf(data.model) >= 0) l.fn({ event: event, data: data, at: nowIso() }); }); }
     function me() {
       var u = clone(db.me.user), owner = db.role === "owner";
@@ -930,6 +959,30 @@
         st.index.request_only = requestOnly(); st.index.offline = st.index.offline || requestOnly();
         return reply(st);
       },
+      /** GET /api/v1/scripts in demo mode (contract 0108 §7): owner and head office. */
+      scripts: function () {
+        if (["owner", "head_office"].indexOf(db.role) < 0) return fail(403, "forbidden", "Hanya pemilik atau kantor pusat yang bisa melihat skrip.");
+        return reply({ scripts: demoScripts().map(function (x) { var c = clone(x); delete c.code; delete c.manifest; delete c.runs_log; return c; }) });
+      },
+      script: function (name) {
+        if (["owner", "head_office"].indexOf(db.role) < 0) return fail(403, "forbidden", "Hanya pemilik atau kantor pusat yang bisa melihat skrip.");
+        var x = demoScripts().filter(function (s) { return s.name === name; })[0];
+        if (!x) return fail(404, "not_found", "Skrip tidak ditemukan.");
+        var c = clone(x); delete c.runs_log; return reply(c);
+      },
+      scriptRuns: function (name) {
+        var x = demoScripts().filter(function (s) { return s.name === name; })[0];
+        if (!x) return fail(404, "not_found", "Skrip tidak ditemukan.");
+        return reply({ runs: clone(x.runs_log || []) });
+      },
+      disableScript: function (name) {
+        if (db.role !== "owner") return fail(403, "forbidden", "Hanya pemilik usaha yang masuk lewat browser yang bisa mematikan skrip.");
+        var x = demoScripts().filter(function (s) { return s.name === name; })[0];
+        if (!x) return fail(404, "not_found", "Skrip tidak ditemukan.");
+        var changed = !x.disabled;
+        if (changed) x.disabled = { disabled_at: nowIso(), disabled_by: "ceo@saga.co.id", version: x.version };
+        return reply({ script: name, disabled: true, changed: changed, at: nowIso() });
+      },
       /** GET /api/v1/patches in demo mode: the installed units' data patches and this org's record (contract 0134 §6). */
       patches: function () {
         return reply({ patches: clone((db.packages || {}).patches || []) });
@@ -1146,6 +1199,15 @@
       /** POST /api/v1/packages/plan {install|upgrade|uninstall: [names], to?} → the change set, validated and previewed with preview.packages.
        *  Install mixed with uninstall is 422. */
       packagesPlan: pick(function (body) { return post("/api/v1/packages/plan", body); }, function (body) { return demo.packagesPlan(body); }),
+      /** GET /api/v1/scripts → {scripts: [{name, label, unit, model, on, runs, async, run_as, schedule, path, callers, limits, version, file,
+       *  disabled, stats}]} (contract 0108 §7). Owner and head office. */
+      scripts: pick(function () { return get("/api/v1/scripts"); }, function () { return demo.scripts(); }),
+      /** GET /api/v1/scripts/{name} → the script with its code and manifest. */
+      script: pick(function (name) { return get("/api/v1/scripts/" + encodeURIComponent(name)); }, function (name) { return demo.script(name); }),
+      /** GET /api/v1/scripts/{name}/runs → {runs}: the run log, newest first, kept 14 days. */
+      scriptRuns: pick(function (name, q) { return get("/api/v1/scripts/" + encodeURIComponent(name) + "/runs" + qs(q)); }, function (name) { return demo.scriptRuns(name); }),
+      /** POST /api/v1/scripts/{name}/disable → {script, disabled, changed}: the owner's switch, without a change set (contract 0108 §6). */
+      disableScript: pick(function (name) { return post("/api/v1/scripts/" + encodeURIComponent(name) + "/disable"); }, function (name) { return demo.disableScript(name); }),
       /** GET /api/v1/patches → {patches: [{unit, name, since, label, file, applied_at, baseline, created, updated, deleted}]} (contract 0134 §6). */
       patches: pick(function () { return get("/api/v1/patches"); }, function () { return demo.patches(); }),
       /** POST /api/v1/packages/refresh → {serial, refreshed_at}. 409 package_fetch_unavailable on a request-only kernel. */

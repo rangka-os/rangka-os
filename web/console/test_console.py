@@ -42,7 +42,7 @@ REACT = {"react.production.min.js": os.path.join(args.react_dir, "react.producti
 ROUTES = ["ringkasan", "system", "system/source", "connectors", "webhooks", "webhooks/wh_3b1f0a9c2d4e", "webhooks/site.data_harian", "webhooks/site.laporan_harian", "mappings", "mappings/hubspot_deal", "orgs", "orgs/cv-maju-jaya", "sso", "apps", "apps/model/deal", "apps/model/deal/views",
           "apps/model/deal/rules", "apps/model/lead/caps", "apps/model/sales_invoice/source", "apps/model/customer", "apps/model/customer/views", "apps/model/customer/source", "apps/dashboard/crm_overview", "apps/flow/whatsapp_to_lead",
           "apps/app/crm", "processes", "catalogue", "packages", "processes/lead_to_cash", "processes/quote_to_cash", "appearance", "changesets", "changesets/cs_ai7k2p9q", "changesets/cs_sy9q4w2e", "changesets/cs_tm3x8a1b", "changesets/cs_ai2r7d4n", "changesets/cs_ai5ig3wq", "audit", "sampah",
-          "jobs", "jobs/1284", "errors", "errors/1"]
+          "jobs", "jobs/1284", "errors", "errors/1", "scripts", "scripts/cek_tanggal_kirim", "scripts/pengingat_tempo"]
 failures, notes = [], []
 
 
@@ -586,6 +586,46 @@ with sync_playwright() as pw:
     page.wait_for_selector(".rk-alert:has-text('Hanya pemilik usaha')", timeout=5000)
     if errs:
         fail(f"errors non-owner: console errors {errs[:3]}")
+    ctx.close()
+
+    # 1f. Skrip (contract 0108): the list with each script's state and last run; a script's drawer has its code and run
+    #     log; the owner switches one off after a confirmation (then the drawer says a change set turns it on again);
+    #     a sales manager gets the owner and head-office notice; at both widths
+    for width in (1440, 390):
+        ctx, page, errs = new_page(browser, width, "light")
+        page.goto(BASE + "?demo=1#/scripts")
+        page.wait_for_function("document.querySelector('.cn-main') && document.querySelector('.cn-main').innerText.includes('Rekap penjualan untuk kasir')", timeout=15000)
+        txt = page.locator(".cn-main").inner_text()
+        for want in ("Tanggal kirim sesudah tanggal pesan", "Rekap penjualan untuk kasir", "Dimatikan", "1 skrip dimatikan", "Validasi"):
+            if want not in txt:
+                fail(f"{width} scripts: missing {want!r} in {txt[:300]!r}")
+        page.locator(".rk-table tbody tr", has_text="Tanggal kirim sesudah tanggal pesan").first.click()
+        page.wait_for_selector(".rk-drawer .rk-table tbody tr", timeout=5000)
+        dtxt = page.locator(".rk-drawer").inner_text()
+        for want in ("function validate", "Kena batas", "script_limit cpu", "baris 2", "juga di formulir", "Matikan skrip"):
+            if want not in dtxt:
+                fail(f"{width} scripts drawer: missing {want!r} in {dtxt[:400]!r}")
+        page.locator(".rk-drawer").get_by_role("button", name="Matikan skrip").click()
+        page.get_by_role("alertdialog").get_by_role("button", name="Matikan").click()
+        page.wait_for_selector(".rk-drawer .cn-note:has-text('change set yang mengubah berkas skrip ini')", timeout=5000)
+        ov = page.evaluate(OVERFLOW_JS)
+        if ov["doc"] > ov["W"] + 1 or ov["out"]:
+            fail(f"{width} scripts drawer: overflow {ov}")
+        if args.shots:
+            page.screenshot(path=os.path.join(args.shots, f"scripts-{width}.png"))
+        page.get_by_role("button", name="Tutup").first.click()
+        page.wait_for_selector(".rk-alert:has-text('2 skrip dimatikan')", timeout=5000)
+        if errs:
+            fail(f"{width} scripts: console errors {errs[:3]}")
+        ctx.close()
+    ctx, page, errs = new_page(browser, 1440, "light")  # scripts are the owner's and head office's
+    page.goto(BASE + "?demo=1#/scripts")
+    page.wait_for_function("document.querySelector('.cn-main') && document.querySelector('.cn-main').innerText.includes('Rekap penjualan untuk kasir')", timeout=15000)
+    page.locator(".cn-demo-note .rk-seg button", has_text="Manajer sales").click()
+    page.locator(".cn-main").get_by_role("button", name="Muat ulang").click()
+    page.wait_for_selector(".rk-alert:has-text('Hanya pemilik atau kantor pusat')", timeout=5000)
+    if errs:
+        fail(f"scripts non-owner: console errors {errs[:3]}")
     ctx.close()
 
     # 2. no ?demo=1: the static server has no kernel, so the adapter falls back to demo

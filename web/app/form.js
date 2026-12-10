@@ -85,6 +85,17 @@
 
   /** 422 errors → {fields: {name: message}, rest: [message]}. "items.0.item" belongs to "items"; a rule error without a
    *  field goes to ruleField; anything else is listed in the summary. */
+  /** The field errors of a 422: a validation's errors, or a script's (script_failed keeps them inside error, with the
+   *  failing field beside its message, contract 0108 §6). */
+  function serverErrors(body) {
+    if (!body) return [];
+    if (Array.isArray(body.errors)) return body.errors;
+    var er = body.error || {};
+    if (Array.isArray(er.errors) && er.errors.length) return er.errors;
+    if (er.code === "script_failed" && er.message) return [{ field: er.field || "", code: er.code, message: er.message }];
+    return [];
+  }
+
   function mapServerErrors(mm, errors) {
     var out = { fields: {}, rest: [] };
     (errors || []).forEach(function (e) {
@@ -266,6 +277,7 @@
   RA.ruleField = ruleField;
   RA.newValues = newValues; // contract 0076 §4 (pure: exported before the React parts)
   RA.mapServerErrors = mapServerErrors;
+  RA.serverErrors = serverErrors;
   RA.lifecycleSteps = lifecycleSteps;
   RA.docPanelSections = docPanelSections;
 
@@ -551,7 +563,7 @@
       if (e.needsForce) { setWarn(e.warnings && e.warnings.length ? e.warnings : [{ message: e.message }]); return; }
       if (e.status === 409 && e.code === "linked" && e.body && e.body.error) { setBlocked(e.body.error); return; }
       if (e.status === 422) {
-        var mapped = mapServerErrors(mm, (e.body && e.body.errors) || []);
+        var mapped = mapServerErrors(mm, serverErrors(e.body));
         if (!Object.keys(mapped.fields).length && !mapped.rest.length) mapped.rest.push(e.message);
         setSrvErr(mapped);
         return;

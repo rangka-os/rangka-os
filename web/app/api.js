@@ -23,8 +23,10 @@
     e.fieldErrors = {};
     e.warnings = [];
     e.needsForce = false;
-    if (body && Array.isArray(body.errors)) {
-      body.errors.forEach(function (x) {
+    // a script's refusal (422 script_failed, contract 0108 §6) carries its field errors inside error
+    var list = body && (Array.isArray(body.errors) ? body.errors : body.error && Array.isArray(body.error.errors) ? body.error.errors : null);
+    if (list) {
+      list.forEach(function (x) {
         if (x && x.field && !(x.field in e.fieldErrors)) e.fieldErrors[x.field] = x.message;
       });
       e.warnings = body.warnings || [];

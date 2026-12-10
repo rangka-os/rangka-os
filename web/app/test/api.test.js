@@ -84,6 +84,14 @@ test("list builds the query string and sends credentials", async () => {
   assert.strictEqual(f.calls[0].init.credentials, "include");
 });
 
+test("422 script_failed maps the script's field errors (contract 0108 §6)", async () => {
+  const f = stub([json(422, { error: { code: "script_failed", message: "Nama ditolak.", script: "cek", field: "customer_name", errors: [{ field: "customer_name", code: "script_failed", message: "Nama ditolak." }] } })]);
+  const e = await rejected(RA({ fetch: f }).create("customer", {}));
+  assert.strictEqual(e.status, 422);
+  assert.strictEqual(e.code, "script_failed");
+  assert.strictEqual(e.fieldErrors.customer_name, "Nama ditolak.");
+});
+
 test("baseUrl is prefixed", async () => {
   const f = stub([json(200, { data: [], total: 0 })]);
   await RA({ baseUrl: "http://k:8080", fetch: f }).list("lead");

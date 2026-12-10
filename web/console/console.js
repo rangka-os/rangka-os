@@ -229,6 +229,7 @@
     { id: "processes", label: "Proses", icon: "time", group: "Lapis 5 · Aplikasi" },
     { id: "catalogue", label: "Katalog", icon: "store", group: "Lapis 5 · Aplikasi" },
     { id: "packages", label: "Paket", icon: "store", group: "Lapis 5 · Aplikasi" },
+    { id: "scripts", label: "Skrip", icon: "invoice", group: "Lapis 5 · Aplikasi" },
     { id: "appearance", label: "Tampilan", icon: "palette", group: "Lapis 6 · Presentasi" },
     { id: "changesets", label: "Change set", icon: "amend", group: "Tata kelola" },
     { id: "audit", label: "Audit log", icon: "shield", group: "Tata kelola" },
@@ -2196,6 +2197,87 @@
       headerActions: d ? errStateLoz(d.state) : null }, content);
   }
 
+  /* ================================================================ Skrip (contract 0108) */
+  var SCRIPT_ON = { before_save: "Sebelum simpan", validate: "Validasi", after_save: "Sesudah simpan", after_submit: "Sesudah diajukan", after_cancel: "Sesudah dibatalkan", api: "Endpoint API", schedule: "Terjadwal" };
+  var SCRIPT_OUTCOME = { ok: ["ok", "Berhasil"], failed: ["bad", "Gagal"], limit: ["warn", "Kena batas"], skipped: ["default", "Dilewati"] };
+  var SCRIPT_TRIGGER = { event: "Data disimpan", async: "Antrean", api: "Panggilan API", schedule: "Jadwal" };
+  function scriptOutcomeLoz(v) { var x = SCRIPT_OUTCOME[v] || ["default", v || "—"]; return h(R.Lozenge, { tone: x[0] }, x[1]); }
+  function scriptStateLoz(sc) { return sc.disabled ? h(R.Lozenge, { tone: "bad" }, "Dimatikan") : h(R.Lozenge, { tone: "ok" }, "Aktif"); }
+  function scriptKind(sc) {
+    var k = SCRIPT_ON[sc.on] || sc.on;
+    if (sc.model) k += " · " + sc.model;
+    if (sc.async) k += " · antrean";
+    if ((sc.runs || []).indexOf("form") >= 0) k += " · juga di formulir";
+    return k;
+  }
+  function ScriptsScreen(ctx) {
+    var list = useLoad(function () { return api.scripts(); }, [ctx.csRev]);
+    var open = ctx.route.parts[0] ? decodeURIComponent(ctx.route.parts[0]) : null;
+    var rows = ((list.data && list.data.scripts) || []).map(function (sc) { return Object.assign({}, sc, { id: sc.name }); });
+    var off = rows.filter(function (r) { return r.disabled; }).length;
+    var head = h(R.PageHeader, { title: "Skrip", breadcrumb: ["Rangka Console", "Lapis 5", "Skrip"], onNavigate: function () {},
+      subtitle: "Kode kecil yang berjalan di dalam kernel saat data disimpan, saat endpoint dipanggil, atau sesuai jadwal. Setiap perubahan skrip lewat change set berisiko tinggi.",
+      extra: [h(R.Button, { key: "r", icon: "refresh", onClick: list.reload }, "Muat ulang")] });
+    var body;
+    if (list.error && list.error.status === 403) body = h(R.Alert, { tone: "warn", title: "Hanya pemilik atau kantor pusat" }, "Skrip dan log jalannya bisa memuat isi data usaha, jadi hanya pemilik usaha dan kantor pusat yang bisa membukanya.");
+    else if (list.error) body = h(ErrorBox, { error: list.error, onRetry: list.reload });
+    else body = h(React.Fragment, null,
+      off ? h(R.Alert, { tone: "warn", title: off + " skrip dimatikan" }, "Skrip yang dimatikan dilewati sejak panggilan berikutnya. Menyalakannya lagi lewat change set yang mengubah skrip itu.") : null,
+      h(R.Table, { card: false, loading: list.loading && !list.data, loadingRows: 4, searchPlaceholder: "Cari skrip…", rows: rows, onOpen: function (r) { ctx.nav("/scripts/" + encodeURIComponent(r.name)); },
+        emptyText: "Situs ini belum punya skrip. Skrip adalah jalan terakhir: pakai aturan, flow dan workflow dulu.",
+        columns: [{ key: "name", label: "Skrip", render: function (v, r) { return h("span", { className: "cn-cell-title" }, h("b", null, L(r.label) || v), h("small", null, mono(v), " · " + r.unit)); } },
+          { key: "on", label: "Kapan", render: function (v, r) { return h("span", { className: "cn-cell-title" }, h("b", null, SCRIPT_ON[v] || v), h("small", null, r.model || r.path || r.schedule || "")); } },
+          { key: "disabled", label: "Status", render: function (v, r) { return scriptStateLoz(r); } },
+          { key: "stats", label: "Terakhir jalan", render: function (v) { return v && v.last_run_at ? h("span", { className: "cn-chips" }, scriptOutcomeLoz(v.last_outcome), h("span", { className: "cn-muted", title: dt(v.last_run_at) }, rel(v.last_run_at))) : h("span", { className: "cn-faint" }, "Belum pernah"); } },
+          { key: "fails", label: "Gagal (14 hari)", numeric: true, render: function (v, r) { var st = r.stats || {}; return num(st.failures || 0) + " / " + num(st.runs || 0); } }] }));
+    return h(React.Fragment, null, head, h("div", { className: "rk-shell-content" }, body),
+      open ? h(ScriptDetail, { key: open, ctx: ctx, name: open, onClose: function () { ctx.nav("/scripts"); }, onChanged: list.reload }) : null);
+  }
+  function ScriptDetail(p) {
+    var ctx = p.ctx, sc = useLoad(function () { return api.script(p.name); }, [p.name, ctx.csRev]);
+    var runs = useLoad(function () { return api.scriptRuns(p.name); }, [p.name, ctx.csRev]);
+    var ds = useState(false), dlg = ds[0], setDlg = ds[1], bs = useState(false), busy = bs[0], setBusy = bs[1];
+    var roles = (ctx.me || {}).roles || [], isOwner = roles.indexOf("owner") >= 0;
+    function disable() {
+      setBusy(true);
+      api.disableScript(p.name).then(function () { setBusy(false); setDlg(false); ctx.toast("ok", "Skrip dimatikan", "Dilewati sejak panggilan berikutnya."); sc.reload(); p.onChanged(); },
+        function (e) { setBusy(false); setDlg(false); ctx.toast("bad", e.status === 403 ? "Tidak ada akses" : "Tidak berhasil", e.message); });
+    }
+    var d = sc.data;
+    var lim = d && d.limits || {};
+    var content = sc.error ? h(R.DrawerSection, null, h(ErrorBox, { error: sc.error, onRetry: sc.reload })) : !d ? h(R.DrawerSection, null, h(Loading)) : h(React.Fragment, null,
+      h(R.DrawerSection, { title: "Ringkasan" },
+        h(R.Descriptions, { column: 2, items: [["Kapan", scriptKind(d)], ["Berjalan sebagai", d.run_as ? h("span", null, "peran ", mono(d.run_as)) : "orang yang menyimpan"],
+          d.path ? ["Endpoint", mono("POST " + d.path)] : ["Model", d.model ? mono(d.model) : "—"], d.callers ? ["Boleh memanggil", (d.callers || []).join(", ") || "—"] : ["Jadwal", d.schedule ? mono(d.schedule) : "—"],
+          ["Batas", num(lim.CPUMs) + " ms CPU · " + num(lim.MemoryMB) + " MB · " + num(lim.Calls) + " panggilan · " + num(lim.Rows) + " baris"], ["Versi", mono((d.version || "").slice(0, 12))],
+          ["Berkas", mono(d.file)], ["Status", d.disabled ? h("span", null, scriptStateLoz(d), " oleh " + (d.disabled.disabled_by || "—") + ", " + rel(d.disabled.disabled_at)) : scriptStateLoz(d)]] }),
+        d.disabled ? h("p", { className: "cn-note" }, "Menyalakan lagi butuh change set yang mengubah berkas skrip ini (berisiko tinggi), supaya perbaikannya ditinjau dulu.")
+          : h("div", { className: "cn-hook-acts", style: { marginTop: "12px" } },
+            h(R.Button, { size: "sm", variant: "danger", icon: "warning", disabled: busy || !isOwner, title: isOwner ? undefined : "Hanya pemilik usaha", onClick: function () { setDlg(true); } }, "Matikan skrip"),
+            h("span", { className: "cn-muted" }, "Tanpa change set; tercatat di audit log.")),
+        d.disabled ? h("div", { className: "cn-hook-acts" }, h(R.Button, { size: "sm", icon: "add", onClick: function () { ctx.openPropose(d.file.replace(/\.rk$/, ".js")); } }, "Usulkan perbaikan")) : null),
+      h(R.DrawerSection, { title: "Kode" }, h(CodeView, { text: d.code || "", label: d.file.replace(/\.rk$/, ".js"), maxHeight: 320 })),
+      h(R.DrawerSection, { title: "Log jalan" },
+        runs.error ? h(ErrorBox, { error: runs.error, onRetry: runs.reload })
+        : !runs.data ? h(Loading, { lines: 3 })
+        : (runs.data.runs || []).length ? h(R.Table, { card: false, searchPlaceholder: "Cari jalan…", rows: runs.data.runs.map(function (r) { return Object.assign({}, r, { id: String(r.id) }); }),
+          columns: [{ key: "started_at", label: "Waktu", render: function (v, r) { return h("span", { className: "cn-cell-title" }, h("b", { className: "cn-nowrap", title: dt(v) }, rel(v)), h("small", null, SCRIPT_TRIGGER[r.trigger] || r.trigger)); } },
+            { key: "outcome", label: "Hasil", render: function (v) { return scriptOutcomeLoz(v); } },
+            { key: "record", label: "Data", render: function (v, r) { return v ? h("span", { className: "cn-cell-title" }, h("b", null, mono(v)), h("small", null, r.model)) : r.caller ? h("span", { className: "cn-cell-title" }, h("b", null, r.caller), h("small", null, "pemanggil")) : "—"; } },
+            { key: "actor", label: "Sebagai", render: function (v) { return v || "—"; } },
+            { key: "cpu_us", label: "CPU", numeric: true, render: function (v, r) { return (v / 1000).toLocaleString("id-ID", { maximumFractionDigits: 1 }) + " ms · " + num(r.calls) + " panggilan"; } },
+            { key: "error", label: "Galat dan log", render: function (v, r) {
+              return h("span", { className: "cn-cell-title" }, v ? h("span", { className: "cn-err" }, v + (r.line ? " (baris " + r.line + ")" : "")) : null,
+                r.log ? h("details", null, h("summary", null, "Log"), h("pre", { className: "cn-err-msg" }, r.log)) : v ? null : h("span", { className: "cn-faint" }, "—"));
+            } }] })
+          : h("p", { className: "cn-empty-line" }, "Belum ada jalan dalam 14 hari terakhir. Jalan di formulir tidak dicatat di server."),
+        h("p", { className: "cn-note" }, "Log disimpan 14 hari. Rahasia konektor dan alamat email disamarkan sebelum disimpan.")));
+    return h(R.Drawer, { title: d ? L(d.label) || d.name : p.name, subtitle: d ? d.name + " · " + (SCRIPT_ON[d.on] || d.on) : null, icon: "invoice", wide: true, onClose: p.onClose,
+      headerActions: d ? scriptStateLoz(d) : null }, content,
+      dlg ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Matikan skrip " + p.name + "?", confirmLabel: busy ? "Mematikan…" : "Matikan", cancelLabel: "Batal", onClose: function () { setDlg(false); }, onConfirm: disable },
+        h("p", null, "Skrip ini dilewati sejak panggilan berikutnya" + (d && d.on === "validate" ? ": data yang tadinya ditolak skrip ini bisa tersimpan." : ".") + " Menyalakannya lagi butuh change set.")) : null);
+  }
+
   /* ================================================================ Monitor job (contract 0131 §2) */
   function JobsScreen(ctx) {
     var init = readQuery();
@@ -2418,6 +2500,7 @@
     else if (screen === "processes") body = h(ProcessesScreen, ctx);
     else if (screen === "catalogue") body = h(CatalogueScreen, ctx);
     else if (screen === "packages") body = h(PackagesScreen, ctx);
+    else if (screen === "scripts") body = h(ScriptsScreen, ctx);
     else if (screen === "appearance") body = h(AppearanceScreen, ctx);
     else if (screen === "changesets") body = h(ChangesetList, ctx);
     else if (screen === "audit") body = h(AuditScreen, ctx);

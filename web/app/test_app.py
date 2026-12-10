@@ -2405,7 +2405,7 @@ def test_personal_data_erasure(page, ctx):
         return  # an approval policy holds it in this run; the kernel tests cover the erasure of a submitted invoice
     total = inv["grand_total"]
     open_route(page, ctx, "#/r/customer/" + urllib.parse.quote(name))
-    wait_form(page)
+    wait_form(page, "Simpan")
     more_item(page, "Catat permintaan data pribadi").click()
     page.wait_for_function("(n) => location.hash === '#/permintaan-data/baru/customer/' + encodeURIComponent(n)", arg=name, timeout=10000)
     form = main_area(page).locator("form.ap-pdr-form")

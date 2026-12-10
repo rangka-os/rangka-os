@@ -40,7 +40,7 @@ func pdpEnv(t *testing.T) (e, mgr *env) {
 		edit("core/models/customer.rk",
 			"    label: {id: Nama pelanggan}\n", "    label: {id: Nama pelanggan}\n    personal: true\n",
 			"    label: {id: Nomor WhatsApp}\n", "    label: {id: Nomor WhatsApp}\n    personal: true\n  - name: email\n    type: email\n    label: {id: Surel}\n    personal: true\n",
-			"    label: {id: NPWP}\n", "    label: {id: NPWP}\n    personal: true\n")
+			"    label: {id: NPWP}\n", "    label: {id: NPWP}\n    personal: true\n  - name: referred_by\n    type: link\n    to: customer\n    label: {id: Direferensikan oleh}\n")
 		edit("sales/models/sales_invoice.rk",
 			"  - name: outlet\n", "  - name: buyer_name\n    type: data\n    label: {id: Nama pembeli}\n    personal: true\n  - name: buyer_phone\n    type: phone\n    label: {id: HP pembeli}\n    personal: true\n  - name: outlet\n")
 	})
@@ -69,6 +69,7 @@ func TestDataRequestErasure(t *testing.T) {
 	e, mgr := pdpEnv(t)
 	ctx := context.Background()
 	e.must(200, "PATCH", "/api/v1/r/customer/CUST-0031", map[string]any{"customer_name": sari, "phone": "081234567890", "email": "sari@contoh.id"})
+	e.must(200, "PATCH", "/api/v1/r/customer/CUST-0012", map[string]any{"referred_by": "CUST-0031"}) // another person, not a linked record
 	inv := e.must(201, "POST", "/api/v1/r/sales_invoice", map[string]any{"customer": "CUST-0031", "outlet": "OUT-01", "buyer_name": sari,
 		"buyer_phone": "081234567890", "notes": "Antar ke rumah " + sari, "items": []any{map[string]any{"item": "BRG-0044", "qty": 1}}}).JSON
 	submitted := e.must(200, "POST", "/api/v1/r/sales_invoice/"+inv["name"].(string)+"/submit", map[string]any{"force": true}).JSON
@@ -144,6 +145,8 @@ func TestDataRequestErasure(t *testing.T) {
 	for _, g := range get(one, "scope", "linked").([]any) {
 		if gm := g.(map[string]any); gm["model"] == "sales_invoice" {
 			invGroup = gm
+		} else if gm["model"] == "customer" {
+			t.Fatalf("customers that link the subject are other people: %v", gm)
 		}
 	}
 	if invGroup == nil || invGroup["count"] != 5.0 || invGroup["in_trash"] != 1.0 || invGroup["field"] != "customer" ||
@@ -174,6 +177,9 @@ func TestDataRequestErasure(t *testing.T) {
 	if n, _ := cust["customer_name"].(string); !strings.HasPrefix(n, "Dihapus-") || len(n) != len("Dihapus-")+8 || cust["phone"] != "" || cust["email"] != "" ||
 		cust["city"] != "Depok" || cust["credit_limit"] != 25000000.0 {
 		t.Fatalf("customer after the erasure: %v", cust)
+	}
+	if other := e.must(200, "GET", "/api/v1/r/customer/CUST-0012", nil).JSON; other["customer_name"] != "CV Maju Jaya" || other["referred_by"] != "CUST-0031" {
+		t.Fatalf("a customer referred by the subject was touched: %v", other)
 	}
 	// the submitted invoice stays valid: same total and docstatus, personal fields replaced
 	got := e.must(200, "GET", "/api/v1/r/sales_invoice/"+invName, nil).JSON

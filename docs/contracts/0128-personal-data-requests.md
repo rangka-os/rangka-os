@@ -54,9 +54,10 @@ particular case is a question for a lawyer, and the web app says so.
   existing **`naming_field`** check says "field "x" is personal; a document name keeps it after an erasure". A name
   is how other records link the record, so it never changes.
 - **Subject models.** A document model (not a child) with a personal field of its own or in its child rows can be the
-  subject of a request. **Linked records** of a subject are the records of every installed document model that link it
-  (`LinkRefs`, 0106: a link field, a multilink, or a link field of a child row), one level deep, whatever their
-  docstatus: the invoices, orders and bookings the person is a party to.
+  subject of a request. **Linked records** of a subject are the records of every other installed document model that
+  link it (`LinkRefs`, 0106: a link field, a multilink, or a link field of a child row), one level deep, whatever their
+  docstatus: the invoices, orders and bookings the person is a party to. Records of the subject's own model that link it
+  (a customer referred by another) are left out: they are other people.
 
 ### 2. Storage: `rk_data_requests`
 
@@ -69,7 +70,7 @@ One table, org rows under the same forced row-level security as the model tables
 | `kind` | text | `access`, `correction` or `erasure` |
 | `state` | text | `open`, `done` or `rejected` |
 | `model`, `record` | text | The subject record: its model and name |
-| `rid` | uuid | The subject's incarnation (`_rid`, 0101 §1a) when the request was made; null when only Sampah held it |
+| `rid` | uuid | The subject's incarnation when the request was made: the live record's `_rid` (0101 §1a), or the uid of its newest Sampah entry when only Sampah holds it. A live record under that name with another uid later is another record (409 `subject_changed`) |
 | `requester` | text | Who asked and how, as the owner wrote it ("Bu Sari lewat WhatsApp"), 1 to 200 characters |
 | `notes` | text | Up to 2000 characters |
 | `corrections` | jsonb | `correction` only: `{field: new value}` for personal fields of the subject model |
@@ -137,12 +138,14 @@ All under `/api/v1`, JSON, request bodies at most 64 KiB (413 `too_long`).
   checked when applied. A subject only in Sampah cannot be corrected (409 `in_trash`): restore it first.
 - **The request** answers `{id, kind, state, model, model_label, record, title, requester, notes, corrections,
   received_at, due_at, due_basis, overdue, due_in_hours, created_by, created_at, exported_at, closed_by, closed_at,
-  outcome, reason, notified_at}`. `title` is the subject's title field now (empty once erased).
+  outcome, reason, notified_at}`. `title` is the subject's title field now (its marker once erased; empty when the
+  subject is not live).
 - **Reject**: an open request only (409 `not_open`); `reason` 1 to 1000 characters. The app lists the grounds of
   Pasal 33 and Pasal 15 ayat (1) as suggestions; the reason is the owner's words.
 - **Notified**: a closed request only (409 `still_open`); once (a second call answers the stored time).
 - Errors on a closed request: complete, reject and export of a `done` or `rejected` request answer 409 `not_open`,
-  except export of a `done` access request (the owner downloads the copy again).
+  except export of a `done` access request (the owner downloads the copy again). Export of a correction or an erasure
+  is 409 `not_access`. A subject model the site no longer has answers 409 `model_gone` on complete and export.
 
 #### 5.1 Scope
 
@@ -184,7 +187,9 @@ For the subject, each linked record and each of their child rows, every personal
   rows in the same transaction, and their blobs go after the commit when nothing else points at them (0104 §3's
   reference count).
 
-Everything else on the record stays: its name, links, dates, quantities, money, tax amounts, docstatus. A submitted
+An empty personal field stays empty. In the record's other text fields (`data`, `text`, `markdown`, `richtext` without
+`personal`: a note "antar ke rumah Bu Sari"), every occurrence of an erased value (step 5 defines them) becomes
+`[dihapus]`. Everything else on the record stays: its name, links, dates, quantities, money, tax amounts, docstatus. A submitted
 or cancelled document keeps its docstatus and stays valid: an erasure is a kernel write that changes only personal
 columns (and `modified_at`), never a save, so no rule, computed field, flow, hook or webhook runs and nothing is
 recomputed. Field checks (pattern, length) are not applied to the marker.
@@ -194,8 +199,9 @@ Then, in the same transaction:
 1. **History (0101).** In every version of the subject's and the linked records' incarnations (live or in Sampah), a
    personal field's change becomes `{"changed": true}` (the form 0101 §4 uses for a field whose values are not kept);
    in a child row's `values` the personal fields are removed; a changed row's personal fields become `{"changed":
-   true}`. The rest of the history stays: who changed a price and when is the business's record, and it no longer
-   says to whom. Each record that changed gets one version `anonymised`, its personal fields listed as changed.
+   true}`; an erased value left in any other string of a version (a note's old and new text) becomes `[dihapus]`. The
+   rest of the history stays: who changed a price and when is the business's record, and it no longer says to whom.
+   Each record that changed gets one version `anonymised`, its changed fields listed as changed only.
 2. **Sampah (0104).** The subject's entries are purged (the whole record is the person's), with their attachments.
    The linked records' entries have their personal fields replaced as above, in `record` and its child rows, and
    their personal file fields' attachment rows dropped from `attachments`.
@@ -204,8 +210,9 @@ Then, in the same transaction:
    value (below) replaced by `[dihapus]`.
 4. **Attachments (0011).** The subject record's own attachments are removed. A linked record keeps attachments that
    are not in a personal field: a scanned invoice is a tax document; the owner removes one by hand when it is not.
-5. **What else the kernel keeps.** The *erased values* are the distinct text values (4 characters or more, at most 500)
-   that the personal fields held before step 6.2, on the subject and the linked records. Every occurrence of one is
+5. **What else the kernel keeps.** The *erased values* are the distinct text values (4 characters or more, at most 500,
+   longest first) that the personal fields held before anything was replaced, on the subject, the linked records and
+   their Sampah entries; they are gathered first, so every record is cleaned of every value. Every occurrence of one is
    replaced by `[dihapus]` in the `title` and `text` of notices linking one of the records, in the `args` of approval
    requests on one of them, and in the `preview`, `errors` and `records` of the org's import runs. Stored answers of
    writes sent with an `Idempotency-Key` whose target is one of the records are deleted (they are a replay cache).
@@ -230,8 +237,8 @@ the touched models are dropped, as after any write.
 
 #### 6.4 Outcome
 
-`{records, fields, versions, comments, attachments, trash, notices}` for an erasure (records changed, field values
-replaced, versions rewritten, comments deleted or cleaned, attachment rows removed, Sampah entries purged or changed,
+`{records, fields, versions, comments, attachments, trash, notices}` for an erasure (live records changed, field values
+replaced or cleaned, versions rewritten, comments deleted or cleaned, attachment rows removed, Sampah entries purged or changed,
 notices cleaned); `{fields}` for a correction; `{files, records}` for an access.
 
 ### 7. The copy (export)
@@ -320,6 +327,16 @@ made before it still hold the data, and after a restore of such an archive the o
   in WhatsApp, on paper; a paired device's or browser's offline copy until it syncs; the server's logs; values typed
   into records that are not linked (a note on another customer naming this one); bulk edit runs (`rk_bulk_edits`,
   pruned 90 days after they end); files that are not in a personal field of a linked record.
+
+## As built (10 Dec 2026)
+
+- The rid rule of §2 (a live record or its Sampah entry) and the 409 `subject_changed` check were settled while building:
+  without them a name typed again after a delete could make a request reach another person's record.
+- The free-text cleaning of the reached records' non-personal text fields and of every string in their versions was
+  added once the server test showed an invoice note still naming the person.
+- Records of the subject's own model are not linked records (§1).
+- The deadline badge counts open requests due within 24 hours or overdue; there is no notice or mail when a deadline
+  nears: the register and its badge are the tracking.
 
 ## Consequences
 

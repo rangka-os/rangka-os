@@ -584,6 +584,9 @@ func (e *Engine) reachOf(ctx context.Context, q pg.Querier, reg *meta.Registry, 
 	models := map[string][]store.LinkRef{}
 	var order []string
 	for _, ref := range store.LinkRefs(reg, m.Name) {
+		if ref.Model.Name == m.Name {
+			continue // a customer another customer refers to: those records are other people (contract 0128 §1)
+		}
 		names, err := store.LinkingNames(ctx, q, d.Org, ref, d.Record, store.LinkQuery{}, dataRequestMaxRecords+1)
 		if err != nil {
 			return nil, err
@@ -596,7 +599,7 @@ func (e *Engine) reachOf(ctx context.Context, q pg.Querier, reg *meta.Registry, 
 		models[ref.Model.Name] = append(models[ref.Model.Name], ref)
 		for _, n := range names {
 			k := ref.Model.Name + "/" + n
-			if seen[k] || (ref.Model.Name == m.Name && n == d.Record) {
+			if seen[k] {
 				continue
 			}
 			seen[k] = true

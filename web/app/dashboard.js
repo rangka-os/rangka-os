@@ -369,7 +369,7 @@
       actions: [ranged ? h("span", { key: "p", className: "ap-dash-rangetag" }, rl)
         : h(R.Segmented, { key: "p", label: T("Periode"), value: String(days), options: periodOptions(def), onChange: function (v) { setDays(Number(v)); } }),
         h(R.Button, { key: "r", icon: "refresh", onClick: function () { setReload(reload + 1); } }, T("Muat ulang")),
-        RA.ScheduleButton ? h(RA.ScheduleButton, { key: "s", source: scheduleSource(name, days, filt), dateRange: offers.indexOf("date_range") >= 0, defaultName: label }) : null] });
+        RA.DeliveryButton ? h(RA.DeliveryButton, { key: "s", source: scheduleSource(name, days, filt), dateRange: offers.indexOf("date_range") >= 0, defaultName: label }) : null] });
     var outletLabel = filt.outlet ? ((data && data.outlet === filt.outlet && data.outlet_label) || (outletOptions(ctx.meta, outlets).filter(function (o) { return o.value === filt.outlet; })[0] || {}).label || filt.outlet) : "";
     var filterBar = offers.length && !u.on ? h("div", { className: "ap-dash-filters", role: "group", "aria-label": T("Saringan dasbor") },
       offers.indexOf("outlet") >= 0 ? h(R.NativeSelect, { key: "o", id: "ap-dash-outlet", label: T("Outlet"), className: "ap-dash-outlet", value: filt.outlet,

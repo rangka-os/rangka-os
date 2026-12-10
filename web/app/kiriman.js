@@ -1,13 +1,13 @@
 /* Rangka end-user app: scheduled report and dashboard delivery (contract 0121 §9).
  *
- * RangkaApp.ScheduleDialog({source, defaultName, schedule, onClose, onSaved}) — "Jadwalkan kiriman": Nama, Kapan (Setiap
+ * RangkaApp.DeliveryDialog({source, defaultName, schedule, onClose, onSaved}) — "Jadwalkan kiriman": Nama, Kapan (Setiap
  * hari / Setiap minggu with the day / Setiap bulan with the date, and the hour; "Lainnya" takes a cron text), Kirim
  * lewat (Email / WhatsApp), Bentuk (PDF / Excel / Ringkasan teks; WhatsApp offers only Ringkasan teks), Penerima (the
  * caller; a view manager, GET /schedules can_send_to_others, picks up to 20 members) and "Pratinjau ringkasan" from
  * POST /schedules/preview. Saving is POST /schedules (PATCH /schedules/{id} for `schedule`). The answer's warnings are
  * shown in the dialog, which then offers only "Tutup".
  *
- * RangkaApp.ScheduleButton({source, defaultName}) — the "Jadwalkan kiriman" button that opens the dialog, for the
+ * RangkaApp.DeliveryButton({source, dateRange, defaultName}) — the "Jadwalkan kiriman" button that opens the dialog, for the
  * dashboard page and a Laporan report. Nothing when the kernel has no schedules or the page is read only.
  *
  * RangkaApp.SchedulesPage() — #/kiriman, Kiriman terjadwal: the schedules the caller sees (GET /schedules) with what,
@@ -587,7 +587,8 @@
       h("div", { className: "rk-shell-content ap-kr-page" }, body), dialog);
   }
 
-  RA.ScheduleDialog = ScheduleDialog;
-  RA.ScheduleButton = ScheduleButton;
+  // not RA.ScheduleDialog: that is calendar.js's "Ubah jadwal" (contract 0118), which the Gantt opens too
+  RA.DeliveryDialog = ScheduleDialog;
+  RA.DeliveryButton = ScheduleButton;
   RA.SchedulesPage = SchedulesPage;
 })(window);

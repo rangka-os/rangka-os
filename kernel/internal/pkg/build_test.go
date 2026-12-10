@@ -149,6 +149,29 @@ func TestBuildApp(t *testing.T) {
 	}
 }
 
+// Contract 0137: a unit's tests/<name>.rk ship in its package (a package is the unit's folder), so rangka test can
+// run them where the unit is installed.
+func TestBuildKeepsTests(t *testing.T) {
+	pkgtest.Keys(t)
+	dir := srcUnit(t)
+	write(t, dir, "tests/posting.rk", "name: posting\ncases:\n  - name: a\n    steps:\n      - {count: lead, equals: 0}\n")
+	_, files, err := pkg.Build(dir, built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := files["unit/tests/posting.rk"]; !ok {
+		t.Fatalf("tests/ left out of the package: %v", keysOf(files))
+	}
+}
+
+func keysOf(m map[string][]byte) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
 func TestBuildRefuses(t *testing.T) {
 	cases := map[string]func(dir string){
 		"scripts folder": func(dir string) { write(t, dir, "scripts/a.rk", "x") },

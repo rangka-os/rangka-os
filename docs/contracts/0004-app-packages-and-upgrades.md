@@ -56,7 +56,7 @@ A `.rkpkg` file is a gzip'd POSIX tar whose entries come in a fixed order:
 rkpkg/manifest.json      first entry, at most 256 KiB
 rkpkg/signatures.json    second entry
 unit/module.rk | unit/app.rk
-unit/models/… flows/… dashboards/… roles/… imports/… print/… processes/… screens/… portal/… defaults/… skills/…
+unit/models/… flows/… dashboards/… roles/… imports/… print/… processes/… screens/… portal/… defaults/… skills/… patches/… tests/…
 unit/README.md, unit/CHANGELOG.md
 ```
 

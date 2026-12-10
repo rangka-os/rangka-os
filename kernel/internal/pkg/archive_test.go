@@ -552,6 +552,9 @@ func TestCheckPathCaseCollision(t *testing.T) {
 		{"unit/patches/pisah_nama.rk", false, true}, // data patches (contract 0134 §1)
 		{"unit/patches", true, true},
 		{"unit/patches/a.js", false, false},
+		{"unit/tests/posting_faktur.rk", false, true}, // app tests travel with the unit (contract 0137)
+		{"unit/tests", true, true},
+		{"unit/tests/day_one.py", false, false},
 	} {
 		err := pkg.CheckPath(c.p, c.isDir, map[string]string{})
 		if (err == nil) != c.ok {

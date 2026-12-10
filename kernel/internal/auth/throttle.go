@@ -89,12 +89,21 @@ type attempt struct {
 	email, ip string
 	known     bool
 	knownKey  string // k:<user id>:<known_gen>: the known browser's own failures (contract 0099 §3)
+	// addressOnly counts on the address key alone: a passkey sign-in names no account before it verifies (contract
+	// 0127 §4), and nobody guesses a passkey, so its failures never lock an account
+	addressOnly bool
 }
 
 type throttleKey struct{ key, kind string }
 
 // keys lists the attempt's keys in the order they are locked: address, pair, account.
 func (a attempt) keys() []throttleKey {
+	if a.addressOnly {
+		if a.ip == "" {
+			return nil
+		}
+		return []throttleKey{{"i:" + AddressKey(a.ip), keyAddress}}
+	}
 	e := emailKey(a.email)
 	out := []throttleKey{}
 	if a.ip != "" {

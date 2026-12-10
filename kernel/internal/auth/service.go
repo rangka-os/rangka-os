@@ -55,6 +55,10 @@ type Service struct {
 	// auth.breached_passwords (nil or a nil result = no check). Contract 0099 §1.
 	PasswordMin func() int
 	Breach      func() *BreachCheck
+	// Passkeys reads system.rk auth.passkeys (contract 0127; the schema default is true); nil means off.
+	// PasskeyOrigins are the extra page origins of RANGKA_PASSKEY_ORIGINS a passkey ceremony may run at.
+	Passkeys       func() bool
+	PasskeyOrigins []string
 	// Sealer encrypts TOTP secrets at rest (secrets.Service); nil keeps them unsealed.
 	Sealer Sealer
 	// Notify sends a kernel notice to one person in every organisation they belong to (contract 0066); nil = none.
@@ -355,7 +359,12 @@ func (s *Service) SwitchOrgFrom(ctx context.Context, cookie, org, ip string) (*U
 	if org == "" || u.Org != org {
 		return nil, ErrNoMembership
 	}
-	if res.Rows[0][1].(string) != SessionUpstream {
+	if m := res.Rows[0][1].(string); m == SessionPasskey {
+		// a passkey session passed its second step; auth.password does not apply to it (contract 0127 §4)
+		if err := s.checkPasskeyPolicy(ctx, u); err != nil {
+			return nil, err
+		}
+	} else if m != SessionUpstream {
 		if err := s.checkPasswordPolicy(ctx, u); err != nil {
 			return nil, err
 		}
@@ -607,11 +616,11 @@ func (s *Service) resolve(r *http.Request) (*Principal, error) {
 			return nil, err
 		}
 		if pend != nil {
-			step := StepTwoFactor
+			step, methods := StepTwoFactor, s.SecondStepMethods(ctx, pend.UserID)
 			if pend.Stage == stageEnrol {
-				step = StepEnrol
+				step, methods = StepEnrol, nil
 			}
-			return nil, &ErrNeedsSecondStep{Step: step}
+			return nil, &ErrNeedsSecondStep{Step: step, Methods: methods}
 		}
 	}
 	if s.DevOpen {

@@ -224,7 +224,12 @@ func (s *Service) Providers(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, 200, map[string]any{"password": s.PasswordSetting(), "upstream": ups, "saml": saml, "password_min_length": s.MinPasswordLength()})
+	out := map[string]any{"password": s.PasswordSetting(), "upstream": ups, "saml": saml, "password_min_length": s.MinPasswordLength(),
+		"passkeys": s.PasskeysAvailable()} // contract 0127 §4: "Masuk dengan passkey"
+	if rp, err := s.PasskeyRPID(); err == nil && s.PasskeysAvailable() {
+		out["passkey_rp_id"] = rp // the page offers passkeys only on this host or below it, as browsers allow
+	}
+	writeJSON(w, 200, out)
 }
 
 // SafePath keeps a post-sign-in target on this site: a path that starts with one "/", with no scheme, no

@@ -155,7 +155,8 @@ func (s *Service) secondStep(ctx context.Context, u *User) (string, error) {
 	if s.TwoFactorMode() == TwoFactorOff {
 		return "", nil
 	}
-	on, err := TwoFactorEnabled(ctx, s.DB, u.ID)
+	// a TOTP enrolment or a passkey (contract 0127 §3) answers the second step
+	on, err := s.HasSecondFactor(ctx, u.ID)
 	if err != nil {
 		return "", err
 	}
@@ -183,6 +184,8 @@ type SignInResult struct {
 	Token string
 	User  *User
 	Step  string
+	// Methods answers a pending StepTwoFactor: what the account can answer it with (SecondStepMethods).
+	Methods []string
 	// RecoveryLeft is the number of unused recovery codes after a sign-in with one (else -1).
 	RecoveryLeft int
 }
@@ -232,7 +235,11 @@ func (s *Service) openSignIn(ctx context.Context, u *User, method string, system
 		values ($1, $2, $3, $4, $5, $6, $7, $8)`, HashToken(tok), u.ID, u.Org, now, now.Add(PendingTTL), method, system, stage); err != nil {
 		return nil, err
 	}
-	return &SignInResult{Token: tok, Step: step, RecoveryLeft: -1}, nil
+	out := &SignInResult{Token: tok, Step: step, RecoveryLeft: -1}
+	if step == StepTwoFactor {
+		out.Methods = s.SecondStepMethods(ctx, u.ID)
+	}
+	return out, nil
 }
 
 func (s *Service) ttl() time.Duration {
@@ -246,7 +253,10 @@ func (s *Service) ttl() time.Duration {
 // opened before the setting arrived, before a promotion to owner, or before the role joined auth.two_factor_roles
 // (contract 0100 §4). The session has just been turned into a pending one of Step, so it can only enrol or verify.
 // errors.Is(err, ErrUnauthenticated) holds: every reader treats it as no session.
-type ErrNeedsSecondStep struct{ Step string }
+type ErrNeedsSecondStep struct {
+	Step    string
+	Methods []string // for StepTwoFactor: SecondStepMethods
+}
 
 func (e *ErrNeedsSecondStep) Error() string {
 	if e.Step == StepEnrol {
@@ -269,20 +279,21 @@ func (s *Service) holdStaleSession(ctx context.Context, id string, userID int64,
 	if err != nil || !must {
 		return err
 	}
-	on, err := TwoFactorEnabled(ctx, s.DB, userID)
+	on, err := s.HasSecondFactor(ctx, userID)
 	if err != nil {
 		return err
 	}
 	stage, step := stageEnrol, StepEnrol
+	var methods []string
 	if on {
-		stage, step = stageTwoFactor, StepTwoFactor
+		stage, step, methods = stageTwoFactor, StepTwoFactor, s.SecondStepMethods(ctx, userID)
 	}
 	now := s.now()
 	if _, err := s.DB.Query(ctx, `update rk_sessions set stage = $2, tries = 0, held = true, expires_at = least(expires_at, $3) where id = $1 and stage = ''`,
 		id, stage, now.Add(PendingTTL)); err != nil {
 		return err
 	}
-	return &ErrNeedsSecondStep{Step: step}
+	return &ErrNeedsSecondStep{Step: step, Methods: methods}
 }
 
 // Proof before a first enrolment from a pending session (contract 0100 §3). Without it, whoever holds the password
@@ -496,6 +507,9 @@ type Pending struct {
 	system bool
 	tries  int64
 }
+
+// SessionID is the rk_sessions id of the pending session (the hashed cookie).
+func (p *Pending) SessionID() string { return p.id }
 
 // PendingSession is the pending session of cookie, nil when the cookie names none (or it expired).
 func (s *Service) PendingSession(ctx context.Context, cookie string) (*Pending, error) {
@@ -914,13 +928,19 @@ func (s *Service) ConfirmPendingEnrol(ctx context.Context, p *Pending, code, ip 
 	return out, codes, err
 }
 
-// DisableTwoFactor turns two-factor off for a person who need not use it, with a current TOTP code.
+// DisableTwoFactor turns TOTP off, with a current code, for a person who need not use two-factor or who keeps a
+// passkey as their second factor.
 func (s *Service) DisableTwoFactor(ctx context.Context, u *User, code, ip string) error {
 	if must, err := s.MustUseTwoFactor(ctx, s.DB, u.ID); err != nil || must {
 		if err != nil {
 			return err
 		}
-		return ErrTwoFactorRequired
+		// a passkey that counts stays as the second factor (contract 0127 §3)
+		if pk, err := s.passkeySecondFactor(ctx, u.ID); err != nil {
+			return err
+		} else if !pk {
+			return ErrTwoFactorRequired
+		}
 	}
 	if on, err := TwoFactorEnabled(ctx, s.DB, u.ID); err != nil || !on {
 		if err != nil {
@@ -958,15 +978,19 @@ func deleteTwoFactor(ctx context.Context, q pg.Querier, userID int64) error {
 	return err
 }
 
-// ResetTwoFactor removes an account's TOTP secret and recovery codes and ends all its sessions (contract 0100 §7):
+// ResetTwoFactor removes an account's TOTP secret, recovery codes and passkeys and ends all its sessions (contract 0100 §7):
 // the person signs in again and, if they must use it, enrols again. It reports whether there was an enrolment. The
 // caller audits and tells the person (NoticeTwoFactorReset).
 func ResetTwoFactor(ctx context.Context, q pg.Querier, userID int64) (bool, error) {
-	res, err := q.Query(ctx, "select 1 from rk_two_factor where user_id = $1", userID)
+	res, err := q.Query(ctx, "select 1 from rk_two_factor where user_id = $1 union all select 1 from rk_passkeys where user_id = $1", userID)
 	if err != nil {
 		return false, err
 	}
 	if err := deleteTwoFactor(ctx, q, userID); err != nil {
+		return false, err
+	}
+	// passkeys are second factors too (contract 0127 §3): a reset takes them with the TOTP secret
+	if _, err := q.Query(ctx, "delete from rk_passkeys where user_id = $1", userID); err != nil {
 		return false, err
 	}
 	if _, err := q.Query(ctx, "delete from rk_sessions where user_id = $1", userID); err != nil {
@@ -998,6 +1022,9 @@ type TwoFactorStatus struct {
 	Required     bool    `json:"required"`
 	ConfirmedAt  *string `json:"confirmed_at"`
 	RecoveryLeft int     `json:"recovery_left"`
+	// Passkey: a passkey answers the second step (contract 0127 §3), so a person who must use two-factor and has no
+	// TOTP enrolment is covered.
+	Passkey bool `json:"passkey"`
 }
 
 // TwoFactorOf reports the account's two-factor state.
@@ -1015,6 +1042,11 @@ func (s *Service) TwoFactorOf(ctx context.Context, userID int64) (*TwoFactorStat
 			st.ConfirmedAt = &v
 		}
 		if st.RecoveryLeft, err = s.recoveryLeft(ctx, userID); err != nil {
+			return nil, err
+		}
+	}
+	if st.Available {
+		if st.Passkey, err = s.passkeySecondFactor(ctx, userID); err != nil {
 			return nil, err
 		}
 	}

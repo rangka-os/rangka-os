@@ -738,7 +738,7 @@ func TestProviders(t *testing.T) {
 		cfg := tc.cfg
 		e.s.Password = func() any { return cfg }
 		w := e.get("/auth/providers")
-		want := `{"password":` + tc.want + `,"password_min_length":12,"saml":[],"upstream":[{"id":"kantor","label":"Kantor"},{"id":"lain","label":"Lain"}]}`
+		want := `{"passkeys":false,"password":` + tc.want + `,"password_min_length":12,"saml":[],"upstream":[{"id":"kantor","label":"Kantor"},{"id":"lain","label":"Lain"}]}`
 		if w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
 			t.Fatalf("password %v: %d %s", cfg, w.Code, w.Body)
 		}
@@ -747,7 +747,7 @@ func TestProviders(t *testing.T) {
 		t.Fatalf("providers reveals configuration: %s", b)
 	}
 	e.s.Upstreams = nil
-	if w := e.get("/auth/providers"); strings.TrimSpace(w.Body.String()) != `{"password":true,"password_min_length":12,"saml":[],"upstream":[]}` {
+	if w := e.get("/auth/providers"); strings.TrimSpace(w.Body.String()) != `{"passkeys":false,"password":true,"password_min_length":12,"saml":[],"upstream":[]}` {
 		t.Fatalf("no upstream: %s", w.Body)
 	}
 }

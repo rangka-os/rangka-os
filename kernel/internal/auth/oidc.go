@@ -14,6 +14,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -170,6 +171,8 @@ summary:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-r
 {{range $k, $v := .Params}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
 <button>Lanjut</button></form></div>{{else if .Enrol}}<div class="box"><span class="chip">{{.Client}}</span><h1>Aktifkan verifikasi dua langkah</h1>
 <p class="note">Peranmu wajib memakai verifikasi dua langkah. Masuk di aplikasi Rangka untuk mengaktifkannya, lalu kembali ke sini.</p>
+<a class="btn" href="/app/">Buka aplikasi Rangka</a></div>{{else if .Passkey}}<div class="box"><span class="chip">{{.Client}}</span><h1>Verifikasi dua langkah</h1>
+<p class="note">Akunmu memakai passkey sebagai langkah kedua. Masuk di aplikasi Rangka dengan passkey, lalu kembali ke sini.</p>
 <a class="btn" href="/app/">Buka aplikasi Rangka</a></div>{{else if .Back}}<div class="box"><h1>Masuk ke akunmu</h1><p class="err" role="alert">{{.Error}}</p><a class="btn" href="{{.Back}}">Kembali ke halaman masuk</a></div>{{else}}<div class="box"><span class="chip">{{.Client}}</span><h1>Masuk ke akunmu</h1><p class="sub">Pakai akun Rangka ID untuk masuk ke {{.Client}}.</p>
 {{if .Error}}<p class="err" role="alert">{{.Error}}</p>{{end}}
 {{range .Upstreams}}<a class="btn" href="{{.Href}}">Masuk dengan {{.Label}}</a>
@@ -193,8 +196,13 @@ func (s *Service) renderLogin(w http.ResponseWriter, status int, c *Client, p ma
 	s.renderLoginStep(w, status, c, p, errMsg, ownerOpen, "")
 }
 
+// stepPasskeyOnly is the OAuth page's step for an account whose only second factor is a passkey (contract 0127 §3):
+// the page has no script for WebAuthn, so it sends the person to the app, whose session this page then reuses.
+const stepPasskeyOnly = "passkey"
+
 // renderLoginStep is renderLogin for a sign-in waiting for its second step (contract 0100 §4): StepTwoFactor shows
-// the code form, StepEnrol a note to turn two-factor on in the app first.
+// the code form, StepEnrol a note to turn two-factor on in the app first, stepPasskeyOnly a note to use the passkey
+// in the app.
 func (s *Service) renderLoginStep(w http.ResponseWriter, status int, c *Client, p map[string]string, errMsg string, ownerOpen bool, step string) {
 	q := url.Values{}
 	for k, v := range p {
@@ -218,7 +226,7 @@ func (s *Service) renderLoginStep(w http.ResponseWriter, status int, c *Client, 
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	loginPage.Execute(w, map[string]any{"Client": c.Label, "Params": p, "Error": errMsg, "Upstreams": ups, "Password": mode, "OwnerOpen": ownerOpen,
-		"OTP": step == StepTwoFactor, "Enrol": step == StepEnrol})
+		"OTP": step == StepTwoFactor, "Enrol": step == StepEnrol, "Passkey": step == stepPasskeyOnly})
 }
 
 // Authorize handles GET/POST /oauth/authorize (code flow with PKCE S256). Without a session it shows a
@@ -321,7 +329,11 @@ func (s *Service) Authorize(w http.ResponseWriter, r *http.Request) {
 		}
 		if res.Step != "" {
 			http.SetCookie(w, s.SessionCookie(res.Token, int(PendingTTL.Seconds())))
-			s.renderLoginStep(w, 200, c, p, "", false, res.Step)
+			step := res.Step
+			if step == StepTwoFactor && !slices.Contains(res.Methods, MethodTOTP) {
+				step = stepPasskeyOnly
+			}
+			s.renderLoginStep(w, 200, c, p, "", false, step)
 			return
 		}
 		s.setSignedIn(w, r, res)

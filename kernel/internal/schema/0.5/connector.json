@@ -424,7 +424,9 @@
         "additionalProperties": false,
         "properties": {
           "name": {
-            "$ref": "model.json#/$defs/name"
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}(\\.[a-z][a-z0-9_]{0,62})?$",
+            "description": "snake_case, never renamed once released; a device trigger (via: device) may name its device and event as <device>.<event> (scanner.scanned, contract 0138 §1)"
           },
           "label": {
             "$ref": "model.json#/$defs/label"
@@ -433,8 +435,10 @@
             "enum": [
               "webhook",
               "poll",
-              "mqtt"
-            ]
+              "mqtt",
+              "device"
+            ],
+            "description": "webhook, poll and mqtt run in the kernel; device runs in rangka-edge at the outlet, which sends each read as a device.read event that starts the flows with on: <connector>.<trigger> (contracts 0003 §1, 0138)"
           },
           "topic": {
             "type": "string",

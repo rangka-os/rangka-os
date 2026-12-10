@@ -3311,6 +3311,40 @@ def check_db_bus(rep, p, cn, c):
             rep.add("error", p, f"triggers/{i}/topic", "secret_misplaced", f'trigger "{name}" puts secret {", ".join(u)} in a topic (contract 0094)')
 
 
+DEVICE_TRIGGER_KEYS = {"name", "label", "via", "emit"}
+
+
+def is_device_connector(c):
+    """A connector with a device trigger (via: device): rangka-edge runs it at the outlet (contracts 0003 §1, 0138)."""
+    return any(isinstance(t, dict) and t.get("via") == "device" for t in (c.get("triggers") if isinstance(c.get("triggers"), list) else []))
+
+
+def check_device_triggers(rep, p, c):
+    """Contract 0138 §1: a dotted trigger name is a device trigger's only; a device trigger has name, label, via and
+    emit; a connector with device triggers has no trigger the kernel runs, no actions, and auth type none."""
+    device = is_device_connector(c)
+    for i, t in enumerate(c.get("triggers") if isinstance(c.get("triggers"), list) else []):
+        if not isinstance(t, dict):
+            continue
+        name = t.get("name") if isinstance(t.get("name"), str) else ""
+        if t.get("via") != "device":
+            if "." in name:
+                rep.add("error", p, f"triggers/{i}/name", "trigger_name_dotted", f'trigger "{name}" has a dot in its name: only a device trigger (via: device) names its device and event as <device>.<event> (contract 0138 §1)')
+            if device:
+                rep.add("error", p, f"triggers/{i}/via", "device_connector_mixed", f'trigger "{pystr(t.get("name"))}" runs in the kernel (via: {pystr(t.get("via"))}), but connector {pystr(c.get("name"))} has device triggers, which run in rangka-edge: split them into two connectors (contract 0138 §1)')
+            continue
+        for k in sorted(t):
+            if k not in DEVICE_TRIGGER_KEYS:
+                rep.add("error", p, f"triggers/{i}/{k}", "device_trigger_key", f"{k}: is not read on a device trigger: rangka-edge sends the read's data, which emit maps (contract 0138 §1)")
+    if not device:
+        return
+    if isinstance(c.get("actions"), list) and c["actions"]:
+        rep.add("error", p, "actions", "device_connector_mixed", f'connector {pystr(c.get("name"))} has device triggers, which run in rangka-edge: it cannot have actions the kernel sends (contract 0138 §1)')
+    a = c.get("auth")
+    if isinstance(a, dict) and a.get("type") != "none":
+        rep.add("error", p, "auth/type", "device_connector_auth", f'connector {pystr(c.get("name"))} has device triggers: rangka-edge never holds the organisation\'s keys, so its auth type must be none (contract 0138 §1)')
+
+
 def check_poll_triggers(rep, p, c):
     """Contract 0002 §A.1: a trigger with via: poll names one of the connector's actions."""
     actions = [a.get("name") for a in c.get("actions") or [] if isinstance(a, dict)]
@@ -3964,6 +3998,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
             check_request_bodies(rep, p, cn, c)
             check_transports(rep, p, c)
             check_db_bus(rep, p, cn, c)
+            check_device_triggers(rep, p, c)  # contract 0138 §1
 
     if site:
         check_site(rep, V, root, apps, allmodels, sdocs, conns, overlays, flows)

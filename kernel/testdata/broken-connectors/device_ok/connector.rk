@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0138 §1: a device connector rangka-edge runs (dotted trigger names, emit only, auth none); nothing to report
+name: device_ok
+label: {id: Device ok}
+summary: {id: Pemindai dan timbangan di outlet.}
+version: 1.0.0
+auth: {type: none}
+triggers:
+  - name: scanner.scanned
+    via: device
+    emit: {code: code, symbology: symbology}
+  - {name: scale.weighed, via: device, emit: {mg: int(mg), qty: double(body.qty)}}

@@ -177,6 +177,7 @@ func (v *validator) more() {
 			v.requestBodies(cn, d, c)
 			v.transports(d, c)
 			v.dbBus(cn, d, c)
+			v.deviceTriggers(d, c) // contract 0138 §1
 		}
 	}
 	if v.reg.Site != nil {

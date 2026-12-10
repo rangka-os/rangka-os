@@ -253,6 +253,12 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/db_bad/connector.rk:30:61  error  db_limits  actions/3/db/timeout  timeout "2h" of action "locked" must be 1s to 60s (contract 0094 §1)
 ../broken-connectors/db_bad/connector.rk:32:17  error  db_param  actions/4/db/query  parameter :sku of action "unbound" is not one of its inputs (contract 0094 §1.1)
 ../broken-connectors/db_bad/connector.rk:35:38  error  db_limits  actions/5/db/timeout  timeout "0s" of action "oracle" must be 1s to 60s (contract 0094 §1)
+../broken-connectors/device_bad/connector.rk:16:49  error  device_trigger_key  triggers/0/every  every: is not read on a device trigger: rangka-edge sends the read's data, which emit maps (contract 0138 §1)
+../broken-connectors/device_bad/connector.rk:16:63  error  device_trigger_key  triggers/0/for_each  for_each: is not read on a device trigger: rangka-edge sends the read's data, which emit maps (contract 0138 §1)
+../broken-connectors/device_bad/connector.rk:17:12  error  trigger_name_dotted  triggers/1/name  trigger "order.paid" has a dot in its name: only a device trigger (via: device) names its device and event as <device>.<event> (contract 0138 §1)
+../broken-connectors/device_bad/connector.rk:17:29  error  device_connector_mixed  triggers/1/via  trigger "order.paid" runs in the kernel (via: webhook), but connector device_bad has device triggers, which run in rangka-edge: split them into two connectors (contract 0138 §1)
+../broken-connectors/device_bad/connector.rk:14:3  error  device_connector_mixed  actions  connector device_bad has device triggers, which run in rangka-edge: it cannot have actions the kernel sends (contract 0138 §1)
+../broken-connectors/device_bad/connector.rk:10:9  error  device_connector_auth  auth/type  connector device_bad has device triggers: rangka-edge never holds the organisation's keys, so its auth type must be none (contract 0138 §1)
 ../broken-connectors/edi_bad/connector.rk:18:11  error  trigger_body  triggers/0/body  body: is for a webhook trigger: a poll reads its action's answer (contract 0095)
 ../broken-connectors/edi_bad/connector.rk:23:11  error  trigger_body  triggers/1/body  body: edi has no JSON fields: a signature carried in the body (verify.signature.field) needs a JSON body (contract 0095)
 ../broken-connectors/hookverify_bad/connector.rk:93:7  error  schema  triggers/13/verify  Additional properties are not allowed ('signatur' was unexpected)
@@ -555,4 +561,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:24:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-519 error(s), 37 warning(s)
+525 error(s), 37 warning(s)

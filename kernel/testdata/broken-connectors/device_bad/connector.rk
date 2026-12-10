@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0138 §1: device_trigger_key, device_connector_mixed (a webhook trigger and an action beside device
+# triggers), device_connector_auth and trigger_name_dotted
+name: device_bad
+label: {id: Device bad}
+summary: {id: Konektor perangkat yang dicampur.}
+version: 1.0.0
+hosts: [api.vendor.example.com]
+auth:
+  type: token
+  fields:
+    - {name: api_key, label: {id: API key}, secret: true}
+actions:
+  - {name: ping, request: {method: GET, url: 'https://api.vendor.example.com/ping'}}
+triggers:
+  - {name: scanner.scanned, via: device, every: 5m, for_each: 'codes[]', emit: {code: item.code}}
+  - {name: order.paid, via: webhook, verify: {header: X-Token, equals: api_key}}

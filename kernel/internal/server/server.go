@@ -604,7 +604,8 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.Sched.SetPolls(cfg.Org, pollSpecs(reg))
 	e.CallTarget = callTarget
 	e.CallEnvironment = callEnvironment
-	e.DropAttachments = s.API.DropUnusedBlobs // a flow's delete step of a record without a bin (contract 0117 §2)
+	s.setScripts(engine.DefaultScriptCacheDir()) // contract 0108: RANGKA_SCRIPT_CACHE, else the user cache directory
+	e.DropAttachments = s.API.DropUnusedBlobs    // a flow's delete step of a record without a bin (contract 0117 §2)
 	s.Changes.Requires = s.API.Secrets.Requires(api.InstalledConnectors)
 	s.Changes.HostUnavailable = s.API.HostUnavailable
 	// contract 0004: package change sets load the sandbox's lock from this cache, re-check hooks and the kernel range
@@ -941,6 +942,7 @@ func (s *Server) noticeChores(ctx context.Context) {
 			s.Cfg.Logf("portal: sweep uploads: %v", err)
 		}
 	}
+	s.pruneScriptRuns(ctx) // contract 0108 §7: 14 days
 	// expired OAuth consent states hold a PKCE verifier: swept for every org (contract 0090 §4)
 	if s.Connectors != nil {
 		if err := s.Connectors.SweepConsentStates(ctx); err != nil && ctx.Err() == nil {

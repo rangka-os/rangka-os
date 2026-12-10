@@ -1466,3 +1466,48 @@ alter table rk_data_patches enable row level security;
 alter table rk_data_patches force row level security;
 drop policy if exists rk_org on rk_data_patches;
 create policy rk_org on rk_data_patches using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- sandboxed script runs (contract 0108 §7): one row per run of a script on the server, written after its unit of work
+-- (a failed run is logged although its transaction rolled back). outcome: ok, failed (the script threw or refused), limit
+-- (script_limit, the kind in error), skipped. log is console.log and rk.log output, at most 16 KiB, scrubbed like
+-- connector logs (contract 0002). Kept 14 days. Org data: RLS like the model tables, carried by backups like rk_errors.
+create table if not exists rk_script_runs (
+  id           bigserial primary key,
+  org_id       text not null,
+  script       text not null,
+  version      text not null default '',
+  trigger      text not null default '',      -- event, api, schedule, async
+  event        text not null default '',      -- the script's on:
+  model        text not null default '',
+  record       text not null default '',
+  caller       text not null default '',      -- an api call's signed-in caller
+  actor        text not null default '',      -- who the run ran as: the person, or script:<name> (run_as <role>)
+  run_id       text not null default '',
+  started_at   timestamptz not null default now(),
+  cpu_us       bigint not null default 0,
+  memory_bytes bigint not null default 0,
+  calls        int not null default 0,
+  outcome      text not null default 'ok',
+  error        text not null default '',
+  line         int not null default 0,
+  log          text not null default ''
+);
+create index if not exists rk_script_runs_org_script_idx on rk_script_runs (org_id, script, started_at desc);
+create index if not exists rk_script_runs_started_idx on rk_script_runs (started_at);
+alter table rk_script_runs enable row level security;
+alter table rk_script_runs force row level security;
+drop policy if exists rk_org on rk_script_runs;
+create policy rk_org on rk_script_runs using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- the owner's disable switch (contract 0108 §6): a disabled script is skipped from the next call on. Turned off from the
+-- script's page without a change set (audited); a change set that touches the script's files turns it on again.
+create table if not exists rk_script_state (
+  org_id      text not null,
+  script      text not null,
+  disabled_at timestamptz not null default now(),
+  disabled_by text not null default '',
+  version     text not null default '',
+  primary key (org_id, script)
+);
+alter table rk_script_state enable row level security;
+alter table rk_script_state force row level security;
+drop policy if exists rk_org on rk_script_state;
+create policy rk_org on rk_script_state using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));

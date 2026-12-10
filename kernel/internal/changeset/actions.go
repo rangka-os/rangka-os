@@ -470,7 +470,8 @@ func (s *Service) check(cs *ChangeSet) (*Validation, *meta.Registry, roots, func
 	}
 	v.Errors = append(v.Errors, splitConnectorFlows(files)...)
 	v.Errors = append(v.Errors, s.hostUnavailable(reg)...)
-	if touchesLock(cs.Ops) { // kernel-dependent checks judge only the change set that picks the versions
+	v.Errors = append(v.Errors, s.scriptItems(reg, files)...) // contract 0108 §2: the kernel's own compile
+	if touchesLock(cs.Ops) {                                  // kernel-dependent checks judge only the change set that picks the versions
 		v.Errors = append(v.Errors, s.packageItems(units)...)
 		v.Errors = append(v.Errors, s.lockItems(r.site, reg)...)
 	}
@@ -1183,6 +1184,9 @@ func (s *Service) apply(ctx context.Context, a Actor, id string, operator bool) 
 		}
 		return cs, err
 	}
+	// contract 0108 §6: the change is applied; a failed switch or audit entry does not undo it (the owner sees the
+	// script still off on its page)
+	_ = s.enableTouchedScripts(ctx, cs, a)
 	if next, ok := files["config.rk"]; ok { // contract 0101 §10: who moved the history retention, old → new
 		// the change is applied and its changeset.applied entry written: a failed extra entry does not undo it
 		_ = s.auditRetention(ctx, cs.Org, a, cs.ID, prev["config.rk"], next)

@@ -51,6 +51,7 @@ Most things owners ask for already run in a shipped module. Writing a second one
 | "Data dari [konektor] masuk ke [tabel]", which vendor field goes where, vendor status → Rangka status | a mapping + a flow with one `map:` step | `mappings/<name>.rk` (contract 0081) |
 | a new kind of record to track the process (requests, reminders sent) | company model `models/x_<name>.rk` + its rules, approvals | site `models/` |
 | a field that changes, a hook that posts stock or ledger | model `automations:` / `actions:` with a kernel hook | module authors only; a site cannot add them to app models |
+| a check, a value, a small endpoint or a nightly job that none of the above can declare | a script (the last way out; 7b) | `scripts/<name>.rk` + `scripts/<name>.js` (contract 0108) |
 
 Rules of thumb:
 
@@ -251,6 +252,25 @@ and `steps` (flow steps).
 - Make it idempotent: `find_all ... where:` selects only records not fixed yet. The change-set preview runs it twice
   and warns (`patch_not_idempotent`) when the second run still writes.
 - Organisations never write patches: their data changes are flows, imports or people.
+
+## 7b. Scripts: the last way out
+
+A script (contract 0108) is JavaScript the kernel runs in a sandbox: `scripts/<name>.rk` (`script`, `model`, `on`,
+`runs`, `async`, `run_as`, `schedule`, `limits`) beside `scripts/<name>.js`, which defines one function named after
+`on` (`before_save`, `validate`, `after_save`, `after_submit`, `after_cancel`, `api`, `schedule`).
+
+- Only when a rule, `compute`, flow, approval, `stock:` or workflow cannot do it. Say why in the change set's reason.
+- Drafting one takes paid credits. Read the site's scripts first with `rangka_scripts` and `rangka_get_file`.
+- Calls go through the engine as the script's identity: `rk.get`, `rk.find` (CEL filter, at most 200 rows),
+  `rk.create`, `rk.update` (drafts only), `rk.transition` (`auto: true`, never one that submits or cancels),
+  `rk.notify`, `rk.connector` (`after_*`, `api`, `schedule`), `rk.now`, `rk.user`, `rk.org`, `rk.tz`, `rk.log`.
+  No SQL, no submit, cancel or amend, no ledger or workflow field, no `eval`.
+- `validate` returns `{error, field}` (or a list) to refuse a save; `before_save` returns the fields to set. Keep each
+  under a few milliseconds: the limits are 200 ms CPU and 50 calls for both.
+- `api` and `schedule` run as `run_as`, a role without owner or head-office standing; grant callers in `system.rk`
+  `scripts.grants`, which only the owner may change.
+- An async `after_*` runs at least once: make it idempotent with `ctx.run_id`.
+- Every script change set is high risk; the owner approves it. The validators' codes start with `script_`.
 
 ## 8. Propose it
 

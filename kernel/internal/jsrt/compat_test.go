@@ -59,7 +59,7 @@ func (h testHost) host() Host {
 type notAvailable struct{ op Op }
 
 func (e notAvailable) Error() string { return e.op.String() + " is not available" }
-func errNotAvailable(op Op) error   { return notAvailable{op} }
+func errNotAvailable(op Op) error    { return notAvailable{op} }
 
 // Call is the spike's Call: fn(arg, {}) from src in the server realm.
 func (r *Runtime) Call(ctx context.Context, src, fn string, arg any, h testHost, l Limits) (any, error) {

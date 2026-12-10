@@ -59,6 +59,8 @@ type Handler struct {
 	Packages func(ctx context.Context, a engine.Actor, human bool) (any, error)
 	// Patches serves rangka_patches (contract 0134 §6): GET /api/v1/patches for the caller, read only.
 	Patches func(ctx context.Context, a engine.Actor, human bool) (any, error)
+	// Scripts serves rangka_scripts (contract 0108 §7): GET /api/v1/scripts for the caller, read only.
+	Scripts func(ctx context.Context, a engine.Actor, human bool) (any, error)
 	Skills  func() *skills.Library
 	// Onboarding serves rangka_onboarding (contract 0053 §6): GET /api/v1/onboarding for the caller.
 	Onboarding func(ctx context.Context, a engine.Actor) (any, error)
@@ -288,7 +290,7 @@ var assistantTools = map[string]bool{
 	"rangka_system_status": true, "rangka_changeset_propose": true, "rangka_changeset_validate": true,
 	"rangka_changeset_preview": true, "rangka_changeset_status": true, "rangka_approvals_list": true,
 	"rangka_catalogue": true, "rangka_skills": true, "rangka_skill": true, "rangka_skill_file": true,
-	"rangka_onboarding": true, "rangka_notices": true, "rangka_comments": true, "rangka_comment_add": true, "rangka_tasks": true, "rangka_assign": true, "rangka_task_done": true, "rangka_transitions": true, "rangka_views": true, "rangka_packages": true, "rangka_patches": true, "rangka_pivot": true, "rangka_report": true,
+	"rangka_onboarding": true, "rangka_notices": true, "rangka_comments": true, "rangka_comment_add": true, "rangka_tasks": true, "rangka_assign": true, "rangka_task_done": true, "rangka_transitions": true, "rangka_views": true, "rangka_packages": true, "rangka_patches": true, "rangka_scripts": true, "rangka_pivot": true, "rangka_report": true,
 	"rangka_message_preview": true, "rangka_schedules": true,
 }
 
@@ -375,6 +377,7 @@ func tools() []any {
 			"annotations": map[string]any{"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}},
 		map[string]any{"name": "rangka_catalogue", "title": "Catalogue", "description": "Every app, module and connector this site can use, with state (installed, available, not_in_plan); per app the installed modules it shares and the modules it adds. Read it before naming an app (contract 0035).", "inputSchema": obj(map[string]any{}), "annotations": ro},
 		map[string]any{"name": "rangka_packages", "title": "App packages", "description": "Installed and detached app packages (version, source, signing key, cache check, rows kept), the updates the index offers (major when the config range must move) and the index line (GET /api/v1/packages, contract 0004). Read only: no tool plans, refreshes or purges packages; the owner does that in the Console.", "inputSchema": obj(map[string]any{}), "annotations": ro},
+		map[string]any{"name": "rangka_scripts", "title": "Scripts", "description": "The sandboxed scripts the site runs (scripts/<name>.rk and .js: before_save, validate, after_save, after_submit, after_cancel, api, schedule), with their limits, version, whether the owner turned one off in this organisation and its run figures (GET /api/v1/scripts, contract 0108). Owner and head office. Read only.", "inputSchema": obj(map[string]any{}), "annotations": ro},
 		map[string]any{"name": "rangka_patches", "title": "Data patches", "description": "The data patches the installed modules and apps ship (patches/<name>.rk: flow steps run once per organisation inside the migration), in run order, with this organisation's record: when each ran and how many records it created, updated and deleted, or null while pending (GET /api/v1/patches, contract 0134). Read only.", "inputSchema": obj(map[string]any{}), "annotations": ro},
 		map[string]any{"name": "rangka_onboarding", "title": "Mulai di sini", "description": "The owner's first steps (contract 0053): the business process stages with state done, open or locked, what each locked one needs, the current step and the locked menus (GET /api/v1/onboarding). Read only: suggest the current step and prepare a draft or an import preview; saving stays the owner's action.", "inputSchema": obj(map[string]any{}), "annotations": ro},
 		map[string]any{"name": "rangka_skills", "title": "List skills", "description": "Rangka skills (Agent Skills): name, description and source of each. Load one with rangka_skill before working in its area.", "inputSchema": obj(map[string]any{}), "annotations": ro},
@@ -628,6 +631,11 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 			return nil, errors.New("no packages on this server")
 		}
 		return h.Packages(ctx, c.Actor, c.Change.Human || c.Change.Assistant)
+	case "rangka_scripts":
+		if h.Scripts == nil {
+			return nil, errors.New("no scripts on this server")
+		}
+		return h.Scripts(ctx, c.Actor, c.Change.Human || c.Change.Assistant)
 	case "rangka_patches":
 		if h.Patches == nil {
 			return nil, errors.New("no data patches on this server")

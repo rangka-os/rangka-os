@@ -3,6 +3,7 @@ package api
 import (
 	"math/big"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -56,6 +57,7 @@ func BuildOpenAPI(e *engine.Engine, a engine.Actor, opts OpenAPIOpts) map[string
 	}
 	if !opts.Key {
 		b.flows()
+		b.scripts()
 	}
 	sort.Slice(b.tags, func(i, j int) bool { return b.tags[i]["name"].(string) < b.tags[j]["name"].(string) })
 	tags := make([]any, len(b.tags))
@@ -302,6 +304,41 @@ func (b *oaBuilder) flows() {
 			"requestBody": map[string]any{"required": false, "content": jsonBody(body)},
 			"responses":   both(ok200("What the run did", ref("FlowResult")), errRefs("400", "401", "403", "404", "409", "422", "429"))}
 		b.paths["/api/v1/flows/"+n+"/run"] = map[string]any{"post": o}
+	}
+}
+
+// scripts adds POST /api/v1/m/{name} for every api script a holds the call grant on (contract 0108 §3).
+func (b *oaBuilder) scripts() {
+	var names []string
+	for _, sc := range b.reg.Scripts() {
+		if sc.On != meta.ScriptAPI {
+			continue
+		}
+		for _, role := range b.reg.ScriptCallRoles(sc.Name) {
+			if slices.Contains(b.a.Roles, role) {
+				names = append(names, sc.Name)
+				break
+			}
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	sort.Strings(names)
+	b.tags = append(b.tags, map[string]any{"name": "scripts", "description": "api scripts this caller may call (contract 0108)"})
+	for _, n := range names {
+		sc := b.reg.Script(n)
+		label := sc.Label.Text()
+		if label == "" {
+			label = n
+		}
+		o := map[string]any{"operationId": "scripts." + n + ".call", "summary": label,
+			"description": "Runs the api script " + n + " as its role " + sc.RunAs + " with the JSON body (at most 256 KiB); the answer is the " +
+				"script's JSON value (at most 1 MiB). A script that throws, refuses or hits a limit answers 422 script_failed.",
+			"tags":        []any{"scripts"},
+			"requestBody": map[string]any{"required": false, "content": jsonBody(withDesc(map[string]any{}, "Any JSON value"))},
+			"responses":   both(ok200("The script's value", withDesc(map[string]any{}, "Any JSON value")), errRefs("400", "401", "403", "404", "409", "422", "429"))}
+		b.paths["/api/v1/m/"+n] = map[string]any{"post": o}
 	}
 }
 

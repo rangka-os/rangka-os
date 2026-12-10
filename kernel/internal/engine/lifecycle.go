@@ -577,6 +577,9 @@ func (o *op) create(model string, input map[string]any, opts CreateOpts) (*Resul
 	if err := o.deviceLinks(m, rec); err != nil {
 		return nil, err
 	}
+	if rec, err = o.beforeSave(m, rec, nil); err != nil { // contract 0108: before_save scripts patch the record
+		return nil, err
+	}
 	o.override = paid
 	errs, warns, err := o.check(m, rec, "save")
 	o.override = false
@@ -593,6 +596,9 @@ func (o *op) create(model string, input map[string]any, opts CreateOpts) (*Resul
 	}
 	if len(errs) > 0 {
 		return nil, validation(errs, warns)
+	}
+	if err := o.validateScripts(m, rec, nil); err != nil { // contract 0108: after the declared checks passed
+		return nil, err
 	}
 	if opts.Guard {
 		if err := o.e.guardIn(o.registry(), o.ctx, o.actor, m.Name, rec, "create"); err != nil {
@@ -655,9 +661,14 @@ func (o *op) create(model string, input map[string]any, opts CreateOpts) (*Resul
 	if err := o.automations(m, nil, rec, "created"); err != nil {
 		return nil, err
 	}
-	if ran, err := o.recordFlows(m, nil, rec, "created"); err != nil {
+	ran, err := o.recordFlows(m, nil, rec, "created")
+	if err != nil {
 		return nil, err
-	} else if ran { // a flow may have written the record: answer with what is stored now
+	}
+	if err := o.afterScripts(m, rec, nil, meta.ScriptAfterSave); err != nil { // contract 0108
+		return nil, err
+	}
+	if ran || len(o.registry().ScriptsOn(m.Name, meta.ScriptAfterSave)) > 0 { // a flow or script may have written it
 		if rec, err = o.load(m, str(rec["name"])); err != nil {
 			return nil, err
 		}
@@ -857,6 +868,9 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 	if err := o.deviceLinks(m, rec); err != nil {
 		return nil, err
 	}
+	if rec, err = o.beforeSave(m, rec, cur); err != nil { // contract 0108: before_save scripts patch the record
+		return nil, err
+	}
 	errs, warns, err := o.check(m, rec, "save")
 	if err != nil {
 		return nil, err
@@ -877,6 +891,9 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 	errs = append(errs, more...)
 	if len(errs) > 0 {
 		return nil, validation(errs, warns)
+	}
+	if err := o.validateScripts(m, rec, cur); err != nil { // contract 0108: after the declared checks passed
+		return nil, err
 	}
 	if guard {
 		if err := o.e.guardIn(o.registry(), o.ctx, o.actor, m.Name, rec, "update"); err != nil {
@@ -900,9 +917,14 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 	if err := o.automations(m, cur, rec, "updated"); err != nil {
 		return nil, err
 	}
-	if ran, err := o.recordFlows(m, cur, rec, "updated"); err != nil {
+	ran, err := o.recordFlows(m, cur, rec, "updated")
+	if err != nil {
 		return nil, err
-	} else if ran { // a flow may have written the record: answer with what is stored now
+	}
+	if err := o.afterScripts(m, rec, cur, meta.ScriptAfterSave); err != nil { // contract 0108
+		return nil, err
+	}
+	if ran || len(o.registry().ScriptsOn(m.Name, meta.ScriptAfterSave)) > 0 { // a flow or script may have written it
 		if rec, err = o.load(m, name); err != nil {
 			return nil, err
 		}
@@ -1178,6 +1200,9 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 		v.NeedsForce = true
 		return nil, v
 	}
+	if err := o.validateScripts(m, rec, stored); err != nil { // contract 0108: a submit saves the document too
+		return nil, err
+	}
 	if orig == nil { // a transition asked for the submit policies itself, as its own requests (0107 §3 step 6)
 		pending, all, err := o.hold(m, stored, Snapshot(m, stored), "submit", map[string]any{"force": force})
 		if err != nil {
@@ -1246,6 +1271,9 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 		return nil, err
 	}
 	if _, err := o.recordFlows(m, before, rec, "submitted"); err != nil {
+		return nil, err
+	}
+	if err := o.afterScripts(m, rec, before, meta.ScriptAfterSubmit); err != nil { // contract 0108
 		return nil, err
 	}
 	return &Result{Record: e.Output(m, rec), Warnings: warns}, nil
@@ -1372,6 +1400,9 @@ func (o *op) cancel(model, name string) (*Result, error) {
 		return nil, err
 	}
 	if _, err := o.recordFlows(m, before, rec, "cancelled"); err != nil {
+		return nil, err
+	}
+	if err := o.afterScripts(m, rec, before, meta.ScriptAfterCancel); err != nil { // contract 0108
 		return nil, err
 	}
 	return &Result{Record: e.Output(m, rec)}, nil

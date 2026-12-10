@@ -68,6 +68,20 @@ type Defer struct {
 
 func (d *Defer) Error() string { return "deferred: " + d.Reason }
 
+type tickKey struct{}
+
+// WithTickDeadline marks ctx as a tick's (contract 0040 §3): jobs it runs end by deadline. A schedule script takes
+// its CPU from the tick's budget (contract 0108 §5).
+func WithTickDeadline(ctx context.Context, deadline time.Time) context.Context {
+	return context.WithValue(ctx, tickKey{}, deadline)
+}
+
+// TickDeadline is the end of the tick running a job; ok is false outside a tick (the serve loop's workers).
+func TickDeadline(ctx context.Context) (deadline time.Time, ok bool) {
+	deadline, ok = ctx.Value(tickKey{}).(time.Time)
+	return deadline, ok
+}
+
 // Handler runs a job; its result is stored.
 type Handler func(ctx context.Context, j *Job) (any, error)
 

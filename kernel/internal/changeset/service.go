@@ -207,7 +207,10 @@ type Service struct {
 	// UsedConnectors lists the connectors a registry uses (a flow triggers or calls it, notify or config.connectors
 	// names it), for the unofficial-connector risk rule (contract 0079 §1); nil = none known.
 	UsedConnectors func(reg *meta.Registry) []string
-	mu             sync.Mutex
+	// ScriptCheck compiles a script with the kernel's QuickJS build (contract 0108 §2): line and message of a syntax
+	// error, both zero when it compiles; err when the check itself could not run. nil = not checked.
+	ScriptCheck func(ctx context.Context, src string) (line int, msg string, err error)
+	mu          sync.Mutex
 }
 
 func (s *Service) now() string {
@@ -535,6 +538,9 @@ func (r roots) result(ops []Op) (map[string]*string, error) {
 		case "patch":
 			if cur == nil {
 				return nil, fmt.Errorf("op %d: %s does not exist; use create", i, op.Path)
+			}
+			if isScriptCode(op.Path) { // contract 0108 §2: code is replaced whole
+				return nil, fmt.Errorf("op %d: %s is a script's code; use replace", i, op.Path)
 			}
 			doc, err := rk.LoadBytes(f, []byte(*cur))
 			if err != nil {

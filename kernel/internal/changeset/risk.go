@@ -19,7 +19,8 @@ func Layer(path string) int {
 	case path == "features.rk" || path == "config.rk" || strings.HasPrefix(path, "custom/") || CompanyPath(path) || strings.HasPrefix(path, "mappings/") ||
 		strings.HasPrefix(path, "messages/") ||
 		strings.HasPrefix(path, "reports/") || // a site query report reads across models (contract 0120 §9)
-		strings.HasPrefix(path, "portal/"): // a site form writes records of a model (contract 0129 §1)
+		strings.HasPrefix(path, "portal/") || // a site form writes records of a model (contract 0129 §1)
+		strings.HasPrefix(path, "scripts/"): // a site script runs as people and roles (contract 0108 §2)
 		return 4
 	case unitPath(path) || path == LockPath: // the lock says which unit versions load (contract 0004 §5)
 		return 5
@@ -127,6 +128,10 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 		nw, _ := after(p)
 		if op.Op == "delete" {
 			a.raise("high", "deletes "+p)
+			continue
+		}
+		if name, ok := ScriptPath(p); ok { // contract 0108 §2: every script change is the owner's to review
+			a.raise("high", "changes script "+name+" ("+p+"): code that runs inside the kernel as people and roles")
 			continue
 		}
 		switch {

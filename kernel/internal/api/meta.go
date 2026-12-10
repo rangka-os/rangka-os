@@ -576,6 +576,12 @@ func (s *Server) layout(reg *meta.Registry) map[string]any {
 func (s *Server) File(path string) (map[string]any, error) {
 	d := s.Engine.Reg().Docs[path]
 	if d == nil {
+		for _, sc := range s.Engine.Reg().ScriptFiles() { // a script's code (contract 0108 §2): text, not .rk
+			if sc.JSKey == path && sc.HasSource {
+				return map[string]any{"path": path, "kind": "script_code", "layer": layerOf(path), "text": sc.Source, "parsed": nil,
+					"data": nil, "hash": store.FileHash(sc.Source), "sha": store.FileHash(sc.Source)}, nil
+			}
+		}
 		return nil, &engine.StatusError{Status: 404, Code: "not_found", Msg: "no metadata file " + path}
 	}
 	return map[string]any{"path": path, "kind": d.Kind(), "layer": layerOf(path), "text": d.Text, "parsed": d.Data,
@@ -607,6 +613,19 @@ func (s *Server) listFiles(w http.ResponseWriter, r *http.Request, c *caller) {
 			f["app"] = strings.SplitN(p, "/", 3)[1]
 		} else if strings.HasPrefix(p, "modules/") {
 			f["module"] = strings.SplitN(p, "/", 3)[1]
+		}
+		out = append(out, f)
+	}
+	for _, sc := range reg.ScriptFiles() { // contract 0108 §2: each script's code beside its manifest
+		if !sc.HasSource {
+			continue
+		}
+		f := map[string]any{"path": sc.JSKey, "kind": "script_code", "layer": layerOf(sc.JSKey), "lines": strings.Count(strings.TrimSuffix(sc.Source, "\n"), "\n") + 1,
+			"sha": store.FileHash(sc.Source)}
+		if strings.HasPrefix(sc.JSKey, "apps/") {
+			f["app"] = strings.SplitN(sc.JSKey, "/", 3)[1]
+		} else if strings.HasPrefix(sc.JSKey, "modules/") {
+			f["module"] = strings.SplitN(sc.JSKey, "/", 3)[1]
 		}
 		out = append(out, f)
 	}

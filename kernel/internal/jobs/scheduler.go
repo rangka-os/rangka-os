@@ -14,6 +14,8 @@ import (
 
 // Schedule is one periodic job (a flow with schedule:, or a flow on <model>.date, contract 0116 §3).
 type Schedule struct {
+	// Kind is the job a slot enqueues: "flow" (the default) or "script", a schedule script (contract 0108 §6)
+	Kind   string
 	Name   string
 	Source string // apps/crm/flows/morning_follow_up.rk
 	Cron   *Cron
@@ -175,6 +177,14 @@ func (s *Scheduler) flowsFor(reg *meta.Registry, org string, from time.Time) ([]
 		}
 		items = append(items, &Schedule{Name: name, Source: reg.App[f.App].DocKey("flows/" + name + ".rk"), Cron: c, Org: org,
 			next: c.Next(from.In(s.Loc))})
+	}
+	for _, sc := range engine.ScriptSchedules(reg) { // contract 0108 §6: schedule scripts, on the same clock
+		c, err := ParseCron(sc.Schedule)
+		if err != nil {
+			bad = append(bad, "script "+sc.Name+": "+err.Error())
+			continue
+		}
+		items = append(items, &Schedule{Kind: engine.ScriptJobKind, Name: sc.Name, Source: sc.Key, Cron: c, Org: org, next: c.Next(from.In(s.Loc))})
 	}
 	if len(bad) == 0 {
 		bad = nil
@@ -349,11 +359,18 @@ func (s *Scheduler) Tick(ctx context.Context) {
 				s.mu.Unlock()
 				continue
 			}
-			opts := engine.EnqueueOpts{UniqueKey: "flow:" + it.Org + ":" + it.Name + ":" + strconv.FormatInt(due.Unix(), 10)}
+			kind, args := "flow", map[string]any{"flow": it.Name, "scheduled_at": due.Format(time.RFC3339)}
+			if it.Kind == engine.ScriptJobKind { // one attempt: the next slot is the retry
+				kind, args = engine.ScriptJobKind, map[string]any{"script": it.Name, "scheduled_at": due.Format(time.RFC3339)}
+			}
+			opts := engine.EnqueueOpts{UniqueKey: kind + ":" + it.Org + ":" + it.Name + ":" + strconv.FormatInt(due.Unix(), 10)}
+			if kind == engine.ScriptJobKind {
+				opts.MaxAttempts = 1
+			}
 			if off := s.offset(it, due, orgs, stagger); off > 0 {
 				opts.RunAt = due.Add(off)
 			}
-			_, err := s.Q.Enqueue(ctx, nil, "flow", it.Org, map[string]any{"flow": it.Name, "scheduled_at": due.Format(time.RFC3339)}, opts)
+			_, err := s.Q.Enqueue(ctx, nil, kind, it.Org, args, opts)
 			if err != nil {
 				s.Log("scheduler: %s: %s: %v", it.Org, it.Name, err)
 				break
@@ -440,9 +457,13 @@ func (s *Scheduler) Status(ctx context.Context, org string) []map[string]any {
 		s.mu.Lock()
 		next := it.next
 		s.mu.Unlock()
-		m := map[string]any{"name": it.Name, "source": it.Source, "cron": it.Cron.Spec, "next_run": next.In(s.Loc).Format(time.RFC3339), "last_run": nil, "last_status": nil}
-		if res, err := s.Q.DB.Query(ctx, `select coalesce(attempted_at, scheduled_at), state from rk_jobs where kind = 'flow' and args->>'flow' = $1 and org_id = $2
-			and state <> 'available' order by id desc limit 1`, it.Name, it.Org); err == nil && len(res.Rows) > 0 {
+		kind, key := "flow", "flow"
+		if it.Kind == engine.ScriptJobKind {
+			kind, key = engine.ScriptJobKind, "script"
+		}
+		m := map[string]any{"name": it.Name, "kind": kind, "source": it.Source, "cron": it.Cron.Spec, "next_run": next.In(s.Loc).Format(time.RFC3339), "last_run": nil, "last_status": nil}
+		if res, err := s.Q.DB.Query(ctx, `select coalesce(attempted_at, scheduled_at), state from rk_jobs where kind = $3 and args->>$4 = $1 and org_id = $2
+			and state <> 'available' order by id desc limit 1`, it.Name, it.Org, kind, key); err == nil && len(res.Rows) > 0 {
 			if t, ok := res.Rows[0][0].(time.Time); ok {
 				m["last_run"] = t.In(s.Loc).Format(time.RFC3339)
 			}

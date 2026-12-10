@@ -97,6 +97,11 @@ type Engine struct {
 	// Plan caches the tenant's plan snapshot for the read-only check (contract 0028).
 	Plan plan.Guard
 
+	// Scripts is how sandboxed scripts run (contract 0108); the runtime itself is built on first use (scripts.go)
+	Scripts       ScriptsConfig
+	scripts       scriptRuntime
+	scriptNotices dayMemo // the kernel.script.failing events of the current day
+
 	permCache   sync.Map // *meta.Model → *modelPerms
 	dashGens    sync.Map // org → *atomic.Uint64, the write generation of its dashboards (dashboard.go)
 	dashGenAll  atomic.Uint64
@@ -300,6 +305,10 @@ type op struct {
 	hooks *[]WebhookSub
 	// hookCount is how many webhook deliveries this unit of work made (WebhookMaxPerUnit)
 	hookCount int
+	// script is the script running now (contract 0108): its writes start no scripts; scriptRuns are the runs the
+	// unit of work logged, written after it ends (flushScriptRuns)
+	script     string
+	scriptRuns []store.ScriptRun
 }
 
 // counterRef is one v0 counter (rk_naming) and the model whose names it numbers.
@@ -419,6 +428,7 @@ func (e *Engine) runOnce(ctx context.Context, a Actor, fn func(o *op) error) (re
 		return false, err
 	}
 	o := &op{ctx: ctx, tx: tx, e: e, actor: a, reg: e.Reg(), touched: map[string]bool{}, links: map[string]map[string]any{}, hist: &historyBuf{}}
+	defer o.flushScriptRuns() // after the rollback below: a failed run is logged although its transaction is gone
 	defer tx.Rollback(ctx)
 	if err := fn(o); err != nil {
 		if tx.Conflicted() {

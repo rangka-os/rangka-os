@@ -11,6 +11,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/cel"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/money"
+	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
@@ -110,6 +111,12 @@ func (e *Engine) List(ctx context.Context, a Actor, model string, opts ListOpts)
 // ignored): the actor's read grant, row scope, filter and q all apply. A filter that does not compile is a 400; a
 // filter that fails to evaluate on a row leaves that row out.
 func (e *Engine) matching(ctx context.Context, a Actor, m *meta.Model, opts ListOpts) ([]store.Record, error) {
+	return e.matchingIn(ctx, e.DB, a, m, opts)
+}
+
+// matchingIn is matching reading the rows and the grants' linked records through q (a script's rk.find reads in
+// its unit of work's transaction, contract 0108 §8).
+func (e *Engine) matchingIn(ctx context.Context, q pg.Querier, a Actor, m *meta.Model, opts ListOpts) ([]store.Record, error) {
 	if m.IsChild {
 		return nil, badRequest(m.Name + " rows are read through their parent document")
 	}
@@ -158,7 +165,7 @@ func (e *Engine) matching(ctx context.Context, a Actor, m *meta.Model, opts List
 		return nil, err
 	}
 	children := opts.Children || strings.Contains(opts.Filter, ".")
-	all, err := store.All(ctx, e.DB, e.Reg(), a.Org, m, children)
+	all, err := store.All(ctx, q, e.Reg(), a.Org, m, children)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, requestCancelled()
@@ -168,7 +175,7 @@ func (e *Engine) matching(ctx context.Context, a Actor, m *meta.Model, opts List
 	links := map[string]map[string]any{}
 	titles := map[string]string{}
 	var out []store.Record
-	q := strings.ToLower(strings.TrimSpace(opts.Q))
+	text := strings.ToLower(strings.TrimSpace(opts.Q))
 	rs := e.RowScope(a)
 	hidden := e.hiddenFields(a, m) // q never matches the text of a field hidden from the actor
 	var spent int64                // one budget for the filter over every row of this request (contract 0088)
@@ -187,7 +194,7 @@ func (e *Engine) matching(ctx context.Context, a Actor, m *meta.Model, opts List
 		}
 		e.refreshClock(ctx, a, m, r, children, links)
 		e.Output(m, r)
-		if !e.recordAllowed(ctx, e.DB, a, m, readable, r, links) {
+		if !e.recordAllowed(ctx, q, a, m, readable, r, links) {
 			continue
 		}
 		if opts.Filter != "" {
@@ -210,7 +217,7 @@ func (e *Engine) matching(ctx context.Context, a Actor, m *meta.Model, opts List
 				continue
 			}
 		}
-		if q != "" && !matchText(m, r, q, hidden) && !e.matchLinkTitle(ctx, a, rs, m, r, q, titles, links) {
+		if text != "" && !matchText(m, r, text, hidden) && !e.matchLinkTitle(ctx, a, rs, m, r, text, titles, links) {
 			continue
 		}
 		out = append(out, r)

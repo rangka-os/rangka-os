@@ -724,7 +724,11 @@ func (o *op) runApproved(ap *store.Approval, d *Decision) (ran bool, err error) 
 	ro := &op{ctx: o.ctx, tx: o.tx, e: o.e, actor: requesterActor(o.actor.Org, ap.Requester), reg: o.registry(), touched: o.touched, links: map[string]map[string]any{},
 		approving: true, hist: o.hist} // the verb's versions are the unit's (contract 0101 §2)
 	// the verb's v0 names count as this attempt's, so a taken one is caught up and run again (engine.run)
-	defer func() { o.counters = append(o.counters, ro.counters...) }()
+	// and its script runs are logged with the unit's (contract 0108 §7)
+	defer func() {
+		o.counters = append(o.counters, ro.counters...)
+		o.scriptRuns = append(o.scriptRuns, ro.scriptRuns...)
+	}()
 	switch {
 	case isFlowApproval(ap):
 		return true, ro.resumeFlow(ap, d)

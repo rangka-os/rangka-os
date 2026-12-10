@@ -14,6 +14,12 @@ var english = map[string]string{
 	"{label} perlu disambung ulang":                                    "{label} needs to be reconnected",
 	"Panggilan ke {label} ditolak karena kuncinya tidak berlaku lagi.": "A call to {label} was refused because its keys are no longer valid.",
 
+	// sandboxed scripts (contract 0108 §6)
+	"Skrip {script} sering gagal": "Script {script} fails often",
+	"{bad} dari 20 jalannya yang terakhir gagal. Pertimbangkan mematikannya dari halaman skrip.": "{bad} of its last 20 runs failed. Consider turning it off from the script's page.",
+	"Skrip {script} menyerah":                                   "Script {script} gave up",
+	"Skrip ini gagal empat kali dan tidak dicoba lagi: {error}": "This script failed four times and will not be tried again: {error}",
+
 	// change sets
 	"Perubahan sistem menunggu keputusanmu": "A system change is waiting for your decision",
 	"{who}: {title}":                        "{who}: {title}",

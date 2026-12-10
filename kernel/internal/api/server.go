@@ -468,6 +468,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/packages/purge", a(s.purgePackage))
 	mux.HandleFunc("GET /api/v1/packages/detached/{model}", a(s.detachedRows))
 	mux.HandleFunc("GET /api/v1/patches", a(s.getPatches)) // data patches and this org's record (contract 0134 §6)
+	// sandboxed scripts (contract 0108): api scripts, and the scripts' pages, run log and disable switch
+	mux.HandleFunc("POST /api/v1/m/{name}", a(s.callScript))
+	mux.HandleFunc("GET /api/v1/scripts", a(s.listScripts))
+	mux.HandleFunc("GET /api/v1/scripts/{name}", a(s.getScript))
+	mux.HandleFunc("GET /api/v1/scripts/{name}/runs", a(s.listScriptRuns))
+	mux.HandleFunc("POST /api/v1/scripts/{name}/disable", a(s.disableScript))
 	// connector field mappings (contract 0081 §5)
 	mux.HandleFunc("GET /api/v1/mappings", a(s.listMappings))
 	mux.HandleFunc("GET /api/v1/mappings/{name}", a(s.getMapping))
@@ -635,6 +641,7 @@ func (s *Server) Handler() http.Handler {
 		Catalogue: func() any { return s.Engine.Reg().Catalogue() },
 		Packages:  s.mcpPackages,
 		Patches:   s.mcpPatches,
+		Scripts:   s.mcpScripts,
 		Skills:    s.skillLibrary,
 		Onboarding: func(ctx context.Context, a engine.Actor) (any, error) {
 			return s.Onboarding(pg.WithOrg(ctx, a.Org), a)

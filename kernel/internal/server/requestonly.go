@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
 	"net/http"
 	"os"
 	"strconv"
@@ -126,8 +127,9 @@ func (s *Server) Tick(ctx context.Context, budget time.Duration) (TickReport, er
 	s.Sched.Tick(ctx)
 	rep.Paused = s.Sched.Paused()
 	deadline := start.Add(budget)
+	jctx := jobs.WithTickDeadline(ctx, deadline) // a job never outlives its tick (a schedule script's CPU, contract 0108 §5)
 	for time.Now().Before(deadline) {
-		did, err := s.Queue.RunOne(ctx)
+		did, err := s.Queue.RunOne(jctx)
 		if err != nil {
 			s.Cfg.Logf("tick: %v", err)
 			break

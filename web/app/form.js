@@ -926,6 +926,11 @@
             return;
           }
           if (res.queued) { ctx.toast("info", T("Diproses di latar belakang"), L(a.label) + " berjalan; hasilnya muncul di data ini setelah selesai."); return; }
+          if (res.waiting_call) { // a flow action whose call has not answered in time (contract 0139 §5)
+            if (res.record && res.record.name === cur.name) accept(res.record);
+            ctx.toast("info", T("Masih menunggu jawaban"), T("{label} masih menunggu jawaban layanan luar. Hasilnya muncul di data ini setelah datang.", { label: L(a.label) }));
+            return;
+          }
           ctx.toast("ok", res.message || L(a.label) + " selesai");
           if (res.record && res.record.name === cur.name) accept(res.record);
           if (res.open && res.open.model && res.open.name) ctx.navigate("#/r/" + res.open.model + "/" + enc(res.open.name));
@@ -1196,6 +1201,14 @@
     }
     // The one primary verb is a button; the other lifecycle steps and the model's actions sit in the ⋯ menu.
     var acts = [], more = [];
+    // the model's actions that pick keeps, allowed on the record and not held, in the ⋯ menu (saved changes first)
+    function offerActions(pick) {
+      var offered = (mm.actions || []).filter(function (a) { return pick(a) && eng.actionAllowed(m, rec, a) && heldVerbs.indexOf(a.name) < 0; });
+      if (offered.length && dirty) more.push({ heading: T("Simpan dulu perubahanmu") });
+      offered.forEach(function (a) {
+        more.push({ label: L(a.label), icon: a.icon, disabled: dirty, onSelect: function () { runAction(a); } });
+      });
+    }
     var shownTransitions = !wf || isNew || ctx.readOnly || (own && !bannerOn) || docstatus === 2 ? [] :
       transitions.filter(function (t) { return heldVerbs.indexOf("transition:" + t.name) < 0; });
     if (ctx.readOnly) {
@@ -1211,6 +1224,8 @@
         var canSubmit = allowed("submit") && (heldVerbs.indexOf("submit") < 0 || dirty);
         // a workflow moves the document on by its own transitions: no plain Ajukan
         if (wf) canSubmit = false;
+        // a draft offers the model's flow actions (contract 0139 §5): a flow that asks a connector before the submit
+        if (!isNew) offerActions(function (a) { return !!a.flow; });
         if (allowed(isNew ? "create" : "write")) acts.push(btn("save", T("Simpan draf"), { variant: canSubmit || (wf && shownTransitions.length) ? undefined : "primary", onClick: save }));
         if (canSubmit) acts.push(btn("submit", T("Ajukan"), { variant: "primary", icon: "check", onClick: function () { submit(false); } }));
       } else if (docstatus === 1) {
@@ -1220,13 +1235,7 @@
         acts.push(btn("amend", T("Amandemen"), { variant: "primary", icon: "amend", onClick: amend }));
       }
     } else {
-      if (!isNew) {
-        var offered = (mm.actions || []).filter(function (a) { return eng.actionAllowed(m, rec, a) && heldVerbs.indexOf(a.name) < 0; });
-        if (offered.length && dirty) more.push({ heading: T("Simpan dulu perubahanmu") });
-        offered.forEach(function (a) {
-          more.push({ label: L(a.label), icon: a.icon, disabled: dirty, onSelect: function () { runAction(a); } });
-        });
-      }
+      if (!isNew) offerActions(function () { return true; });
       if (allowed(isNew ? "create" : "write")) acts.push(btn("save", T("Simpan"), { variant: shownTransitions.length ? undefined : "primary", icon: "check", onClick: save }));
     }
     // the workflow's transitions, one button each: the primary one beside the save button, the rest in the ⋯ menu

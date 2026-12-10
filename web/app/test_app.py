@@ -2819,6 +2819,40 @@ def test_action_convert_lead(page, ctx):
     assert after["converted_deal"] == page.evaluate("location.hash").rsplit("/", 1)[-1], "the deal the action made"
 
 
+def test_flow_action_waits_for_answer(page, ctx):
+    """Contract 0139 §5: a flow action (meta lists it with flow:) sits in the ⋯ menu; a press whose call is still
+    unanswered says so ("Masih menunggu jawaban"), and an answered one shows the flow's message and the record as the
+    run left it. The kernel's catalogue has no connector to ask, so the press answers are mocked."""
+    h = Http(ctx.base).login(*ctx.owner)
+    st, lead = h.call("POST", "/api/v1/r/lead", {"lead_name": "Rina Ongkir", "company_name": "Kedai Ongkir", "phone": "0815" + str(int(time.time() * 1000))[-8:]})
+    assert st == 201, f"create lead {st} {lead}"
+
+    def meta(route):
+        r = route.fetch()
+        body = r.json()
+        body["models"]["lead"].setdefault("actions", []).append({"name": "cek_wa", "label": {"id": "Cek nomor WhatsApp"}, "flow": "lead_cek_wa"})
+        _json(route, 200, body)
+    page.route(re.compile(r".*/api/v1/meta(\?.*)?$"), meta)
+    presses = []
+
+    def press(route):
+        presses.append(route.request.method)
+        rec = dict(lead)
+        if len(presses) == 1:
+            _json(route, 202, {"record": rec, "flow": {"flow": "lead_cek_wa", "waiting_call": 41}, "waiting_call": 41})
+            return
+        rec["notes"] = "Nomor aktif di WhatsApp"
+        _json(route, 200, {"record": rec, "flow": {"flow": "lead_cek_wa", "returned": "Nomor aktif"}, "message": "Nomor aktif di WhatsApp"})
+    page.route(re.compile(r".*/api/v1/r/lead/[^/?]+/actions/cek_wa$"), press)
+    open_route(page, ctx, "#/r/lead/" + lead["name"])
+    wait_form(page, "Simpan")
+    more_item(page, "Cek nomor WhatsApp").click()
+    page.get_by_text("Masih menunggu jawaban").first.wait_for(timeout=10000)
+    more_item(page, "Cek nomor WhatsApp").click()
+    page.get_by_text("Nomor aktif di WhatsApp").first.wait_for(timeout=10000)
+    assert presses == ["POST", "POST"], f"presses {presses}"
+
+
 def test_session_expiry_keeps_draft(page, ctx):
     posts = []
     page.on("response", lambda r: posts.append(r.status) if r.request.method == "POST" and re.search(r"/api/v1/r/lead$", r.url) else None)

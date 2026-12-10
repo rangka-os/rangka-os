@@ -175,6 +175,23 @@ test("cancel 200 and held 202; a held action is not a queued job", async () => {
   assert.strictEqual(d.jobId, 7);
 });
 
+// Contract 0139 §5: a flow action answers {record, flow, message}; 202 with waiting_call while a call it waits on has not
+// answered: the record and the run come back as they are, not as a queued job.
+test("flow action: answered 200, still waiting 202", async () => {
+  const f = stub([
+    json(200, { record: { name: "KRM-1", rates: [{ courier_company: "jne" }] }, flow: { flow: "shipment_rates" }, message: "Ada 1 pilihan kurir" }),
+    json(202, { record: { name: "KRM-1", rates: [] }, flow: { flow: "shipment_rates", waiting_call: 9 }, waiting_call: 9 })
+  ]);
+  const api = RA({ fetch: f });
+  const a = await api.action("shipment", "KRM-1", "cek_ongkir");
+  assert.strictEqual(a.message, "Ada 1 pilihan kurir");
+  assert.strictEqual(a.record.rates.length, 1);
+  const b = await api.action("shipment", "KRM-1", "cek_ongkir");
+  assert.ok(!b.queued, "a waiting flow action is not a queued job");
+  assert.strictEqual(b.waiting_call, 9);
+  assert.strictEqual(b.record.name, "KRM-1");
+});
+
 // Contract 0124 §2: POST …/rename {name, merge}; 200 the record under its new name, 202 a merge held for the owner.
 test("rename 200 and held merge 202", async () => {
   const f = stub([json(200, { name: "PT-SINAR" }), json(202, { approval: { id: "A3", verb: "merge" }, record: { name: "C-2" } })]);

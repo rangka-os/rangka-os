@@ -459,11 +459,14 @@
     api.callScript = function (name, body) { return json("POST", "/api/v1/m/" + enc(name), body === undefined ? {} : body); };
     api.amend = function (model, name) { return json("POST", wrec(model, name) + "/amend", {}); };
     /** → the action's result; {queued, jobId} for a queued job (202 {job_id, status:"queued"}); {record, approval} when
-     *  an approval policy holds the action (202 {approval, approvals, record}). */
+     *  an approval policy holds the action (202 {approval, approvals, record}); a flow action's {record, flow, message,
+     *  waiting_call} (202 while waiting_call). */
     api.action = function (model, name, action, args, o) {
       var w = wopts(o, args || {});
       return call("POST", wrec(model, name) + "/actions/" + enc(action), w.body, w.headers).then(function (r) {
         if (r.status === 202 && r.body && r.body.approval) return { record: r.body.record || null, approval: r.body.approval };
+        // a flow action still waiting for a call's answer (contract 0139 §5): its record and run, waiting_call set
+        if (r.status === 202 && r.body && r.body.waiting_call) return r.body;
         if (r.status === 202) return { queued: true, jobId: r.body && r.body.job_id };
         return r.body;
       });

@@ -373,10 +373,18 @@ Spreadsheet imports declared in `imports/<name>.rk` (contract 0012). `GET /meta`
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/imports/{import}` | Multipart `file` (CSV or XLSX), form `outlet` when the import is per outlet. Checks every row in a dry run → `{id, import, rows, preview, errors, skipped, duplicate}`. 413 `too_large` over 20 MB |
-| POST | `/imports/{import}/{id}/commit` | Creates every record in one transaction. People only. 422 `import_errors` / `import_empty`, 409 `already_imported` |
+| POST | `/imports/{import}` | Multipart `file` (CSV or XLSX), form `outlet` when the import is per outlet, form `values` (JSON `{field: {value: record name}}`, the person's mapping of link values no record matched; 400 `bad_values`). Checks every row in a dry run → `{id, import, rows, preview, errors, skipped, duplicate, mode, created, updated, unchanged, changes, creates, unresolved, values}`. 413 `too_large` over 20 MB |
+| POST | `/imports/{import}/{id}/commit` | Writes every record in one transaction (creates, and for `mode: update`/`upsert` the drafts-only updates; unchanged records are not written). People only. 422 `import_errors` / `import_empty`, 409 `already_imported`, 409 `import_stale` when a record was saved after the preview |
 | GET | `/imports/{import}` · `/imports/{import}/{id}` | The 50 most recent entries as `{data, total}`; one entry |
 | GET | `/imports/{import}/template?format=csv\|xlsx` | A file to fill in: the columns, one example row and (XLSX) a `Petunjuk` sheet. Default format: the import's `source` |
+
+Imports with `mode: update` or `upsert` (contract 0132) find each record by the import's `match` field and save it as
+a form would, drafts only, an empty cell leaving the field as it is. The preview's `changes` has one entry per record
+(at most 200): `{row, rows, action: create|update|unchanged, name, match, fields: [{field, from, to}], lines:
+[{index, row, action: added|changed|removed, fields}], lines_count}`. `creates` lists the link targets the commit
+creates (`create: true` on a column), `unresolved` the link values no record matched (each also a row error), as
+`{field, column, model, match, value, rows}`. `GET /meta` lists such an import with `mode`, `match`, `match_column`
+and `lines_mode` when the caller has `import` and `write` (and `create` for an upsert).
 
 ## List aggregates
 
@@ -467,7 +475,7 @@ Model `permissions:` are enforced on every route below, for people, API tokens a
 | `GET /trash`, `GET /trash/{model}/{uid}` | `read`, on the record as it was |
 | `POST /trash/{model}/{uid}/restore` | `delete`, on the record as it was |
 | `POST` attachments of a record, `DELETE /attachments/{id}` | `write` |
-| `/imports/{import}` (upload, commit, read, template) | `import` on its model; each created record also needs `create` |
+| `/imports/{import}` (upload, commit, read, template) | `import` on its model; each created record also needs `create`, each updated record `write` (contract 0132) |
 
 Child models use their parent's permissions. A flow that a person starts runs as that person, so each step is
 checked with their roles. A dashboard widget over a model the caller cannot read returns the 403 body in place of

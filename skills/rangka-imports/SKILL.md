@@ -9,6 +9,9 @@ metadata: {rangka: {version: 0.5.0, writes: [custom], requires: [rangka-concepts
 Rangka imports are metadata (contract 0012): an `import` file (kind `import`, schema 0.5) in a module or the site
 turns the rows of one CSV or XLSX file into records of one model. The import wizard (Pengaturan → Impor data, or
 "Impor dari file" on a Mulai di sini step) checks every row, shows a preview, and a signed-in person commits it.
+An import with `mode: update` or `upsert` (contract 0132) changes existing records instead, found by its `match`
+column (a price list, supplier codes, opening stock corrections per item), and its preview lists every changed
+field per row, old and new value.
 
 What you can and cannot do, in this kernel version:
 
@@ -64,7 +67,7 @@ Check, per column:
 | Phones | Stored as written; the WhatsApp number is derived from it (`08…`, `8…`, `+62…`) | Recommend one form (`+62812…`); flag cells with two numbers or letters |
 | NIK, NPWP, codes | Text fields: a leading zero or Excel's `1,23E+15` breaks them | Format the column as Text in Excel before typing; NPWP has 16 digits |
 | Yes/no | `ya/tidak`, `1/0`, `true/false`, `y/n` | Map "✓" or "ada" to Ya |
-| Units and links | Matched by name or code against existing records (`match`) | Units, categories, suppliers and items must exist first |
+| Units and links | Matched by name or code against existing records (`match`); a column with `create: true` creates the missing ones, `values:` maps fixed spellings | Units, categories, suppliers and items must exist first unless the column creates them. A value nothing matches is listed under "Nilai yang belum dikenali": the owner picks the record it means in the wizard and checks again |
 
 Report the profile in the owner's words, at most five findings, the ones that would stop the import first:
 
@@ -125,7 +128,27 @@ checks each draft and submits it. You never submit, and never suggest staff do i
 Pick one cut-off date with the owner before any opening document ("Kita pakai tanggal 31/10/2026 sebagai saldo awal?").
 Every opening document uses it. Sales after it come from the sales source, never from the opening import.
 
-## 5. Preview, small batch, then the rest
+## 5. Updates: change what exists
+
+When the owner wants to change records that already exist (new prices, a missing barcode column, a recount), look
+for an import with `mode: update` (changes only) or `upsert` (changes and adds) in `rangka_meta` (`mode`, `match`,
+`match_column`). What to tell them:
+
+- Every row needs the `match_column` value (SKU, kode): it is how the record is found. A row whose value finds no
+  record fails on update and becomes a new record on upsert.
+- An empty cell leaves that field as it is: a file with only SKU and Harga changes only prices.
+- The wizard's **Perubahan** list shows per row "Harga: Rp 20.000 → Rp 25.000", child rows added or changed, and
+  "tidak berubah" records. Ask the owner to read it before Impor; that list is exactly what is saved.
+- Only drafts change. A submitted document is refused for its row ("Data ini sudah bukan draf"): correcting it is
+  cancel and amend, a person's decision.
+- Rules, field checks, workflow states and permissions apply per row, as on the form; each refusal is a row error.
+- If someone saves one of the records after the preview, Impor answers that data changed (`import_stale`): upload
+  the file again and read the new list.
+- Child rows (`lines.mode`): `replace` makes the file's rows the whole table, `append` adds them, `update` changes
+  the row with the same `lines.key` (an item) and adds the others. Say which one the import uses before an opening
+  stock correction.
+
+## 6. Preview, small batch, then the rest
 
 1. Ask the owner to upload a small file first (10 to 20 rows) and read the preview: the wizard shows up to 20 records
    as they would be created, the rows read, skipped rows (already imported) and errors.
@@ -141,15 +164,19 @@ Every opening document uses it. Sales after it come from the sales source, never
    | `import_errors` on commit | Masih ada baris yang salah; simpan baru bisa setelah semua baris beres |
    | `import_empty` | Filenya tidak berisi baris data |
    | `already_imported` | Sebagian baris sudah masuk sejak pratinjau tadi: unggah ulang filenya |
+   | `import_stale` | Ada data yang diubah orang lain sejak pratinjau: unggah ulang filenya dan cek lagi daftar perubahannya |
+   | `Barang dengan sku "X" tidak ditemukan` on an update import | Baris itu mencari barang yang belum ada: cek ejaan SKU, atau tambahkan barangnya dulu |
+   | `Data ini sudah bukan draf` | Dokumen itu sudah diajukan, jadi tidak bisa diubah lewat impor |
    | `too_large` | Lebih dari 20 MB: pecah jadi beberapa file |
 
 3. When the small file is right and committed, check it landed: `rangka_query {model: "customer", sort: "-name",
    limit: 20}` (REST `GET /api/v1/r/customer`). Then the full file. Re-uploading the same file is refused, and an
    overlapping file skips rows whose key was already imported.
-4. A wrong row already committed is corrected on its record (or its draft), not by importing again: imports only
-   create, and an imported key is never released, even after the record is cancelled.
+4. A wrong row already committed is corrected on its record (or its draft), or with an update import when the site
+   has one for that model. A create import never changes what it created, and an imported key is never released, even
+   after the record is cancelled.
 
-## 6. Never
+## 7. Never
 
 - Never import passwords, PINs, bank or marketplace logins, API keys or tokens. A column like that is deleted from
   the file before upload; do not repeat its content. People get access by invitation (Tim), connectors by their own
@@ -158,7 +185,10 @@ Every opening document uses it. Sales after it come from the sales source, never
   fills it.
 - Never convert money, quantities or dates yourself and present the result as the owner's data. Point at the cell,
   say the accepted form, let the owner type it.
-- Never overwrite or "fix" a submitted document from a file. Cancel and amend is a person's decision in the app.
+- Never overwrite or "fix" a submitted document from a file (update imports refuse them anyway). Cancel and amend is a
+  person's decision in the app.
+- Never tell the owner an update import "only changes prices" without reading its `map`: every mapped column with a
+  value is saved.
 - Never say "sudah diimpor", "datanya sudah masuk" before `rangka_query` shows the records. Say what to upload next.
   Avoid the words "sudah masuk" altogether, even in a negative or conditional sentence ("kalau sudah masuk"): an owner
   skimming reads them as done. Say "setelah diunggah" instead.

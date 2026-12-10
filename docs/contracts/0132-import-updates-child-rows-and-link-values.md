@@ -189,18 +189,24 @@ strings) on the object form of a column.
 
 ### 8. Web app (Pengaturan › Impor data, `#/import/<name>`)
 
-- Step 1 says what the import does: "Data dicocokkan lewat kolom <kolom>; data yang belum ada akan dibuat" (upsert),
-  "Hanya mengubah data yang sudah ada" (update). Sel kosong tidak mengubah isi.
-- Step 2 (Periksa), when the import is `update` or `upsert`: a summary line "<n> baru · <n> diubah · <n> tidak berubah",
-  a **Perubahan** table, one row per record: Baris, Data (the record's title or the match value, "Baru" for creates),
-  and the changed fields as "<label>: <dari> → <ke>" (formatted as the preview: rupiah, dates, Ya/Tidak), child rows
-  as "Baris 3 ditambah · Baris 2: Qty 4 → 6"; a filter "Tampilkan yang tidak berubah" (off by default).
-- **Akan dibuat**: the link targets from `creates` ("Grup barang: Minuman (baris 3)").
-- **Nilai yang belum dikenali**: one line per `unresolved` value with a picker of existing records of the target
-  model (the form's link picker) and **Periksa ulang** that uploads the same file with `values`. Mapped values stay
-  shown with their choice until the person picks another file.
-- Step 3: "<n> data dibuat · <m> data diubah".
-- At 400 px the change table becomes stacked rows; every picker has a label; the summary is in a `role=status` region.
+- Step 1 says what the import does, after the usual line: `Data dicocokkan lewat kolom "<kolom>": yang sudah ada
+  diubah, yang belum ada dibuat.` (upsert) or `Hanya mengubah <data> yang sudah ada, dicari lewat kolom "<kolom>".`
+  (update), then "Sel yang kosong tidak mengubah isi." (`GET /meta` gives `mode` and `match_column`).
+- Step 2 (Periksa), when the import is `update` or `upsert`: a summary "<n> baru · <n> diubah · <n> tidak berubah"
+  (parts that are 0 left out) in a `role=status` region, and in this order:
+  - **Nilai yang belum dikenali**: one link picker per `unresolved` value (the form's `FieldEditor`, labelled
+    `<kolom> "<nilai>" (baris 4, 7)`) and **Periksa ulang**, which uploads the same file again with `values`. The
+    picks are kept for later checks until the person picks another file;
+  - **Akan dibuat**: the link targets from `creates` ("Grup barang: Minuman (baris 3)");
+  - **Perubahan**: a list, one card per record (so it stacks at any width): "Baris 2" and the match value with the
+    record's name ("Baru" for a create), then one line per changed field, "<label>: <dari> → <ke>" formatted as the
+    preview cells (rupiah, dates, Ya/Tidak, "(kosong)"), and per child row "Baris 3 ditambah (Barang: …)",
+    "Baris 2: Qty 4 → 6", "Baris 4 dihapus", then "…dan <n> perubahan baris lain" past 50. A checkbox "Tampilkan yang
+    tidak berubah" (off) shows unchanged records too. Past 200 records: "Hanya 200 data pertama yang ditampilkan."
+  - Impor stays disabled while there are errors or when nothing would change ("Tidak ada data yang berubah.").
+  The 0012 preview table stays for create imports only.
+- Step 3: "<n> data dibuat · <m> data diubah"; a 409 `import_stale` says the data changed since the preview.
+- At 400 px nothing scrolls sideways; every picker and the checkbox have a label.
 
 ## Decisions made for this contract
 

@@ -1398,6 +1398,8 @@ def check_dashboard(rep, p, db, visible, optional, allmodels, app):
             owner = visible[mn][0]
             if owner in optional and owner != app and "app_installed('" + owner + "')" not in (w.get("if") or ""):
                 rep.add("error", p, f"{at}/model", "optional_model", f'"{mn}" comes from optional app "{owner}"; add  if: app_installed(\'{owner}\')')
+        if m.get("single") is True and w.get("type") == "chart":
+            rep.add("error", p, f"{at}/model", "widget_single_model", f"{mn} is a single (settings) model: it holds one record, so a chart has nothing to group; show its value in a number widget (contract 0112)")
         fields = {f["name"]: f for f in m.get("fields", []) if "name" in f}
         known = set(fields) | SYSTEM_FIELDS
 
@@ -1408,6 +1410,9 @@ def check_dashboard(rep, p, db, visible, optional, allmodels, app):
                 rep.add("error", p, f"{at}/{key}", "unknown_field", f'"{val}" is not a field of {mn}{suggest(val, known)}')
                 return None
             f = fields.get(val)
+            if f and no_value_type(f.get("type")):  # contract 0111 §2, §4: never an axis, a value, a column or a sort
+                rep.add("error", p, f"{at}/{key}", "no_value_field", no_value_msg(val, f.get("type")))
+                return None
             if kinds and f and f.get("type") not in kinds:
                 rep.add("error", p, f"{at}/{key}", "bad_field_type", f'"{val}" is {f.get("type")}; {what}')
             return f

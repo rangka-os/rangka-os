@@ -151,3 +151,19 @@ test("view types side by side: a Gantt keeps its lane, a pivot its axes, a tree 
   assert.strictEqual(tb.group_by, "");
   assert.strictEqual(tb.pivot, undefined);
 });
+
+// Contract 0122 §3 x 0102, 0120: "Simpan tampilan…" on a list opened from a dashboard drill keeps the drill's filter,
+// for a list view and a pivot alike.
+test("withRouteFilter joins the drill filter to the saved view's filter", () => {
+  const A = load();
+  const drill = "outlet == 'OUT-02' && customer == 'CUST-001'";
+  assert.strictEqual(A.withRouteFilter(null, ""), null);
+  const st = A.viewState(VIEW, FILTERS, { columns: ["name"], sort: null });
+  assert.strictEqual(A.withRouteFilter(st, ""), st, "no route filter: the base as it is");
+  const plainList = plain(A.viewBody({ view: "list", columns: ["name"] }, {}, FILTERS, A.withRouteFilter(null, drill)));
+  assert.strictEqual(plainList.filter, drill);
+  const piv = plain(A.viewBody({ view: "pivot", pivot: { rows: ["customer"], cols: [], values: ["count"] } }, {}, FILTERS, A.withRouteFilter(st, drill)));
+  assert.strictEqual(piv.filter, "(" + VIEW.filter + ") && (" + drill + ")");
+  assert.deepStrictEqual(piv.pivot, { rows: ["customer"], cols: [], values: ["count"] });
+  assert.strictEqual(st.filter, VIEW.filter, "the picked view is not changed");
+});

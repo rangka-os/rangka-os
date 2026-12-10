@@ -1002,6 +1002,9 @@ func (v *validator) dashboard(d *Dashboard, visible map[string]vis, optional map
 				v.rep.add("error", p, at+"/model", "optional_model", fmt.Sprintf(`"%s" comes from optional app "%s"; add  if: app_installed('%s')`, mn, x.app, x.app))
 			}
 		}
+		if m.Raw["single"] == true && str(w, "type") == "chart" {
+			v.rep.add("error", p, at+"/model", "widget_single_model", fmt.Sprintf(`%s is a single (settings) model: it holds one record, so a chart has nothing to group; show its value in a number widget (contract 0112)`, mn))
+		}
 		fields := fieldMap(m)
 		known := union(fieldNames(m), SystemFields)
 		need := func(key string, val any, kinds []string, what string) map[string]any {
@@ -1014,6 +1017,10 @@ func (v *validator) dashboard(d *Dashboard, visible map[string]vis, optional map
 				return nil
 			}
 			f := fields[vs]
+			if f != nil && noValueType(str(f, "type")) { // contract 0111 §2, §4: never an axis, a value, a column or a sort
+				v.rep.add("error", p, at+"/"+key, "no_value_field", noValueMsg(vs, str(f, "type")))
+				return nil
+			}
 			if kinds != nil && f != nil && !contains(kinds, str(f, "type")) {
 				v.rep.add("error", p, at+"/"+key, "bad_field_type", fmt.Sprintf(`"%s" is %s; %s`, vs, pyStr(f["type"]), what))
 			}

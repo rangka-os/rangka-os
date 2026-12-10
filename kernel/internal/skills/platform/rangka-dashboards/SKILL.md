@@ -174,6 +174,8 @@ Two complete, validated examples: [worked-dashboards.md](references/worked-dashb
 | `heatmap_needs_datetime` | a heatmap groups a datetime field (or `created_at`) |
 | `share_aggregate` | donut, pie, percent_bar and stacked_bar show shares: use `count` or `sum` |
 | `no_outlet_model`, `filter_unused` | the outlet filter needs the `outlet` model; a filter no widget follows does nothing |
+| `no_value_field` | a password or heading holds nothing to count, group, list or sort; pick another field |
+| `widget_single_model` | a single (settings) model has one record: show its value in a number widget, not a chart |
 | `duplicate_widget` | widget names are unique in a dashboard |
 
 ## 8. Anti-patterns and the fix

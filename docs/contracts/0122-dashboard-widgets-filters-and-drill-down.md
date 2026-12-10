@@ -105,6 +105,8 @@ widgets: ...
 | `share_aggregate` | warn | `donut`, `pie`, `percent_bar` or `stacked_bar` with `avg`, `min` or `max` (shares of averages do not add up) |
 | `line_without_time` | warn | now also `area` grouped by a field that is not a date |
 | `no_outlet_model` | error | `filters` lists `outlet` and no model `outlet` is in the app or its dependencies (installed, for a site dashboard) |
+| `no_value_field` | error | a password or heading as a widget's `field`, `group_by`, `stack_by`, `period`, column or sort |
+| `widget_single_model` | error | a chart over a single (settings) model |
 | `filter_unused` | warn | `date_range` and no widget has `period`; `outlet` and no widget's model is `outlet` or links to it |
 
 The schema requires `stack_by` for `stacked_bar` and checks the `filters` enum.
@@ -146,6 +148,22 @@ The schema requires `stack_by` for `stacked_bar` and checks the `filters` enum.
     (`docstatus == 1`), since the list compares types.
 13. **Legend entries are the keyboard path into donut, pie and percent bar** (slices and segments stay mouse targets):
     an SVG arc has no useful focus order, a legend button reads its label, value and share.
+
+14. **With the field types, trees and single models (0111, 0112, 0115, integration).** A password or a heading is
+    never a widget's `field`, `group_by`, `stack_by`, `period`, column or sort (`no_value_field`, as in lists and
+    titles); a multilink is not a `group_by` or `stack_by` (`bad_field_type`, as a pivot refuses it as an axis: one
+    record in several groups would make the parts add up to more than the records). A chart over a single (settings)
+    model is `widget_single_model` (one record, nothing to group; a number widget may show its value). A link to a
+    tree model groups flat, one bar per linked record; its drill names that record (`kategori == 'KAT-003'`), not its
+    branch. The outlet filter follows `link` fields to `outlet` only, not a multilink.
+15. **A drilled list shows what was counted.** A list opened with `?filter=` (a drill, Terkait) starts on Semua data in
+    the list: the remembered saved view, "Ditugaskan ke saya" and the calendar's month or the Gantt's window would each
+    hide counted records. A remembered pivot stays and pivots the drilled records. The remembered settings are not
+    overwritten until the person picks again, and "Simpan tampilan…" there saves the drill's filter with the view
+    (list or pivot).
+16. **The filters sit behind the IP allowlist (0114 §5)** like every route: the dashboard with `from`, `to` and
+    `outlet`, its export, the MCP tool and the outlet list behind the picker answer 403 `ip_not_allowed` outside a
+    limited role's list; a role with no list (`[]`) is not limited.
 
 ## Limits
 

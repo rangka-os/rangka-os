@@ -3,7 +3,7 @@ name: toko
 version: 1.0.0
 title: {id: Toko, en: Shop}
 requires: {rangka: '>=0.5'}
-dashboards: [toko_ringkas, toko_salah]
+dashboards: [toko_ringkas, toko_salah, toko_kontak]
 menu:
   - group: {id: Toko}
-    items: [penjualan, outlet, catatan]
+    items: [penjualan, outlet, catatan, kontak, setelan]

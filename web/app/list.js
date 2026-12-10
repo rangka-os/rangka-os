@@ -37,7 +37,7 @@
  *
  * Pure helpers (unit-tested in test/list.test.js): celQuote, inClause, buildFilter, sortParam, nextSort, parseSort,
  * listColumns, kanbanColumns, availableViews, boardFields, boardSpec, groupFields, laneFields, sumFields, mergeCheckGroups, groupFilter,
- * loadListPrefs, saveListPrefs, cardSlots.
+ * loadListPrefs, saveListPrefs, routePrefs, routeSaveable, cardSlots.
  */
 (function (global) {
   "use strict";
@@ -267,6 +267,23 @@
     };
   }
 
+  /** A list opened from a dashboard drill or Terkait (#/r/<model>?filter=…, contracts 0122 §3, 0106 §9) shows exactly
+   *  the records the filter names: the remembered saved view, "Ditugaskan ke saya" and the calendar's month or the
+   *  Gantt's window would each narrow it further, so the visit starts on Semua data in the list. Only the screen
+   *  changes; routeSaveable keeps the remembered settings in storage until the person picks again. */
+  function routePrefs(prefs) {
+    return Object.assign({}, prefs, { saved: "", mine: false, view: prefs.view === "calendar" || prefs.view === "gantt" ? "list" : prefs.view });
+  }
+
+  /** What a route-filtered list saves: next, with the settings routePrefs set aside (saved, mine, view) taken back from
+   *  remembered unless the patch changed them. */
+  function routeSaveable(next, patch, remembered) {
+    if (!remembered) return next;
+    var out = Object.assign({}, next);
+    ["saved", "mine", "view"].forEach(function (k) { if (!patch || !(k in patch)) out[k] = remembered[k]; });
+    return out;
+  }
+
   function saveListPrefs(storage, org, model, prefs) {
     try {
       if (storage) storage.setItem(prefsKey(org, model), JSON.stringify({ view: prefs.view, sort: prefs.sort || null, columns: prefs.columns || [], group: prefs.group || null, board: prefs.board || null,
@@ -350,6 +367,8 @@
   RA.mergeCheckGroups = mergeCheckGroups;
   RA.loadListPrefs = loadListPrefs;
   RA.saveListPrefs = saveListPrefs;
+  RA.routePrefs = routePrefs;
+  RA.routeSaveable = routeSaveable;
   RA.cardSlots = cardSlots;
 
   /* ================================================================ browser only from here */
@@ -757,7 +776,9 @@
     var canCreate = !(mm.can && mm.can.create === false) && !ctx.readOnly;
     var u = RA.useUbah ? RA.useUbah() : { on: false };
     var org = (ctx.me && ctx.me.org) || "default";
-    var ps = useState(function () { return loadListPrefs(localStore(), org, m, ctx.meta); }), prefs = ps[0], setPrefsState = ps[1];
+    // a route filter starts the visit on Semua data in the list (routePrefs), the remembered settings kept aside
+    var remembered = useRef(p.routeFilter ? loadListPrefs(localStore(), org, m, ctx.meta) : null);
+    var ps = useState(function () { var lp = loadListPrefs(localStore(), org, m, ctx.meta); return p.routeFilter ? routePrefs(lp) : lp; }), prefs = ps[0], setPrefsState = ps[1];
     // the aggregate has no preview variant (contract 0018): group-by needs it, so it is not offered while previewing
     var viewIds = availableViews(ctx.meta, m).filter(function (v) { return v !== "group" || !ctx.readOnly; });
     var view = viewIds.indexOf(prefs.view) >= 0 ? prefs.view : "list";
@@ -809,7 +830,9 @@
     function setPrefs(patch) {
       var next = Object.assign({}, prefs, patch);
       setPrefsState(next);
-      saveListPrefs(localStore(), org, m, next);
+      var keep = routeSaveable(next, patch, remembered.current);
+      if (remembered.current) remembered.current = keep;
+      saveListPrefs(localStore(), org, m, keep);
     }
 
     /* ---- saved views */
@@ -827,7 +850,9 @@
       if (availableViews(ctx.meta, m).indexOf(np.view) < 0) np.view = "list";
       st.body = RA.viewBody(np, st.fval, filters, st);
       setPrefsState(np);
-      saveListPrefs(localStore(), org, m, np);
+      var keep = routeSaveable(np, { saved: 1, view: 1, columns: 1, sort: 1 }, remembered.current);
+      if (remembered.current) remembered.current = keep;
+      saveListPrefs(localStore(), org, m, keep);
       setFval(st.fval);
       setVbase(st);
       setPicked(v);
@@ -860,7 +885,8 @@
     }, [m, ctx.me && ctx.me.org]);
     // the pivot on screen (contract 0120 §10): the person's, else a first one for the model
     var pivotNow = RA.cleanPivot ? RA.cleanPivot(mm, prefs.pivot || RA.pivotDefaults(mm)) : null;
-    function currentView() { return RA.viewBody(Object.assign({}, prefs, { pivot: pivotNow }), fval, filters, vbase); }
+    // a view saved from a drilled list keeps the drill's filter (RA.withRouteFilter)
+    function currentView() { return RA.viewBody(Object.assign({}, prefs, { pivot: pivotNow }), fval, filters, RA.withRouteFilter ? RA.withRouteFilter(vbase, p.routeFilter) : vbase); }
     var viewDirty = !!(picked && vbase && RA.sameView && !RA.sameView(currentView(), vbase.body));
 
     useEffect(function () {

@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# one record per organisation (contract 0112 §5): nothing to group in a chart
+name: setelan
+label: {id: Setelan}
+single: true
+fields:
+  - {name: mode, type: select, label: {id: Mode}, options: [{value: a, label: {id: A}}, {value: b, label: {id: B}}]}
+  - {name: target, type: int, label: {id: Target}}

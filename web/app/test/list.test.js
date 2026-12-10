@@ -352,3 +352,26 @@ test("the workflow field is a board column field even when read_only, and comes 
   assert.strictEqual(A.movableBoard(WF_META, "tagihan", "state"), false, "a card moves by transition, not by dragging");
   assert.strictEqual(A.movableBoard(WF_META, "tagihan", "jenis"), true);
 });
+
+// Contract 0122 §3 x 0102, 0113, 0118, 0120: a list opened from a drill shows exactly the records the dashboard counted:
+// the remembered saved view, Ditugaskan ke saya and the calendar's month do not narrow it; a pivot keeps the filter.
+test("routePrefs starts a drilled list on Semua data and routeSaveable keeps the remembered settings", () => {
+  const A = load();
+  const prefs = { view: "calendar", sort: "-posting_date", columns: ["name"], saved: "vw_1", mine: true, pivot: { rows: ["customer"] } };
+  const r = plain(A.routePrefs(prefs));
+  assert.strictEqual(r.saved, "", "no saved view: Semua data");
+  assert.strictEqual(r.mine, false, "not only my assignments");
+  assert.strictEqual(r.view, "list", "the calendar's month window would hide records");
+  assert.strictEqual(A.routePrefs(Object.assign({}, prefs, { view: "gantt" })).view, "list");
+  assert.strictEqual(A.routePrefs(Object.assign({}, prefs, { view: "pivot" })).view, "pivot", "a pivot groups the filtered records");
+  assert.deepStrictEqual(r.pivot, prefs.pivot);
+  // a sort change during the visit is saved; the remembered view, saved view and mine stay in storage
+  const next = Object.assign({}, r, { sort: "name" });
+  assert.deepStrictEqual(plain(A.routeSaveable(next, { sort: "name" }, prefs)), Object.assign({}, prefs, { sort: "name" }));
+  // the person picking a view or Ditugaskan ke saya again is saved
+  const mine = Object.assign({}, r, { mine: true });
+  assert.strictEqual(A.routeSaveable(mine, { mine: true }, prefs).mine, true);
+  assert.strictEqual(A.routeSaveable(Object.assign({}, r, { saved: "" }), { saved: "" }, prefs).saved, "");
+  // without a route filter nothing is held back
+  assert.strictEqual(A.routeSaveable(next, { sort: "name" }, null), next);
+});

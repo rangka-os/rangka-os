@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/dashboard.json
+# multilink, password, heading and single models on a dashboard (contract 0122 x 0111, 0112, 0115)
+name: toko_kontak
+label: {id: Kontak}
+widgets:
+  - {name: per_kenalan, type: chart, chart: bar, label: {id: Per kenalan}, model: kontak, group_by: kenalan}
+  - {name: tumpuk_kenalan, type: chart, chart: stacked_bar, label: {id: Tumpuk kenalan}, model: kontak, group_by: nama, stack_by: kenalan}
+  - {name: per_kunci, type: chart, chart: bar, label: {id: Per kunci}, model: kontak, group_by: kunci}
+  - {name: per_bagian, type: chart, chart: bar, label: {id: Per bagian}, model: kontak, group_by: bagian}
+  - {name: hitung_kunci, type: number, label: {id: Hitung kunci}, model: kontak, field: kunci}
+  - {name: daftar, type: list, label: {id: Daftar}, model: kontak, columns: [nama, kunci, bagian], sort: -kunci}
+  - {name: per_mode, type: chart, chart: bar, label: {id: Per mode}, model: setelan, group_by: mode}
+  - {name: target, type: number, label: {id: Target}, model: setelan, aggregate: sum, field: target}

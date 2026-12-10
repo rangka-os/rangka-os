@@ -8,6 +8,15 @@ toko/dashboards/toko_salah.rk:9:5  error  schema  widgets/3  'stack_by' is a req
 kas/dashboards/kas_ganda.rk:4:11  error  no_outlet_model  filters/0  the outlet filter needs the model outlet in this app or its dependencies
 kas/dashboards/kas_ganda.rk:4:19  error  no_outlet_model  filters/1  the outlet filter needs the model outlet in this app or its dependencies
 kas/dashboards/kas_ringkas.rk:4:11  error  no_outlet_model  filters/0  the outlet filter needs the model outlet in this app or its dependencies
+toko/dashboards/toko_kontak.rk:6:101  error  bad_field_type  widgets/0/group_by  "kenalan" is multilink; group by a select, link, check, date or data field
+toko/dashboards/toko_kontak.rk:7:131  error  bad_field_type  widgets/1/stack_by  "kenalan" is multilink; stack by a select, link, check or data field
+toko/dashboards/toko_kontak.rk:8:97  error  no_value_field  widgets/2/group_by  `kunci` is a password field: it holds a hash nobody reads back (contract 0111)
+toko/dashboards/toko_kontak.rk:9:99  error  no_value_field  widgets/3/group_by  `bagian` is a heading: it holds no value to read (contract 0111)
+toko/dashboards/toko_kontak.rk:10:89  error  no_value_field  widgets/4/field  `kunci` is a password field: it holds a hash nobody reads back (contract 0111)
+toko/dashboards/toko_kontak.rk:11:84  error  no_value_field  widgets/5/columns/1  `kunci` is a password field: it holds a hash nobody reads back (contract 0111)
+toko/dashboards/toko_kontak.rk:11:91  error  no_value_field  widgets/5/columns/2  `bagian` is a heading: it holds no value to read (contract 0111)
+toko/dashboards/toko_kontak.rk:11:106  error  no_value_field  widgets/5/sort  `kunci` is a password field: it holds a hash nobody reads back (contract 0111)
+toko/dashboards/toko_kontak.rk:12:77  error  widget_single_model  widgets/6/model  setelan is a single (settings) model: it holds one record, so a chart has nothing to group; show its value in a number widget (contract 0112)
 toko/dashboards/toko_salah.rk:6:133  error  bad_field_type  widgets/0/stack_by  "tanggal" is date; stack by a select, link, check or data field
 toko/dashboards/toko_salah.rk:7:129  error  bad_field_type  widgets/1/stack_by  "nilai" is int; stack by a select, link, check or data field
 toko/dashboards/toko_salah.rk:8:131  error  unknown_field  widgets/2/stack_by  "warna" is not a field of catatan
@@ -22,4 +31,4 @@ toko/dashboards/toko_salah.rk:18:64  error  source_conflict  widgets/12/stack_by
 toko/dashboards/toko_salah.rk:4:11  warn   filter_unused  filters/0  no widget follows the date_range filter: give a widget period: <date field>
 toko/dashboards/toko_salah.rk:4:23  warn   filter_unused  filters/1  no widget follows the outlet filter: none of their models is outlet or links to it
 
-15 error(s), 8 warning(s)
+24 error(s), 8 warning(s)

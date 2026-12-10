@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# a multilink, a password and a heading: none is a dashboard axis or value (contract 0122 x 0111, 0115)
+name: kontak
+label: {id: Kontak}
+naming: KTK-{####}
+title_field: nama
+fields:
+  - {name: nama, type: data, label: {id: Nama}, required: true}
+  - {name: bagian, type: heading, label: {id: Rahasia}}
+  - {name: kunci, type: password, label: {id: Kunci}}
+  - {name: kenalan, type: multilink, to: kontak, label: {id: Kenalan}}

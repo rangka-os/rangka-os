@@ -15,7 +15,7 @@
  * (`saved`; "" = the person chose "Semua data"): a list opens with that view when it is still listed and usable, else
  * the role default the kernel names, else the stored settings.
  *
- * Pure helpers (test/views.test.js): rowsCEL, viewState, viewBody, sameView, initialView, pickerSections, shareRoles,
+ * Pure helpers (test/views.test.js): rowsCEL, viewState, viewBody, sameView, initialView, pickerSections, shareRoles, withRouteFilter,
  * viewReason.
  */
 (function (global) {
@@ -95,6 +95,13 @@
     return body;
   }
 
+  /** The base a view is saved from on a list opened with a route filter (a dashboard drill, Terkait: contracts 0122 §3,
+   *  0106 §9): "Simpan tampilan…" keeps the records on screen, so the route's filter joins the base's CEL filter. */
+  function withRouteFilter(base, routeFilter) {
+    if (!routeFilter) return base;
+    return Object.assign({}, base || {}, { filter: andFilter((base && base.filter) || "", routeFilter) });
+  }
+
   /** The pivot a view keeps (contract 0120 §4): rows, cols and values as lists. */
   function pivotOf(p) {
     p = p || {};
@@ -157,6 +164,7 @@
   RA.pickerSections = pickerSections;
   RA.shareRoles = shareRoles;
   RA.andViewFilter = andFilter;
+  RA.withRouteFilter = withRouteFilter;
 
   /* ================================================================ browser only from here */
   var React = global.React, R = global.Rangka;

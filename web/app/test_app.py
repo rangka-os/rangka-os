@@ -4370,6 +4370,8 @@ def test_import_upsert_review(page, ctx):
         assert counts.get_attribute("role") == "status" and counts.inner_text().strip() == "1 diubah", counts.inner_text()
         main_area(page).get_by_text("Harga jual: Rp 10.000 → Rp 12.500").wait_for(timeout=5000)
         main_area(page).get_by_role("heading", name="Nilai yang belum dikenali").wait_for(timeout=5000)
+        if ctx.args.shots:
+            page.screenshot(path=os.path.join(ctx.args.shots, f"import-upsert-{ctx.args.width}.png"), full_page=True)
         assert main_area(page).get_by_role("button", name="Impor", exact=True).is_disabled(), "unresolved values block the commit"
         assert main_area(page).get_by_role("button", name="Periksa ulang", exact=True).is_disabled(), "nothing picked yet"
         pick_link(page, 'Label "Diskon" (baris 3)', "Promo", tag)

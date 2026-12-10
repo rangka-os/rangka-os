@@ -140,7 +140,7 @@ func (e *Engine) ImportMany(ctx context.Context, a Actor, model string, targets 
 			if err != nil {
 				tres[i].Err = err
 				failed = true
-				nameFailed = nameFailed || nameTaken(err.(*ValidationError))
+				nameFailed = nameFailed || takenName(err)
 				continue
 			}
 			created[i] = str(res.Record["name"])
@@ -163,7 +163,7 @@ func (e *Engine) ImportMany(ctx context.Context, a Actor, model string, targets 
 				if err != nil {
 					out[i].Err = err
 					failed = true
-					nameFailed = nameFailed || nameTaken(err.(*ValidationError))
+					nameFailed = nameFailed || takenName(err)
 					continue
 				}
 				out[i].Name = str(res.Record["name"])
@@ -220,6 +220,12 @@ func (e *Engine) ImportMany(ctx context.Context, a Actor, model string, targets 
 		return nil, nil, err
 	}
 	return tres, out, nil
+}
+
+// takenName reports whether a create's validation error says its name was taken (a stale v0 counter).
+func takenName(err error) bool {
+	var ve *ValidationError
+	return errors.As(err, &ve) && nameTaken(ve)
 }
 
 // FillTargets returns a copy of in with every TargetRef replaced by the created target's name (in link values, in

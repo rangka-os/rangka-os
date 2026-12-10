@@ -341,9 +341,10 @@ func (s *Service) PreviewWith(ctx context.Context, a engine.Actor, name, fileNam
 			}
 		}
 	}
+	// the preview shows a link target as the value it is created from, not its placeholder
 	inputs := make([]map[string]any, len(stored))
 	for i, p := range stored {
-		inputs[i] = p.Input
+		inputs[i] = showTargets(p.Input, mp.Targets)
 	}
 	preview := inputs
 	if len(preview) > previewLimit {

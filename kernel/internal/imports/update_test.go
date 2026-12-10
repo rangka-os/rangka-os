@@ -184,6 +184,9 @@ func TestUpsertCreatesRecordsTargetsAndMappedValues(t *testing.T) {
 	if n := count(t, s, a, "item_group"); n != 0 {
 		t.Fatalf("preview created %d groups", n)
 	}
+	if len(p.Preview) < 2 || p.Preview[1]["group"] != "Minuman" { // a target shows as its value, not its placeholder
+		t.Fatalf("preview group: %v", p.Preview)
+	}
 	if n := count(t, s, a, "item"); n != 5 {
 		t.Fatalf("preview created items: %d", n)
 	}

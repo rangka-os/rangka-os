@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -31,11 +32,14 @@ func schedBody(name string, src map[string]any, cron, channel, format string, to
 	return map[string]any{"name": name, "source": src, "cron": cron, "channel": channel, "format": format, "recipients": rs}
 }
 
+// schedNames is the names of the schedules e sees, sorted: the test clock is frozen, so schedules made in one test
+// share created_at and "newest first" has no order among them (the tie falls to the random id).
 func schedNames(e *env) string {
 	var out []string
 	for _, s := range rowsOf(e.must(200, "GET", "/api/v1/schedules", nil)) {
 		out = append(out, get(s, "name").(string))
 	}
+	sort.Strings(out)
 	return strings.Join(out, ",")
 }
 

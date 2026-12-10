@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/script.json
+script: runs_salah
+model: deal
+on: after_save
+runs: [form, server]
+run_as: sales_rep
+async: true

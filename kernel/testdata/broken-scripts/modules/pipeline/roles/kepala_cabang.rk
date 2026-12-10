@@ -1,0 +1,4 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/role.json
+name: kepala_cabang
+label: {id: Kepala cabang}
+inherits: [head_office]

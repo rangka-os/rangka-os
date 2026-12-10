@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/system.json
+# Contract 0108: call grants of api scripts.
+db: {driver: postgres, url: '${DATABASE_URL}'}
+scripts:
+  grants:
+    - {role: sales_manager, call: [rekap]}
+    - {role: kasir_hantu, call: [rekap, cek_kota]}

@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/script.json
+script: rekap
+label: {id: Rekap peluang}
+on: api
+run_as: sales_manager
+limits: {cpu_ms: 1500}

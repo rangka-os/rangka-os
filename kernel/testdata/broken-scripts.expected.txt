@@ -1,0 +1,36 @@
+../modules/contacts/scripts/batas_tinggi.rk:5:18  error  script_limits  limits/cpu_ms  cpu_ms 500 is above the kernel limit of 200 for validate; a manifest may only lower it (contract 0108 §5)
+../modules/contacts/scripts/batas_tinggi.rk:5:34  error  script_limits  limits/memory_mb  memory_mb 32 is above the kernel limit of 16 for validate; a manifest may only lower it (contract 0108 §5)
+../modules/contacts/scripts/bentuk_salah.rk:1:1  error  schema  (root)  Additional properties are not allowed ('owner' was unexpected)
+../modules/contacts/scripts/bentuk_salah.rk:4:5  error  schema  on  'before_insert' is not one of ['before_save', 'validate', 'after_save', 'after_submit', 'after_cancel', 'api', 'schedule']
+../modules/contacts/scripts/impor.js:1:1  error  script_source  (syntax)  a script cannot import: it is one plain script without modules (contract 0108 §1)
+../modules/contacts/scripts/kurung.js:3:17  error  script_source  (syntax)  ")" does not close "[" opened at line 3
+../modules/contacts/scripts/kutip_terbuka.js:3:44  error  script_source  (syntax)  unterminated string
+../modules/contacts/scripts/panggilan.js:3:3  error  script_call  (code)  rk.create runs on the server only; a runs: [form, server] script calls only rk.get, rk.find, rk.now, rk.user, rk.org, rk.tz and rk.log (contract 0108 §2)
+../modules/contacts/scripts/panggilan.js:4:3  error  script_call  (code)  form.set runs in the form, not on the server: the server runs this script too (contract 0108 §3)
+../modules/contacts/scripts/panggilan.js:5:3  error  script_call  (code)  rk.terbang is not a script call (contract 0108 §3)
+../modules/contacts/scripts/panggilan.js:6:3  error  script_call  (code)  rk.connector runs on the server only; a runs: [form, server] script calls only rk.get, rk.find, rk.now, rk.user, rk.org, rk.tz and rk.log (contract 0108 §2)
+../modules/contacts/scripts/salah_nama.rk:2:9  error  name_mismatch  script  script name "nama_lain" must match the file name "salah_nama"
+../modules/contacts/scripts/tanpa_handler.js:1:1  error  script_handler  (root)  the code defines no top-level function before_save(...): the handler is named after on: (contract 0108 §2)
+../modules/contacts/scripts/tanpa_kode.rk:1:1  error  script_source  (root)  script tanpa_kode has no code: add scripts/tanpa_kode.js beside its manifest (contract 0108 §2)
+../modules/contacts/scripts/tanpa_model.rk:3:5  error  script_on  on  validate scripts run on a model's records: add model: (contract 0108 §2)
+../modules/pipeline/scripts/api_cabang.rk:4:9  error  script_run_as  run_as  role kepala_cabang has head_office standing; a script runs as a role without owner or head-office standing, members or secrets rights (contract 0108 §2)
+../modules/pipeline/scripts/api_pemilik.rk:4:9  error  script_run_as  run_as  role owner has owner standing; a script runs as a role without owner or head-office standing, members or secrets rights (contract 0108 §2)
+../modules/pipeline/scripts/api_peran_asing.rk:3:8  error  script_on  model  api scripts have no model: remove model: (contract 0108 §2)
+../modules/pipeline/scripts/api_peran_asing.rk:5:9  error  script_run_as  run_as  role "tidak_ada" is not a role of any module or app
+../modules/pipeline/scripts/api_tanpa_peran.rk:3:5  error  script_run_as  on  api scripts run as a role: add run_as: (contract 0108 §4)
+../modules/pipeline/scripts/jadwal_buruk.rk:6:8  error  script_on  async  async: is for after_save, after_submit and after_cancel scripts (contract 0108 §6)
+../modules/pipeline/scripts/jadwal_buruk.rk:5:11  error  script_schedule  schedule  "61 * * * *" is not a cron: five fields (minute hour day month weekday) or @hourly, @daily, @weekly, @monthly, @yearly
+../modules/pipeline/scripts/jadwal_kosong.rk:3:5  error  script_on  on  a schedule script needs schedule: (a cron like "0 2 * * *", contract 0108 §2)
+../modules/pipeline/scripts/model_anak.rk:3:8  error  script_model  model  "tidak_ada" is not a model
+../modules/pipeline/scripts/runs_salah.rk:5:7  error  script_on  runs  runs: is for validate and before_save scripts; the others run on the server only (contract 0108 §2)
+../modules/pipeline/scripts/runs_salah.rk:6:9  error  script_run_as  run_as  run_as: is for api and schedule scripts; an event script runs as the person whose action triggered it (contract 0108 §4)
+../modules/pipeline/scripts/runs_salah.js:1:1  error  script_handler  (root)  the code defines no top-level function after_save(...): the handler is named after on: (contract 0108 §2)
+../modules/pipeline/scripts/runs_salah.js:1:39  error  script_call  (code)  rk.notify runs on the server only; a runs: [form, server] script calls only rk.get, rk.find, rk.now, rk.user, rk.org, rk.tz and rk.log (contract 0108 §2)
+../modules/pipeline/scripts/setelah_ajukan.rk:4:5  error  script_on  on  model deal is not submittable, so it has no after_submit (contract 0108 §2)
+../modules/pipeline/scripts/setelah_ajukan.rk:5:11  error  script_on  schedule  schedule: is for schedule scripts (contract 0108 §2)
+crm/scripts/cek_kota.rk:2:9  error  script_name  script  script "cek_kota" is already a script of contacts; script names are unique in the site (contract 0108 §2)
+../site/scripts/yatim.js:1:1  error  script_source  (root)  a script's code needs its manifest beside it: scripts/<name>.rk with the same name (contract 0108 §2)
+../site/system.rk:7:14  error  script_grant  scripts/grants/1/role  role "kasir_hantu" is not a role of any module or app
+../site/system.rk:7:41  error  script_grant  scripts/grants/1/call/1  "cek_kota" is not an api script; call grants name api scripts (contract 0108 §3)
+
+34 error(s), 0 warning(s)

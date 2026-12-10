@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/script.json
+script: jadwal_buruk
+on: schedule
+run_as: sales_rep
+schedule: "61 * * * *"
+async: true

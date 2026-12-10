@@ -878,6 +878,26 @@
           }
         }
       }
+    },
+    "scripts": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Sandboxed scripts (contract 0108).",
+      "properties": {
+        "grants": {
+          "type": "array",
+          "description": "Who may call each api script at POST /api/v1/m/<name>: {role, call: [script, ...]} (contract 0108 §3).",
+          "items": {
+            "type": "object",
+            "required": ["role", "call"],
+            "additionalProperties": false,
+            "properties": {
+              "role": {"$ref": "model.json#/$defs/name"},
+              "call": {"type": "array", "minItems": 1, "items": {"$ref": "model.json#/$defs/name"}}
+            }
+          }
+        }
+      }
     }
   },
   "$defs": {

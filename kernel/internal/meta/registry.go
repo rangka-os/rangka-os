@@ -56,6 +56,8 @@ type Registry struct {
 	Tests            []*TestDef
 	translationFiles []*Translation // every loaded translation file, units first, then the site (contract 0125 §4)
 	patchFiles       []*Patch       // every loaded patch file of a module or an app (contract 0134 §1)
+	scriptFiles      []*Script      // every loaded script manifest (contract 0108 §2)
+	strayScripts     []string       // scripts/<name>.js files without a manifest beside them
 }
 
 // AppOrder returns installed app names in a stable order (dependencies first).
@@ -337,6 +339,7 @@ func LoadOpts(o Options, rep *Report) *Registry {
 		r.loadTranslations(ld, a.Name, a.Dir, a.Prefix+"/")
 		r.loadPatches(ld, a) // contract 0134 §1
 		r.loadTests(ld, a.Name, a.Dir, a.Prefix+"/")
+		r.loadScripts(ld, a.Name, a.Dir, a.Prefix+"/") // contract 0108 §2
 	}
 	if siteDir != "" {
 		r.Site = loadSite(siteDir, ld, r)
@@ -537,6 +540,7 @@ func loadSite(dir string, ld *loader, r *Registry) *Site {
 	r.loadPortals(ld, "", dir, "") // site forms (contract 0129 §1)
 	r.loadTranslations(ld, "", dir, "")
 	r.loadTests(ld, "", dir, "")
+	r.loadScripts(ld, SiteUnit, dir, "") // contract 0108 §2: the site company module's scripts
 	return s
 }
 

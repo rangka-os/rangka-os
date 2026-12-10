@@ -118,6 +118,7 @@ compare-python: build
 	            "testdata/rename/apps --site testdata/rename/site" \
 	            "testdata/broken-rename/apps --site testdata/broken-rename/site" \
 	            "testdata/broken-patches/apps --site testdata/broken-patches/site" \
+	            "testdata/broken-scripts/apps --site testdata/broken-scripts/site" \
 	            "testdata/modules-apps/apps --site testdata/maps/site" \
 	            "testdata/modules-apps/apps --site testdata/broken-maps/site" \
 	            "testdata/modules-apps/apps --site testdata/broken-maps/site-subdomains" \

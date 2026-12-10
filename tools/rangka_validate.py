@@ -3793,6 +3793,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
     translations = []  # contract 0125 §4
     patches = []  # contract 0134
     tests = []  # contract 0137
+    scripts, stray_scripts = [], []  # contract 0108
     for name, a in apps.items():
         for st, p in rkfile.listdir(os.path.join(a["dir"], "flows")):
             f = rep.load(p)
@@ -3818,6 +3819,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
         load_translations(rep, translations, name, a["dir"])
         load_patches(rep, patches, name, a["dir"])  # contract 0134 §1
         load_tests(rep, tests, name, a["dir"])
+        load_scripts(rep, scripts, stray_scripts, name, a["dir"])  # contract 0108 §2
     if site:
         for stem in ("system", "features", "config"):
             p = rkfile.find(site, stem)
@@ -3861,6 +3863,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
         load_portals(rep, portals, "", site)   # site forms (contract 0129 §1)
         load_translations(rep, translations, "", site)
         load_tests(rep, tests, "", site)
+        load_scripts(rep, scripts, stray_scripts, "site", site)  # contract 0108 §2: the site company module's scripts
     if connectors and os.path.isdir(connectors):
         for cn in sorted(os.listdir(connectors)):
             p = rkfile.find(os.path.join(connectors, cn), "connector")
@@ -3978,6 +3981,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
     check_translations(rep, V, only, translations)  # contract 0125 §4
     check_patches(rep, V, apps, allmodels, only, patches, conns, mapping_by, flows)  # contract 0134
     check_tests(rep, V, apps, allmodels, only, tests)  # contract 0137
+    check_scripts(rep, V, apps, allmodels, only, scripts, stray_scripts, roles, sdocs.get("system.rk"))  # contract 0108
 
 
 MEMBER_OWNED = ("email", "role", "outlets", "access", "account_id")
@@ -4435,6 +4439,421 @@ def load_patches(rep, patches, app, root):
         d = rep.load(p)
         if d is not None:
             patches.append((app, st, p, d))
+
+
+def load_scripts(rep, scripts, stray, unit, root):
+    """Sandboxed scripts (contract 0108 §2) in <root>/scripts: each manifest with its code, and the .js files that
+    have no manifest beside them."""
+    sdir = os.path.join(root, "scripts")
+    entries = rkfile.listdir(sdir)
+    stems = {st for st, _ in entries}
+    for st, p in entries:
+        d = rep.load(p)
+        if d is not None:
+            js = os.path.splitext(p)[0] + ".js"
+            src = None
+            if os.path.isfile(js):
+                with open(js, "rb") as fh:
+                    src = fh.read()
+            scripts.append((unit, st, p, d, js, src))
+    for fn in sorted(os.listdir(sdir)) if os.path.isdir(sdir) else []:
+        if fn.endswith(".js") and fn[:-3] not in stems and not os.path.isdir(os.path.join(sdir, fn)):
+            stray.append(os.path.join(sdir, fn))
+
+
+SCRIPT_EVENTS = ["before_save", "validate", "after_save", "after_submit", "after_cancel", "api", "schedule"]
+SCRIPT_LIMITS = {"before_save": (200, 16), "validate": (200, 16), "after_save": (1000, 32), "after_submit": (1000, 32),
+                 "after_cancel": (1000, 32), "api": (2000, 32), "schedule": (10000, 64)}  # contract 0108 §5: cpu_ms, memory_mb
+SCRIPT_MAX_SOURCE = 256 << 10
+SCRIPT_CALLS = ["get", "find", "create", "update", "transition", "notify", "connector", "now", "user", "org", "tz", "log"]
+SCRIPT_SHARED_CALLS = ["get", "find", "now", "user", "org", "tz", "log"]
+SCRIPT_FORM_CALLS = ["set", "hide", "require", "readonly", "options", "message"]
+SCRIPT_ROLE_REFUSED = ["owner", "head_office"]
+JS_SPACE = " \t\n\r\v\f ﻿  "
+JS_REGEX_AFTER = {"return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"}
+JS_CLOSE = {")": "(", "]": "[", "}": "{"}
+
+
+def js_ident(c):
+    return c in "_$" or "a" <= c <= "z" or "A" <= c <= "Z" or "0" <= c <= "9" or (ord(c) >= 0x80 and c not in JS_SPACE)
+
+
+def js_lex(src):
+    """The validators' lexical check of a script (mirrors meta/script_lex.go jsLex): (tokens, error). A token is
+    (kind, value, line, col, depth); an error is (line, col, message)."""
+    s, n = src, len(src)
+    toks, stack = [], []
+    st = {"i": 0, "line": 1, "col": 1}
+
+    def adv():
+        if s[st["i"]] == "\n":
+            st["line"] += 1
+            st["col"] = 1
+        else:
+            st["col"] += 1
+        st["i"] += 1
+
+    def regex_ok():
+        if not toks:
+            return True
+        k, v = toks[-1][0], toks[-1][1]
+        if k in ("num", "str", "tpl", "re"):
+            return False
+        if k == "name":
+            return v in JS_REGEX_AFTER
+        return v not in (")", "]", "}")
+
+    def template(l0, c0):
+        while st["i"] < n:
+            c = s[st["i"]]
+            if c == "\\":
+                adv()
+                if st["i"] < n:
+                    adv()
+                continue
+            if c == "`":
+                adv()
+                return None
+            if c == "$" and st["i"] + 1 < n and s[st["i"] + 1] == "{":
+                stack.append(("T", st["line"], st["col"]))
+                adv()
+                adv()
+                return None
+            adv()
+        return (l0, c0, "unterminated template literal")
+
+    while st["i"] < n:
+        i = st["i"]
+        c = s[i]
+        if c in JS_SPACE:
+            adv()
+            continue
+        l0, c0, depth = st["line"], st["col"], len(stack)
+        if c == "/" and i + 1 < n and s[i + 1] == "/":
+            while st["i"] < n and s[st["i"]] != "\n":
+                adv()
+        elif c == "/" and i + 1 < n and s[i + 1] == "*":
+            adv()
+            adv()
+            closed = False
+            while st["i"] < n:
+                if s[st["i"]] == "*" and st["i"] + 1 < n and s[st["i"] + 1] == "/":
+                    adv()
+                    adv()
+                    closed = True
+                    break
+                adv()
+            if not closed:
+                return toks, (l0, c0, "unterminated comment")
+        elif c in "\"'":
+            adv()
+            closed = False
+            while st["i"] < n:
+                d = s[st["i"]]
+                if d == "\\":
+                    adv()
+                    if st["i"] < n:
+                        adv()
+                    continue
+                if d == "\n":
+                    break
+                adv()
+                if d == c:
+                    closed = True
+                    break
+            if not closed:
+                return toks, (l0, c0, "unterminated string")
+            toks.append(("str", "", l0, c0, depth))
+        elif c == "`":
+            adv()
+            err = template(l0, c0)
+            if err:
+                return toks, err
+            toks.append(("tpl", "", l0, c0, depth))
+        elif c == "/" and regex_ok():
+            adv()
+            klass, closed = False, False
+            while st["i"] < n:
+                d = s[st["i"]]
+                if d == "\n":
+                    break
+                if d == "\\":
+                    adv()
+                    if st["i"] < n and s[st["i"]] != "\n":
+                        adv()
+                    continue
+                adv()
+                if d == "[":
+                    klass = True
+                elif d == "]":
+                    klass = False
+                elif d == "/" and not klass:
+                    closed = True
+                    break
+            if not closed:
+                return toks, (l0, c0, "unterminated regular expression")
+            while st["i"] < n and js_ident(s[st["i"]]):
+                adv()
+            toks.append(("re", "", l0, c0, depth))
+        elif "0" <= c <= "9" or (c == "." and i + 1 < n and "0" <= s[i + 1] <= "9"):
+            while st["i"] < n and (js_ident(s[st["i"]]) or s[st["i"]] == "."):
+                adv()
+            toks.append(("num", s[i:st["i"]], l0, c0, depth))
+        elif js_ident(c) or c == "\\":
+            while st["i"] < n and (js_ident(s[st["i"]]) or s[st["i"]] == "\\"):
+                adv()
+            toks.append(("name", s[i:st["i"]], l0, c0, depth))
+        elif c in "([{":
+            stack.append((c, l0, c0))
+            adv()
+            toks.append(("punct", c, l0, c0, depth))
+        elif c in ")]}":
+            if not stack:
+                return toks, (l0, c0, f'unexpected "{c}"')
+            top = stack[-1]
+            if c == "}" and top[0] == "T":
+                stack.pop()
+                adv()
+                err = template(top[1], top[2])
+                if err:
+                    return toks, err
+                continue
+            if top[0] != JS_CLOSE[c]:
+                want = "{" if top[0] == "T" else top[0]
+                return toks, (l0, c0, f'"{c}" does not close "{want}" opened at line {top[1]}')
+            stack.pop()
+            adv()
+            toks.append(("punct", c, l0, c0, depth - 1))
+        else:
+            adv()
+            toks.append(("punct", c, l0, c0, depth))
+    if stack:
+        top = stack[-1]
+        if top[0] == "T":
+            return toks, (top[1], top[2], "unterminated template literal")
+        return toks, (top[1], top[2], f'"{top[0]}" is never closed')
+    return toks, None
+
+
+def js_static(toks):
+    """A static import or export (meta jsStatic): (line, col, message) or None."""
+    for i, t in enumerate(toks):
+        if t[0] != "name" or t[1] not in ("import", "export"):
+            continue
+        if i > 0 and toks[i - 1][0] == "punct" and toks[i - 1][1] == ".":
+            continue
+        if t[1] == "import" and i + 1 < len(toks) and toks[i + 1][0] == "punct" and toks[i + 1][1] in ("(", "."):
+            continue
+        if i + 1 < len(toks) and toks[i + 1][0] == "punct" and toks[i + 1][1] == ":":
+            continue
+        return (t[2], t[3], f"a script cannot {t[1]}: it is one plain script without modules (contract 0108 §1)")
+    return None
+
+
+def js_handler(toks, name):
+    for i in range(len(toks) - 2):
+        t = toks[i]
+        if t[4] != 0 or t[0] != "name" or t[1] != "function":
+            continue
+        if i > 0 and toks[i - 1][0] == "name" and toks[i - 1][1] == "async":
+            continue
+        if toks[i + 1][0] == "name" and toks[i + 1][1] == name and toks[i + 2][0] == "punct" and toks[i + 2][1] == "(":
+            return True
+    return False
+
+
+def js_calls(toks):
+    """The distinct rk.<name> and form.<name> (obj, name, line, col), in order of first use (meta jsCalls)."""
+    out, seen = [], set()
+    for i in range(len(toks) - 2):
+        t = toks[i]
+        if t[0] != "name" or t[1] not in ("rk", "form"):
+            continue
+        if i > 0 and toks[i - 1][0] == "punct" and toks[i - 1][1] == ".":
+            continue
+        if toks[i + 1][0] != "punct" or toks[i + 1][1] != "." or toks[i + 2][0] != "name":
+            continue
+        k = t[1] + "." + toks[i + 2][1]
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append((t[1], toks[i + 2][1], t[2], t[3]))
+    return out
+
+
+CRON_MACROS = {"@hourly", "@daily", "@weekly", "@monthly", "@yearly"}
+
+
+def cron_ok(spec):
+    """A 5-field cron or a macro (meta CronOK)."""
+    s = spec.strip(" \t\n\r\v\f")
+    if s in CRON_MACROS:
+        return True
+    f = s.split()
+    if len(f) != 5:
+        return False
+    digits = re.compile(r"^[0-9]+$")
+    for (lo, hi), field in zip([(0, 59), (0, 23), (1, 31), (1, 12), (0, 7)], f):
+        for part in field.split(","):
+            base = part
+            if "/" in part:
+                base, step = part.split("/", 1)
+                if not digits.match(step) or int(step) <= 0:
+                    return False
+            a, b = lo, hi
+            if base == "*":
+                pass
+            elif "-" in base:
+                x, y = base.split("-", 1)
+                if not digits.match(x) or not digits.match(y):
+                    return False
+                a, b = int(x), int(y)
+            else:
+                if not digits.match(base):
+                    return False
+                a = b = int(base)
+            if a < lo or b > hi or a > b:
+                return False
+    return True
+
+
+def role_inherits(role_docs, role, target):
+    seen = set()
+
+    def walk(n):
+        if n == target:
+            return True
+        if n in seen:
+            return False
+        seen.add(n)
+        d = role_docs.get(n)
+        if not isinstance(d, dict):
+            return False
+        return any(isinstance(x, str) and walk(x) for x in (d.get("inherits") if isinstance(d.get("inherits"), list) else []))
+    return walk(role)
+
+
+def check_scripts(rep, V, apps, allmodels, only, scripts, stray, roles, system):
+    """Sandboxed scripts (contract 0108): manifest, code and the call grants of system.rk (meta validateScripts)."""
+    all_roles = all_role_names(apps)
+    role_docs = {st: r for _, st, _, r in roles}
+    seen = {}
+    for unit, stem, p, d, js, src in scripts:
+        if only and unit not in only:
+            continue
+        schema_errors(rep, V, "script", p, d)
+        if not isinstance(d, dict):
+            continue
+        if not isinstance(d.get("script"), str) or d.get("script") != stem:
+            rep.add("error", p, "script", "name_mismatch", f'script name "{pystr(d.get("script"))}" must match the file name "{stem}"')
+        if stem in seen:
+            rep.add("error", p, "script", "script_name", f'script "{stem}" is already a script of {seen[stem]}; script names are unique in the site (contract 0108 §2)')
+        else:
+            seen[stem] = unit
+        on = d.get("on")
+        if not isinstance(on, str) or on not in SCRIPT_EVENTS:
+            continue
+        event = on not in ("api", "schedule")
+        after = on.startswith("after_")
+        # shape
+        model = d.get("model")
+        if event and not isinstance(model, str):
+            rep.add("error", p, "on", "script_on", f"{on} scripts run on a model's records: add model: (contract 0108 §2)")
+        elif not event and model is not None:
+            rep.add("error", p, "model", "script_on", f"{on} scripts have no model: remove model: (contract 0108 §2)")
+        if isinstance(model, str) and event:
+            mm = allmodels[model][2] if model in allmodels else None
+            if mm is None:
+                rep.add("error", p, "model", "script_model", f'"{model}" is not a model')
+            elif isinstance(mm, dict) and mm.get("is_child") is True:
+                rep.add("error", p, "model", "script_model", f'"{model}" is a child table: a script runs on its parent document\'s events')
+            elif on in ("after_submit", "after_cancel") and not (isinstance(mm, dict) and mm.get("is_submittable") is True):
+                rep.add("error", p, "on", "script_on", f"model {model} is not submittable, so it has no {on} (contract 0108 §2)")
+        if d.get("runs") is not None and on not in ("validate", "before_save"):
+            rep.add("error", p, "runs", "script_on", "runs: is for validate and before_save scripts; the others run on the server only (contract 0108 §2)")
+        if d.get("async") is True and not after:
+            rep.add("error", p, "async", "script_on", "async: is for after_save, after_submit and after_cancel scripts (contract 0108 §6)")
+        sched = d.get("schedule")
+        if on == "schedule" and sched is None:
+            rep.add("error", p, "on", "script_on", 'a schedule script needs schedule: (a cron like "0 2 * * *", contract 0108 §2)')
+        elif on != "schedule" and sched is not None:
+            rep.add("error", p, "schedule", "script_on", "schedule: is for schedule scripts (contract 0108 §2)")
+        elif isinstance(sched, str) and not cron_ok(sched):
+            rep.add("error", p, "schedule", "script_schedule", f'"{sched}" is not a cron: five fields (minute hour day month weekday) or @hourly, @daily, @weekly, @monthly, @yearly')
+        # run_as
+        role = d.get("run_as")
+        if event:
+            if role is not None:
+                rep.add("error", p, "run_as", "script_run_as", "run_as: is for api and schedule scripts; an event script runs as the person whose action triggered it (contract 0108 §4)")
+        elif role is None:
+            rep.add("error", p, "on", "script_run_as", f"{on} scripts run as a role: add run_as: (contract 0108 §4)")
+        elif isinstance(role, str):
+            if role not in all_roles:
+                rep.add("error", p, "run_as", "script_run_as", f'role "{role}" is not a role of any module or app')
+            else:
+                for bad in SCRIPT_ROLE_REFUSED:
+                    if role_inherits(role_docs, role, bad):
+                        rep.add("error", p, "run_as", "script_run_as", f"role {role} has {bad} standing; a script runs as a role without owner or head-office standing, members or secrets rights (contract 0108 §2)")
+                        break
+        # limits
+        lm = d.get("limits") if isinstance(d.get("limits"), dict) else {}
+        kcpu, kmem = SCRIPT_LIMITS[on]
+        for key, k in (("cpu_ms", kcpu), ("memory_mb", kmem)):
+            n = lm.get(key)
+            n = int(n) if isinstance(n, int) and not isinstance(n, bool) else int(n) if isinstance(n, float) and n == int(n) else 0
+            if n > k:
+                rep.add("error", p, f"limits/{key}", "script_limits", f"{key} {n} is above the kernel limit of {k} for {on}; a manifest may only lower it (contract 0108 §5)")
+        # code
+        if src is None:
+            rep.add("error", p, "(root)", "script_source", f"script {stem} has no code: add scripts/{stem}.js beside its manifest (contract 0108 §2)")
+            continue
+        rel = os.path.relpath(js, rep.root)
+        if len(src) > SCRIPT_MAX_SOURCE:
+            rep.add("error", js, "(root)", "script_source", f"the code is {len(src)} bytes; a script is at most {SCRIPT_MAX_SOURCE} bytes (contract 0108 §5)")
+            continue
+        if b"\x00" in src:
+            rep.add("error", js, "(root)", "script_source", "the code holds a NUL byte")
+            continue
+        toks, err = js_lex(src.decode("utf-8", "replace"))
+        if err is None:
+            err = js_static(toks)
+        if err is not None:
+            rep.items.append(("error", f"{rel}:{err[0]}:{err[1]}", "(syntax)", "script_source", err[2]))
+            continue
+        if not js_handler(toks, on):
+            rep.add("error", js, "(root)", "script_handler", f"the code defines no top-level function {on}(...): the handler is named after on: (contract 0108 §2)")
+        runs = d.get("runs") if isinstance(d.get("runs"), list) else (["server"] if d.get("runs") is None else [])
+        shared = "form" in runs
+        for obj, name, line, col in js_calls(toks):
+            msg = ""
+            if obj == "form" and name not in SCRIPT_FORM_CALLS:
+                msg = f"form.{name} is not a form call (contract 0108 §3)"
+            elif obj == "form":
+                msg = f"form.{name} runs in the form, not on the server: the server runs this script too (contract 0108 §3)"
+            elif name not in SCRIPT_CALLS:
+                msg = f"rk.{name} is not a script call (contract 0108 §3)"
+            elif shared and name not in SCRIPT_SHARED_CALLS:
+                msg = f"rk.{name} runs on the server only; a runs: [form, server] script calls only rk.get, rk.find, rk.now, rk.user, rk.org, rk.tz and rk.log (contract 0108 §2)"
+            elif name == "connector" and on in ("before_save", "validate"):
+                msg = f"rk.connector is for after_*, api and schedule scripts; {on} scripts run inside the save (contract 0108 §3)"
+            if msg:
+                rep.items.append(("error", f"{rel}:{line}:{col}", "(code)", "script_call", msg))
+    for f in stray:
+        rep.add("error", f, "(root)", "script_source", "a script's code needs its manifest beside it: scripts/<name>.rk with the same name (contract 0108 §2)")
+    # call grants (system.rk scripts.grants)
+    if not system:
+        return
+    sp, sd = system
+    apis = {stem for _, stem, _, d, _, _ in scripts if isinstance(d, dict) and d.get("on") == "api"}
+    sc = sd.get("scripts") if isinstance(sd, dict) and isinstance(sd.get("scripts"), dict) else {}
+    for i, g in enumerate(sc.get("grants") if isinstance(sc.get("grants"), list) else []):
+        g = g if isinstance(g, dict) else {}
+        at = f"scripts/grants/{i}"
+        if isinstance(g.get("role"), str) and g["role"] not in all_roles:
+            rep.add("error", sp, f"{at}/role", "script_grant", f'role "{g["role"]}" is not a role of any module or app')
+        for j, c in enumerate(g.get("call") if isinstance(g.get("call"), list) else []):
+            if isinstance(c, str) and c not in apis:
+                rep.add("error", sp, f"{at}/call/{j}", "script_grant", f'"{c}" is not an api script; call grants name api scripts (contract 0108 §3)')
 
 
 def patch_owns(apps, unit, owner):

@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rangka-os.github.io/rangka-os/schema/0.5/script.json",
+  "title": "Rangka script",
+  "description": "A sandboxed script's manifest (contract 0108): scripts/<name>.rk beside scripts/<name>.js in a module, an app or the site. The .js defines one function named after on:. Scripts are the last way out, used only when .rk, flows, stock: and workflows cannot declare the logic.",
+  "type": "object",
+  "required": [
+    "script",
+    "on"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "script": {
+      "$ref": "model.json#/$defs/name",
+      "description": "The file name; the script's name in the site, in run logs and in /api/v1/m/<name>."
+    },
+    "label": {
+      "$ref": "model.json#/$defs/label"
+    },
+    "description": {
+      "$ref": "model.json#/$defs/label"
+    },
+    "model": {
+      "$ref": "model.json#/$defs/name",
+      "description": "The model whose records trigger the script; required except for api and schedule (validator script_on)."
+    },
+    "on": {
+      "enum": [
+        "before_save",
+        "validate",
+        "after_save",
+        "after_submit",
+        "after_cancel",
+        "api",
+        "schedule"
+      ],
+      "description": "When the script runs: before_save returns a patch or {error, field}; validate nothing or {error, field} (or a list); after_* nothing; api a JSON value for POST /api/v1/m/<name>; schedule nothing, on its cron."
+    },
+    "runs": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "form",
+          "server"
+        ]
+      },
+      "minItems": 1,
+      "uniqueItems": true,
+      "description": "validate and before_save only; default [server]. A script that runs in the form calls only rk.get, rk.find, rk.now, rk.user, rk.org, rk.tz and rk.log (validator script_call)."
+    },
+    "async": {
+      "type": "boolean",
+      "description": "after_* only: true queues the run through the tick, with retries at 1 min, 10 min and 1 h."
+    },
+    "run_as": {
+      "$ref": "model.json#/$defs/name",
+      "description": "The role an api or schedule script runs as; refused elsewhere. Not owner or head office, nor a role inheriting them (validator script_run_as)."
+    },
+    "schedule": {
+      "type": "string",
+      "minLength": 1,
+      "description": "schedule only: a 5-field cron in system.rk scheduler.timezone, or @hourly, @daily, @weekly, @monthly, @yearly."
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Lower the kernel limits of the script's kind (contract 0108 §5); never raise them (validator script_limits).",
+      "properties": {
+        "cpu_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "memory_mb": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        }
+      }
+    }
+  }
+}

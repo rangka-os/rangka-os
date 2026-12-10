@@ -154,8 +154,8 @@ func (o *op) renameGrants(m *meta.Model, rec store.Record, action, scope string)
 }
 
 // moveReferences points every reference of model m's record from at to (contract 0124 §4): links (fields, x_ links,
-// child rows, multilinks, dynamic links), attachments, comments, assignments, notices, portal links, flow keys and the
-// links stored in Sampah entries. A rename (merge false) keeps the record's approval requests with it; a merge gives
+// child rows, multilinks, dynamic links), attachments, comments, assignments, notices, portal links, flow keys, date
+// flow claims, the bulk edits still to run and the links stored in Sampah entries. A rename (merge false) keeps the record's approval requests with it; a merge gives
 // the moved rows the target's uid rid, so its timeline lists them.
 func (o *op) moveReferences(m *meta.Model, from, to, rid string, merge bool) error {
 	ctx, tx, org, reg := o.ctx, o.tx, o.actor.Org, o.registry()
@@ -192,6 +192,21 @@ func (o *op) moveReferences(m *meta.Model, from, to, rid string, merge bool) err
 		return err
 	}
 	if err := store.RenameFlowKeyDocs(ctx, tx, org, m.Name, from, to); err != nil {
+		return err
+	}
+	// date flows that already ran today (0116 §3) and bulk edits still to run (0119 §5) follow the name too
+	if err := store.RenameFlowDateRuns(ctx, tx, org, m.Name, from, to); err != nil {
+		return err
+	}
+	var bulkLinks []store.BulkEditLink
+	for _, rm := range reg.InstalledModels() {
+		for _, f := range rm.Fields {
+			if (f.Type == "link" || f.Type == "multilink") && f.To == m.Name {
+				bulkLinks = append(bulkLinks, store.BulkEditLink{Model: rm.Name, Field: f.Name})
+			}
+		}
+	}
+	if err := store.RenameBulkEdits(ctx, tx, org, m.Name, from, to, bulkLinks); err != nil {
 		return err
 	}
 	noticeRID := ""

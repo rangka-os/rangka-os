@@ -112,10 +112,16 @@ corrects a name, it changes nothing anyone approved), exactly as a submit's draf
 | History (0101) | a `renamed` version; earlier versions untouched | the target gets a `merged` version `{merge: {from}}`; the source's last version is `merged` `{merge: {into}}` |
 | Timeline (0105) | reads on (by uid) | the target's timeline shows the moved comments, attachments and notices and the `merged` version |
 | Audit | `record.renamed` | `record.merged` (target, `was` = source), and the source's `record.deleted` |
-| Saved views, audit rows, versions of other records, webhook deliveries already sent | not rewritten: they record what was | the same |
+| Date-flow claims (0116 §3, `rk_flow_date_runs`) | moved, so a record that ran today does not run again under its new name | moved; a claim the target already has for that flow and day is kept and the source's dropped |
+| Bulk edits still to run (0119, `rk_bulk_edits` queued or running) | the record names they will still edit (in place) and the value they set when it links the record (a link, a multilink entry) | the same; a multilink value holding both keeps the target once. Ended jobs are not rewritten |
+| Gantt `depends_on` (0118) | a multilink's join table or a link, as above | the same |
+| Saved views (0102), pivot views (0120) and dashboard drills (0122) whose filter names the record | not rewritten: a filter is CEL text; `customer == 'OLD'` then matches nothing, and the owner edits the view | the same |
+| Message files (0116) | nothing to rewrite: they name fields, never records; a send reads the record under its name then | the same |
+| Saved views, audit rows, versions of other records, webhook deliveries already sent or pending | not rewritten: they record what was | the same |
 
 The rewrites change only the link value: the linking records are not saved again (no hooks, flows, `modified_at` or
-versions), as for a submit's rename (0101 §2). They run over the whole organisation whatever the caller can see, so no
+versions), as for a submit's rename (0101 §2). So no `<model>.changed` flow runs either (0116 §1): its `before`
+would hold the old name and the record the new one, a change of a name rather than of what the record says. They run over the whole organisation whatever the caller can see, so no
 link is left on a name that is gone, and only inside the caller's organisation: every statement carries `org_id` and
 runs under row-level security with `rangka.org` set, so another organisation's records of the same name are never
 touched.
@@ -233,3 +239,6 @@ After the move the target's subtree is re-pathed, and a result deeper than 64 le
 - Web app: node tests for `api.rename`, the dialog's helpers (`renameOffered`, `renameNameError`, `renameNote`,
   `renameFailure`) and Riwayat's `historyAction` for `renamed` and `merged`; Playwright `test_rename_and_merge` (rename a customer from its form, see
   the new name; merge a duplicate and land on the target) at 1280 and 400 px.
+- Integration with 0116, 0118, 0119 (`internal/engine/rename_test.go`, DB): `TestRenameFollowsDateRunsBulkEditsAndGantt`
+  (date-flow claims, queued and running bulk edits' names and link or multilink values, an ended job untouched, a
+  Gantt `depends_on` multilink) and `TestRenameRunsNoChangedFlow` (a changed flow watching the link does not run).

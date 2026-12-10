@@ -77,6 +77,19 @@ fields:
   - {name: induk, type: link, to: rn_cat, label: {id: Induk}}
   - {name: is_group, type: check, label: {id: Kelompok}}
 `,
+	"crm/models/rn_task.rk": memoHeader + `name: rn_task
+label: {id: Tugas uji}
+naming: TG-{###}
+title_field: nama
+allow_rename: true
+fields:
+  - {name: nama, type: data, label: {id: Nama}}
+  - {name: mulai, type: date, label: {id: Mulai}}
+  - {name: selesai, type: date, label: {id: Selesai}}
+  - {name: setelah, type: multilink, to: rn_task, label: {id: Setelah}}
+views:
+  gantt: {start: mulai, end: selesai, title: nama, depends_on: setelah}
+`,
 	"crm/models/rn_item.rk": memoHeader + `name: rn_item
 label: {id: Barang uji}
 naming: BR-{###}
@@ -601,5 +614,116 @@ func TestRenameUnderRLS(t *testing.T) {
 	}
 	if got := str(f.one("select pelanggan from r_rn_inv where org_id = 'lain'")); got != c1 {
 		t.Fatalf("another org's link: %s", got)
+	}
+}
+
+// Contract 0124 x 0116, 0118, 0119 (integration): a rename and a merge move the date-flow claims of the record (a
+// merge keeps the target's claim of the same flow and day), the names of the bulk edits still to run and the values
+// they set (a link, a multilink entry kept once), leave ended bulk edits as they were, and a Gantt's depends_on
+// multilink follows through its join table.
+func TestRenameFollowsDateRunsBulkEditsAndGantt(t *testing.T) {
+	f := rnSetup(t)
+	org := f.owner.Org
+	c1 := f.create("rn_cust", map[string]any{"nama": "Sinar"})
+	keep := f.create("rn_cust", map[string]any{"nama": "Terang"})
+	dup := f.create("rn_cust", map[string]any{"nama": "Terang (dobel)"})
+	f.exec(`insert into rk_flow_date_runs (org_id, flow, model, record, day) values
+		($1, 'ingat', 'rn_cust', $2, '2026-12-10'), ($1, 'ingat', 'rn_cust', $3, '2026-12-10'), ($1, 'ingat', 'rn_cust', $4, '2026-12-10'),
+		($1, 'ingat', 'rn_cust', $4, '2026-12-09')`, org, c1, keep, dup)
+	actor := `{"id": "x"}`
+	f.exec(`insert into rk_bulk_edits (id, org_id, model, field, value, names, state, actor, created_by) values
+		('blk_a', $1, 'rn_cust', 'kota', '"Bandung"', jsonb_build_array($2::text, $3::text), 'running', $5::jsonb, 'x'),
+		('blk_b', $1, 'rn_inv', 'pelanggan', to_jsonb($2::text), '["RI-001"]', 'queued', $5::jsonb, 'x'),
+		('blk_c', $1, 'rn_inv', 'pengamat', jsonb_build_array($4::text, $3::text), '["RI-001"]', 'queued', $5::jsonb, 'x'),
+		('blk_d', $1, 'rn_cust', 'kota', '"Bogor"', jsonb_build_array($2::text), 'done', $5::jsonb, 'x'),
+		('blk_e', $1, 'rn_inv', 'catatan', null, '["RI-001"]', 'queued', $5::jsonb, 'x')`, org, c1, keep, dup, actor)
+	if _, err := f.e.Rename(f.ctx, f.owner, "rn_cust", c1, "PT-SINAR", false); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.one("select count(*) from rk_flow_date_runs where org_id = $1 and record = 'PT-SINAR'", org); n != int64(1) {
+		t.Errorf("date run of the renamed record: %v", n)
+	}
+	js := func(id, col string) string {
+		return str(f.one("select "+col+"::text from rk_bulk_edits where org_id = $1 and id = $2", org, id))
+	}
+	if got := js("blk_a", "names"); got != `["PT-SINAR", "`+keep+`"]` {
+		t.Errorf("running job names: %s", got)
+	}
+	if got := js("blk_b", "value"); got != `"PT-SINAR"` {
+		t.Errorf("queued link value: %s", got)
+	}
+	if got := js("blk_d", "names"); got != `["`+c1+`"]` {
+		t.Errorf("a done job keeps what it did: %s", got)
+	}
+	if v := f.one("select value is null from rk_bulk_edits where org_id = $1 and id = 'blk_e'", org); v != true {
+		t.Errorf("a null value stays null: %v", v)
+	}
+	// a merge: the target's claim of the day stays, the source's other day moves; the multilink value keeps keep once
+	if _, err := f.e.Rename(f.ctx, f.owner, "rn_cust", dup, keep, true); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.one("select count(*) from rk_flow_date_runs where org_id = $1 and record = $2", org, keep); n != int64(2) {
+		t.Errorf("claims of the target after the merge: %v", n)
+	}
+	if n := f.one("select count(*) from rk_flow_date_runs where org_id = $1 and record = $2", org, dup); n != int64(0) {
+		t.Errorf("claims left on the merged source: %v", n)
+	}
+	if got := js("blk_c", "value"); got != `["`+keep+`"]` {
+		t.Errorf("multilink value after the merge: %s", got)
+	}
+
+	// Gantt depends_on (0118) is a multilink: its join table follows the rename
+	a := f.create("rn_task", map[string]any{"nama": "Bongkar", "mulai": "2026-12-01", "selesai": "2026-12-03"})
+	b := f.create("rn_task", map[string]any{"nama": "Cat", "mulai": "2026-12-04", "selesai": "2026-12-05", "setelah": []any{a}})
+	if _, err := f.e.Rename(f.ctx, f.owner, "rn_task", a, "TG-BONGKAR", false); err != nil {
+		t.Fatal(err)
+	}
+	got := f.get("rn_task", b)["setelah"]
+	if !reflect.DeepEqual(store.MultilinkNames(got), []string{"TG-BONGKAR"}) {
+		t.Errorf("depends_on after the rename: %v", got)
+	}
+}
+
+// Contract 0124 x 0116 §1, §2: a rename runs no flow, so a changed flow watching a link (whose before would hold the old
+// name) does not run on the linking records, nor on the renamed record itself; an ordinary change still runs it.
+func TestRenameRunsNoChangedFlow(t *testing.T) {
+	files := map[string]string{}
+	for k, v := range renameFiles {
+		files[k] = v
+	}
+	files["crm/flows/rn_watch.rk"] = flowHead + `name: rn_watch
+on: rn_inv.changed
+fields: [pelanggan]
+steps:
+  - create: rn_note
+    set: {jenis: "'ganti ' + before.pelanggan + ' -> ' + event.pelanggan"}
+`
+	files["crm/flows/rn_watch_cust.rk"] = flowHead + `name: rn_watch_cust
+on: rn_cust.changed
+fields: [nama, kota]
+steps:
+  - create: rn_note
+    set: {jenis: "'pelanggan ' + before.name"}
+`
+	e, owner := approvalSetupFiles(t, files, "")
+	f := &rnFix{t: t, e: e, ctx: context.Background(), owner: owner}
+	c1 := f.create("rn_cust", map[string]any{"nama": "Sinar"})
+	c2 := f.create("rn_cust", map[string]any{"nama": "Terang"})
+	inv := f.create("rn_inv", map[string]any{"pelanggan": c1})
+	notes := func() int64 { return f.one("select count(*) from r_rn_note where org_id = $1", owner.Org).(int64) }
+	if _, err := e.Update(f.ctx, owner, "rn_inv", inv, map[string]any{"pelanggan": c2}); err != nil {
+		t.Fatal(err)
+	}
+	if n := notes(); n != 1 {
+		t.Fatalf("an ordinary change ran the flow %d times", n)
+	}
+	if _, err := e.Rename(f.ctx, owner, "rn_cust", c2, "PT-TERANG", false); err != nil {
+		t.Fatal(err)
+	}
+	if n := notes(); n != 1 {
+		t.Fatalf("the rename ran a changed flow: %d notes", n)
+	}
+	if got := str(f.get("rn_inv", inv)["pelanggan"]); got != "PT-TERANG" {
+		t.Fatalf("link after the rename: %q", got)
 	}
 }

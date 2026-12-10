@@ -192,3 +192,88 @@ func ValidRecordName(name string) string {
 
 // MaxRecordName is the longest name a rename gives a record, in characters.
 const MaxRecordName = 140
+
+// RenameFlowDateRuns moves the date-flow claims (contract 0116 §3, rk_flow_date_runs) of model/from to to, so a record
+// that already ran today under its old name does not run again under its new one. A merge onto a record that holds
+// the same flow's claim for the day keeps the target's (one claim per flow, record and day).
+func RenameFlowDateRuns(ctx context.Context, q pg.Querier, org, model, from, to string) error {
+	if _, err := q.Exec(ctx, `delete from rk_flow_date_runs s where s.org_id = $1 and s.model = $2 and s.record = $3
+		and exists (select 1 from rk_flow_date_runs t where t.org_id = $1 and t.flow = s.flow and t.record = $4 and t.day = s.day)`,
+		org, model, from, to); err != nil {
+		return err
+	}
+	_, err := q.Exec(ctx, "update rk_flow_date_runs set record = $4 where org_id = $1 and model = $2 and record = $3", org, model, from, to)
+	return err
+}
+
+// BulkEditLink is a field whose value a bulk edit may set to a record of the renamed model: model.field, a link or a
+// multilink (contract 0119).
+type BulkEditLink struct{ Model, Field string }
+
+// RenameBulkEdits points the bulk edits still to run (queued or running, contract 0119 §5) at the new name: the
+// record names they will still edit when model is theirs (in place, so the job's done index keeps its meaning), and
+// the value they set when it links the record (a link's name, or an entry of a multilink's list, kept once). Ended
+// jobs keep what they did, as an audit row does.
+func RenameBulkEdits(ctx context.Context, q pg.Querier, org, model, from, to string, links []BulkEditLink) error {
+	res, err := q.Query(ctx, `select id, model, field, value::text, names::text from rk_bulk_edits
+		where org_id = $1 and state in ('queued', 'running') order by id for update`, org)
+	if err != nil {
+		return err
+	}
+	linked := map[BulkEditLink]bool{}
+	for _, l := range links {
+		linked[l] = true
+	}
+	for _, r := range res.Rows {
+		id, jm, jf := str(r[0]), str(r[1]), str(r[2])
+		var value any
+		var names []any
+		_ = json.Unmarshal([]byte(str(r[3])), &value)
+		if err := json.Unmarshal([]byte(str(r[4])), &names); err != nil {
+			continue
+		}
+		changed, valueChanged := false, false
+		if jm == model {
+			for i, n := range names {
+				if n == from {
+					names[i], changed = to, true
+				}
+			}
+		}
+		if linked[BulkEditLink{jm, jf}] {
+			switch v := value.(type) {
+			case string:
+				if v == from {
+					value, changed, valueChanged = to, true, true
+				}
+			case []any:
+				out, seen, hit := []any{}, map[any]bool{}, false
+				for _, x := range v {
+					if x == from {
+						x, hit = to, true
+					}
+					if !seen[x] {
+						seen[x] = true
+						out = append(out, x)
+					}
+				}
+				if hit {
+					value, changed, valueChanged = out, true, true
+				}
+			}
+		}
+		if !changed {
+			continue
+		}
+		var vs any = r[3] // the stored value as it is (null stays SQL null) unless it named the record
+		if valueChanged {
+			vb, _ := json.Marshal(value)
+			vs = string(vb)
+		}
+		nb, _ := json.Marshal(names)
+		if _, err := q.Exec(ctx, "update rk_bulk_edits set value = $3::jsonb, names = $4::jsonb where org_id = $1 and id = $2", org, id, vs, string(nb)); err != nil {
+			return err
+		}
+	}
+	return nil
+}

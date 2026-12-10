@@ -758,6 +758,24 @@ def open_nav(page):
         btn.first.click()
 
 
+def unfold_side_until(page, target, timeout=15000):
+    """Waits until locator `target` in the sidebar is visible, opening folded groups as they appear: a navigation of more
+    than 15 links folds its groups (design system SideNav foldAfter), and a group added by a change set comes folded."""
+    end = time.time() + timeout / 1000
+    while True:
+        for b in page.locator(".rk-side button.rk-navgroup-t[aria-expanded='false']").all():
+            try:
+                b.click(timeout=1000)
+            except Exception:
+                pass
+        if target.count() and target.first.is_visible():
+            return
+        if time.time() > end:
+            target.first.wait_for(timeout=100)
+            return
+        time.sleep(0.2)
+
+
 def close_nav(page):
     """Closes the phone navigation drawer when it is open (its scrim covers the page)."""
     if page.locator(".ap-nav-open").count():
@@ -2156,7 +2174,7 @@ def test_catalogue_install_module(page, ctx):
     cs_card.get_by_role("button", name="Setujui & terapkan").click()
     cs_card.wait_for(state="detached", timeout=20000)
     open_nav(page)
-    page.locator(".rk-side").get_by_role("link", name="Catatan", exact=True).wait_for(timeout=15000)
+    unfold_side_until(page, page.locator(".rk-side").get_by_role("link", name="Catatan", exact=True))
     assert page.evaluate("() => performance.getEntriesByType('navigation').length") == loaded, "the app reloaded the page"
     if page.locator(".ap-nav-open").count():
         page.keyboard.press("Escape")
@@ -6119,7 +6137,7 @@ def test_ubah_add_table_medium_with_dry_run(page, ctx):
     banner.wait_for(timeout=15000)
     assert "Kunjungan toko" in banner.inner_text(), banner.inner_text()
     open_nav(page)
-    page.get_by_role("complementary", name=re.compile("^Navigasi")).get_by_text("Kunjungan toko").wait_for(timeout=10000)
+    unfold_side_until(page, page.get_by_role("complementary", name=re.compile("^Navigasi")).get_by_text("Kunjungan toko"), timeout=10000)
     close_nav(page)
     page.get_by_role("button", name="Keluar pratinjau").click()
     page.get_by_role("button", name="Keluar pratinjau").wait_for(state="detached", timeout=10000)

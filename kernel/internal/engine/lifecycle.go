@@ -520,6 +520,7 @@ func (e *Engine) Create(ctx context.Context, a Actor, model string, input map[st
 	err := e.run(ctx, a, func(o *op) error {
 		var err error
 		o.deviceCreate = deviceWriteFor(ctx, model) != nil
+		o.insertCheck = insertCheckFor(ctx, model)
 		res, err = o.create(model, input, CreateOpts{authorize: true, Guard: true, client: true})
 		return err
 	})
@@ -529,6 +530,8 @@ func (e *Engine) Create(ctx context.Context, a Actor, model string, input map[st
 func (o *op) create(model string, input map[string]any, opts CreateOpts) (*Result, error) {
 	own := o.deviceCreate // the device write's own record: the first create of the unit (Engine.Create)
 	o.deviceCreate = false
+	check := o.insertCheck // contract 0130 §4: only the record Engine.Create itself makes
+	o.insertCheck = nil
 	m, err := o.model(model)
 	if err != nil {
 		return nil, err
@@ -633,6 +636,11 @@ func (o *op) create(model string, input map[string]any, opts CreateOpts) (*Resul
 			return nil, dbIssue(m, err)
 		} else if cyc {
 			return nil, dbIssue(m, store.ErrTreeCycle)
+		}
+	}
+	if check != nil {
+		if err := check(o.ctx, o.tx); err != nil {
+			return nil, err
 		}
 	}
 	err = store.Insert(o.ctx, o.tx, o.registry(), o.actor.Org, m, rec)

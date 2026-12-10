@@ -264,6 +264,9 @@ type op struct {
 	// Engine.Create makes, or <model>/<draft> that its Engine.Submit submits; only it takes the device's name
 	deviceCreate bool
 	deviceSubmit string
+	// insertCheck is WithInsertCheck's check for the record Engine.Create makes (contract 0130 §4); create takes it
+	// once, so records a flow of the unit creates are not checked
+	insertCheck InsertCheck
 	// pins are the device's computed money for the next prepare of the device write's own document (contract 0058
 	// §10); drift marks that prepare to record edge_price_drift, driftDone that the unit already did
 	pins             map[string]any

@@ -396,6 +396,10 @@ func (b *oaBuilder) recordSchema(m *meta.Model) map[string]any {
 	if l := m.Label.Text(); l != "" {
 		out["title"] = l
 	}
+	if m.Sensitive { // contract 0123, also when an overlay turns it on
+		out["x-rangka-sensitive"] = true
+		out["description"] = "Sensitive: every read of these records is entered in the access log (contract 0123)."
+	}
 	return out
 }
 
@@ -440,6 +444,10 @@ func (b *oaBuilder) fieldSchema(m *meta.Model, f *meta.Field, input bool) map[st
 	}
 	if input {
 		checks(f, p)
+	}
+	if f.IsPersonal() { // contract 0128, also when an overlay turns it on (0126)
+		p["x-rangka-personal"] = true
+		p["description"] = joinDesc(p["description"], "Personal data: a personal data request copies, corrects and erases it (contract 0128).")
 	}
 	return p
 }
@@ -726,6 +734,7 @@ func sharedSchemas() map[string]any {
 			"action":   withDesc(typ("string"), "permission_denied: the action"),
 			"blockers": withDesc(typ("array"), "linked: the records that block the delete, as the caller may see them"),
 			"hidden":   withDesc(typ("integer"), "linked: how many blocking records the caller may not see"),
+			"address":  withDesc(typ("string"), "ip_not_allowed: the address the kernel saw"),
 		}, []string{"code", "message"})}, []string{"error"}), "Every refusal except a validation failure; error may carry more keys"),
 		"Issue": issue,
 		"ValidationError": obj(map[string]any{"errors": arr(ref("Issue")), "warnings": map[string]any{"type": []any{"array", "null"}, "items": ref("Issue")},
@@ -784,8 +793,9 @@ func sharedResponses() map[string]any {
 	return map[string]any{
 		"BadRequest":   e("The request is malformed: a body that is not a JSON object (bad_json), a filter that does not compile, a bad parameter"),
 		"Unauthorized": e("No valid credential (unauthenticated)"),
-		"Forbidden":    e("The role, a field's visibility or an integration key's scopes do not allow it (permission_denied, scope_limited)"),
-		"NotFound":     e("No such record, or one the caller may not read (not_found)"),
+		"Forbidden": e("The role, a field's visibility or an integration key's scopes do not allow it (permission_denied, scope_limited), " +
+			"or the caller's address is outside the organisation's IP allowlist (ip_not_allowed, contract 0114)"),
+		"NotFound": e("No such record, or one the caller may not read (not_found)"),
 		"Conflict": e("The record's state does not allow it: linked records block a delete (linked), a condition did not hold " +
 			"(precondition_failed), an idempotency key is in use (idempotency_in_progress, idempotency_conflict), not a draft"),
 		"ValidationFailed": map[string]any{"description": "The record breaks its rules or field checks", "content": jsonBody(map[string]any{

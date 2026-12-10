@@ -186,6 +186,25 @@ has a skip link and visible focus, and is in light and dark.
     `unevaluatedProperties`, which the kernel's validator (a subset for `.rk` files) does not implement; CI already
     installs `jsonschema` for `make compare-python`. The Go tests skip without it locally and fail on CI.
 
+## Beside waves 1-6 (integration)
+
+- **Overlay overrides (0126).** The document is built from the merged model, so an override's `required`, `read_only`,
+  `default` and `label` are what the schemas say: a required override is in `<model>Input.required`, a field with an
+  override's default is not, a `read_only` override is `readOnly` and leaves the create and update bodies, and the
+  override's label is the property's `title`. `hidden` hides a field in the form only; the API answers it, so the
+  document keeps it (visibility per role stays `hidden_for`, 0027).
+- **Personal and sensitive (0128, 0123).** A personal field (the app's or an overlay's `personal: true`) carries
+  `x-rangka-personal: true` and says in its description that a personal data request copies, corrects and erases it. A
+  sensitive model's read schema carries `x-rangka-sensitive: true` and says that every read is in the access log.
+- **IP allowlist (0114).** `Forbidden` names `ip_not_allowed` (the caller's address is outside the organisation's
+  allowlist) and `Error` describes its `address`.
+- **Still the data API only (decision 2).** Imports (0132), scheduled delivery (0121), pivots and reports (0120),
+  dashboards (0122), data patches (`GET /api/v1/patches`, 0134), the error log (0131), passkeys (0127) and public web
+  forms (0129) stay in the REST reference.
+- **`_rid`.** `Engine.List` still redacts every row's `_rid` (decision 11, `list_rid_test.go`).
+- The golden documents (`testdata/openapi/kinds.json`, `kopi-senja.json`) are regenerated with `UPDATE_GOLDEN=1` and
+  checked with `validate_oas.py`.
+
 ## Limits
 
 - One document per caller and registry; nothing is cached, so every request builds it again.

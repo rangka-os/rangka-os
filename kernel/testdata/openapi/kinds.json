@@ -131,7 +131,7 @@
             }
           }
         },
-        "description": "The role, a field's visibility or an integration key's scopes do not allow it (permission_denied, scope_limited)"
+        "description": "The role, a field's visibility or an integration key's scopes do not allow it (permission_denied, scope_limited), or the caller's address is outside the organisation's IP allowlist (ip_not_allowed, contract 0114)"
       },
       "Held": {
         "content": {
@@ -381,6 +381,10 @@
             "properties": {
               "action": {
                 "description": "permission_denied: the action",
+                "type": "string"
+              },
+              "address": {
+                "description": "ip_not_allowed: the address the kernel saw",
                 "type": "string"
               },
               "blockers": {

@@ -1130,7 +1130,7 @@ func (o *op) erase(d *store.DataRequest) (map[string]any, []store.Attachment, er
 	}
 	er := &eraser{req: d.ID, values: map[string]bool{}}
 	var atts []store.Attachment
-	var versions, comments, trash, notices, accessLog, errorLog, schedules, messages int64
+	var versions, comments, trash, notices, accessLog, errorLog, scriptRuns, schedules, messages int64
 	records := 0
 	byModel := map[string][]string{} // live records the erasure reaches: comments, approvals
 	var links, targets, rids []string
@@ -1296,6 +1296,10 @@ func (o *op) erase(d *store.DataRequest) (map[string]any, []store.Attachment, er
 		if errorLog, err = store.ScrubErrorLog(o.ctx, o.tx, org, values, DataRequestScrub); err != nil {
 			return nil, nil, err
 		}
+		// a script run that logged or threw with one of the values (0108 §7)
+		if scriptRuns, err = store.ScrubScriptRuns(o.ctx, o.tx, org, values, DataRequestScrub); err != nil {
+			return nil, nil, err
+		}
 		// an SMS or WhatsApp message queued to the person (0136 §4): the number as the step sent it (digits only)
 		if messages, err = store.ScrubMessageCalls(o.ctx, o.tx, org, messageCalls(reg), withPhoneDigits(values), DataRequestScrub); err != nil {
 			return nil, nil, err
@@ -1313,7 +1317,7 @@ func (o *op) erase(d *store.DataRequest) (map[string]any, []store.Attachment, er
 		return nil, nil, err
 	}
 	return map[string]any{"records": records, "fields": er.fields, "versions": versions, "comments": comments,
-		"attachments": len(atts), "trash": trash, "notices": notices, "access_log": accessLog, "error_log": errorLog, "schedules": schedules, "messages": messages}, atts, nil
+		"attachments": len(atts), "trash": trash, "notices": notices, "access_log": accessLog, "error_log": errorLog, "script_runs": scriptRuns, "schedules": schedules, "messages": messages}, atts, nil
 }
 
 // messageCalls are the connector actions system.rk names to send SMS and WhatsApp messages (contracts 0116 §10, 0136 §4).

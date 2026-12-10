@@ -81,7 +81,7 @@ seen, the last request id, and resolved at/by.
 
 | Route | What |
 | --- | --- |
-| `GET /api/v1/system/errors` | `{data: [group], open: {http, flow, job}}`, the most recently seen first. Filters: `source` (`http`, `flow`, `job`), `state` (`open`, `resolved`), `level` (`error`, `warn`), `q` (a case-insensitive substring of the message, kind or code, at most 200 characters), `request_id` (groups with an occurrence of that request), `limit` (default 50, at most 200). A value it does not know is **400 `bad_filter`** |
+| `GET /api/v1/system/errors` | `{data: [group], open: {http, flow, job, script}}`, the most recently seen first. Filters: `source` (`http`, `flow`, `job`, `script`), `state` (`open`, `resolved`), `level` (`error`, `warn`), `q` (a case-insensitive substring of the message, kind or code, at most 200 characters), `request_id` (groups with an occurrence of that request), `limit` (default 50, at most 200). A value it does not know is **400 `bad_filter`** |
 | `GET /api/v1/system/errors/{id}` | the group with `occurrences`: its newest 50 |
 | `POST /api/v1/system/errors/{id}/resolve` · `/reopen` | marks the group resolved by the caller, or open again → the group; audited `error.resolved` / `error.reopened` |
 
@@ -146,6 +146,8 @@ whole installation's, so no organisation's credential reads them.
 | `rangka_job_duration_seconds` | histogram | `kind` |
 | `rangka_jobs` | gauge | `state` (the whole installation, read at each scrape) |
 | `rangka_errors_total`, `rangka_errors_dropped_total` | counter | `source` / none |
+| `rangka_script_runs_total` | counter | `trigger` (`event`, `async`, `api`, `schedule`), `outcome` (`ok`, `failed`, `limit`) (contract 0108) |
+| `rangka_script_cpu_seconds` | histogram | `trigger` (script time of a run) |
 | `rangka_db_pool_connections` | gauge | `state` (`open`, `idle`) |
 | `rangka_realtime_connections` | gauge | none |
 | `rangka_cache_up`, `rangka_realtime_up` | gauge (1/0) | `driver` (0136: `memory`/`valkey`, `postgres`/`valkey`) |

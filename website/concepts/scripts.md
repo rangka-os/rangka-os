@@ -113,13 +113,28 @@ owner. A `schedule` slot runs once; the next slot is its retry.
 The owner can switch a script off from its page in the Console (Skrip), without a change set: it is skipped from the
 next call on. Switching it on again takes a change set that touches the script's files. A script that throws or hits a
 limit on more than half of its last 20 runs raises a notice to the owner; the kernel never switches it off itself.
+A run that throws or hits a limit is also an entry of the error log (source `script`), with the request id of what ran
+it; a script's own refusal is an answer, not an error.
+
+## Where scripts run, and where they do not
+
+`before_save` and `validate` run on every save a person (or a token) makes: a form, the REST API, an inline or bulk
+edit (a refused record is reported and the others are saved), an import (a refused row is reported on its row and
+column, and nothing is written) and a `rangka test` step. They do not run on a flow's write, a data patch, the
+kernel's own writes, a script's own writes, a rename or merge (no field value changes) or a personal data erasure.
+
+A script never sees a password: it is `""` in the record, `ctx.before` and every `rk.get` / `rk.find` row. `rk.find`
+filters take `descendant_of` and `ancestor_of` on tree models, and `rk.get("settings_model")` answers a single
+model's one record (its defaults, with `_unsaved: true`, before it is first saved). A read of a sensitive model is in
+the access log as the run's identity, with `what: script`.
 
 ## Run log
 
 Every server run is logged for 14 days: the script and its version (the hash of both files), what triggered it, who it
 ran as, its CPU time, memory and calls, the outcome, the error with its line, and up to 16 KiB of its log. Connector
-secrets, credentials and e-mail addresses are scrubbed before anything is written. Owner and head office read it on the
-script's page and through `GET /api/v1/scripts/{name}/runs`.
+secrets, credentials and e-mail addresses are scrubbed before anything is written, and a personal data erasure scrubs
+the person's values from every run. Owner and head office read it on the script's page and through
+`GET /api/v1/scripts/{name}/runs`.
 
 ## Change sets
 

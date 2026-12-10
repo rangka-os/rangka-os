@@ -205,6 +205,12 @@ has a skip link and visible focus, and is in light and dark.
 - The golden documents (`testdata/openapi/kinds.json`, `kopi-senja.json`) are regenerated with `UPDATE_GOLDEN=1` and
   checked with `validate_oas.py`.
 
+## Beside 0108 (integration)
+
+- **api scripts** are not part of the data API. Each `on: api` script the caller holds `call` on is one path
+  `POST /api/v1/m/<name>` under the `scripts` tag (`scripts.<name>.call`), with any JSON body and answer and
+  `422 script_failed`; event and schedule scripts have no route and are not listed.
+
 ## Limits
 
 - One document per caller and registry; nothing is cached, so every request builds it again.

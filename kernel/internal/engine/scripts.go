@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/errlog"
 	"github.com/rangka-os/rangka-os/kernel/internal/jsrt"
 	"github.com/rangka-os/rangka-os/kernel/internal/locale"
 	"github.com/rangka-os/rangka-os/kernel/internal/logx"
@@ -425,12 +426,33 @@ func (o *op) flushScriptRuns() {
 	}
 	seen := map[string]bool{}
 	for _, r := range runs {
-		if r.Outcome != store.ScriptFailed && r.Outcome != store.ScriptLimit || seen[r.Script] {
+		o.e.Tel.ScriptRun(r.Trigger, r.Outcome, time.Duration(r.CPUus)*time.Microsecond)
+		if r.Outcome != store.ScriptFailed && r.Outcome != store.ScriptLimit {
+			continue
+		}
+		o.e.captureScript(ctx, r)
+		if seen[r.Script] {
 			continue
 		}
 		seen[r.Script] = true
 		o.e.scriptFailing(ctx, r.Org, r.Script)
 	}
+}
+
+// captureScript enters a run that threw or hit a limit in the error log (contract 0131 x 0108), source script, kind
+// the script, with the request id (or the job id) of what ran it. A script's own refusal ({error, field}) is an answer,
+// not a failure, and is not entered. An async run that may still be retried is a warning, as the queue's job entries
+// are; the capture marks the job run, so the queue does not enter the same failure again.
+func (e *Engine) captureScript(ctx context.Context, r store.ScriptRun) {
+	if e.Errors == nil {
+		return
+	}
+	level := errlog.LevelError
+	if r.Trigger == "async" {
+		level = errlog.LevelWarn
+	}
+	e.Errors.Capture(ctx, errlog.Entry{Org: r.Org, Source: errlog.SourceScript, Kind: r.Script, Level: level, Code: ScriptFailedCode,
+		Message: r.Error, Model: r.Model, Record: r.Record, Actor: r.Actor})
 }
 
 // scriptFailing raises kernel.script.failing when more than half of a script's last 20 runs failed or hit a limit

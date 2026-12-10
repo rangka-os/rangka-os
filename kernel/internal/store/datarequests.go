@@ -576,6 +576,33 @@ func ScrubAccessLog(ctx context.Context, q pg.Querier, org string, models []stri
 	return n, nil
 }
 
+// ScrubScriptRuns replaces values in the log, error and record of org's script runs (contract 0108 §7): a script that
+// logged or threw with a person's value keeps none of it after their erasure. It reports how many runs changed.
+func ScrubScriptRuns(ctx context.Context, q pg.Querier, org string, values []string, with string) (int64, error) {
+	if len(values) == 0 {
+		return 0, nil
+	}
+	res, err := q.Query(ctx, "select id, log, error, record from rk_script_runs where org_id = $1 and "+
+		anyValue("log || ' ' || error || ' ' || record", 2), org, pg.Array(values))
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	for _, r := range res.Rows {
+		l, a := ScrubValues(str(r[1]), values, with)
+		e, b := ScrubValues(str(r[2]), values, with)
+		rec, c := ScrubValues(str(r[3]), values, with)
+		if !a && !b && !c {
+			continue
+		}
+		if _, err := q.Exec(ctx, "update rk_script_runs set log = $3, error = $4, record = $5 where org_id = $1 and id = $2", org, r[0], l, e, rec); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}
+
 // ScrubErrorLog replaces values in the messages of org's error log (contract 0131 §1): a failure that quoted a
 // subject's name or phone keeps it after redaction, which only takes out secrets and e-mail addresses (contract 0128 x
 // 0131). The group's latest message and every occurrence's message, flow, model and record are scrubbed; a group's

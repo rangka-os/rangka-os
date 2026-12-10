@@ -1,8 +1,8 @@
 // Package errlog is the kernel's error log (contract 0131 §1): what failed in an organisation, kept in
 // rk_error_groups and rk_errors so the owner sees it in the Console, grouped by where it failed and what it said.
 //
-// Three places capture: the HTTP middleware (a 5xx answer or a panic), the engine (a flow run that failed, inline in
-// a request or in a queued job) and the queue (a job that failed). Each capture names the request id of the request
+// Four places capture: the HTTP middleware (a 5xx answer or a panic), the engine (a flow run that failed, inline in
+// a request or in a queued job, and a script run that threw or hit a limit) and the queue (a job that failed). Each capture names the request id of the request
 // it belongs to; a job carries the id of the request that queued it. Every message passes logx.RedactString before
 // it is stored, so registered secrets, URL passwords, credentials and e-mail addresses never reach the table.
 //
@@ -30,6 +30,8 @@ const (
 	SourceHTTP = "http" // a request answered 5xx or panicked
 	SourceFlow = "flow" // a flow run failed
 	SourceJob  = "job"  // a queued job failed (other than a flow job, which is a flow entry)
+	// SourceScript is a sandboxed script's run that threw or hit a limit (contract 0108), inline or queued
+	SourceScript = "script"
 )
 
 // Levels of an entry.

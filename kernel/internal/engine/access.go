@@ -25,7 +25,7 @@ type Access struct {
 	Report string
 	Models []string
 	// What is what a view opened: record (""), versions, timeline, trash, attachment, message (a message preview's
-	// record), merge (the target a merge answers); device for a device's copy; bulk_edit for a bulk edit's result; import for an update import's review (0132); pivot for a pivot (report, export); data_request for a personal data copy (export)
+	// record), merge (the target a merge answers); device for a device's copy; bulk_edit for a bulk edit's result; import for an update import's review (0132); pivot for a pivot (report, export); data_request for a personal data copy (export); script for a script's rk.get (view) or rk.find (list), the script in Data (0108)
 	What string
 	// Summary replaces the default words (a print keeps record.print's)
 	Summary string
@@ -222,6 +222,8 @@ func accessSummary(x Access, what string) string {
 		case "merge":
 			merged, _ := x.Data["merged"].(string)
 			return "Menggabungkan " + what + " " + merged + " ke " + x.Name
+		case "script":
+			return "Skrip " + str(x.Data["script"]) + " membaca " + what + " " + x.Name
 		}
 		return "Membuka " + what + " " + x.Name
 	case "list":
@@ -230,6 +232,9 @@ func accessSummary(x Access, what string) string {
 		}
 		if x.What == "import" {
 			return "Membuka pratinjau impor " + what
+		}
+		if x.What == "script" {
+			return "Skrip " + str(x.Data["script"]) + " mencari " + what
 		}
 		return "Melihat daftar " + what
 	case "export":

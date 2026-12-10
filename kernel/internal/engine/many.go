@@ -118,9 +118,12 @@ func (e *Engine) ImportMany(ctx context.Context, a Actor, model string, targets 
 			}
 			return res, nil, false
 		}
+		// a validation refusal is the input's; so is a script's (contract 0108): validate or before_save refused the
+		// record, or the script failed on it, as its POST would answer
 		isValidation := func(err error) bool {
 			var ve *ValidationError
-			return errors.As(err, &ve)
+			var se *StatusError
+			return errors.As(err, &ve) || errors.As(err, &se) && se.Code == ScriptFailedCode
 		}
 		// an update's refusal is the row's (its PATCH would answer it); a create's permission refusal is not a
 		// per-input error and rolls back the whole run (imports are a public entry point)

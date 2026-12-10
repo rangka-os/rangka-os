@@ -580,6 +580,48 @@ and the Console's Playwright run (Skrip). The form items below wait for #365.
   on the shared corpus.
 - **Playwright:** a `runs: [form, server]` validate showing the error while typing and the same refusal on save.
 
+## Beside waves 1-9 (integration)
+
+Server scripts were built beside contracts 0111-0137; where they meet:
+
+- **Passwords (0111).** A password never reaches a script: the event record, `ctx.before` and every `rk.get` /
+  `rk.find` row carry `""`, as a flow sees it. `rk.find`'s `order` never sorts by one.
+- **Trees and settings (0112).** `rk.find` filters take `descendant_of` / `ancestor_of` like any client filter (the
+  anchor must be readable). `rk.get(model)` (or `rk.get(model, model)`) on a single model answers its one record;
+  before its first save, its defaults with `_unsaved: true`, as `GET /r/<model>` does.
+- **Assignments, notices and messages (0113, 0116).** Unchanged: `rk.notify` is the only notice a script raises, with
+  §3's budget; a script cannot assign, send a message file or a notification rule.
+- **Flow steps (0117), data patches (0134).** A flow's writes, a data patch's and the kernel's start no script, as
+  §3 says for a script's own writes. Patches are not scripts and run none.
+- **Inline and bulk edit (0119), import updates (0132).** Each record goes through the save path, so `before_save`
+  and `validate` run per record as the person: a bulk edit reports the refused record (`script_failed`, the script's
+  message) and saves the others; an import's dry run and commit report the refused row on its row and the column
+  of the field the script named, and nothing is written. A create row refused by a script is that row's error, like
+  a validation error, not a failure of the whole import.
+- **Rename and merge (0124), erasure (0128).** No script runs: a rename changes no field value, a merge rewrites
+  references, and an erasure anonymises in place. A script that needs to react to a rename has no event for it.
+  An erasure scrubs the subject's values from every run's log, error and record (`rk_script_runs`), and its
+  outcome counts them (`script_runs`).
+- **Access log (0123).** `rk.get` and `rk.find` on a sensitive model are access entries (`access.view`,
+  `access.list`) of the run's identity (the person of an event script, `script:<name> (run_as <role>)` of an api or
+  schedule script, whose `actor_kind` is `script`), `what: script`, the script in `data.script`. An entry that cannot
+  be written ends the run (fail closed).
+- **Error log (0131).** A run that threw or hit a limit is an entry of source `script`, kind the script name, code
+  `script_failed`, with the request id (or the job id) of what ran it; an async run that may still be retried is a
+  warning. A script's own refusal (`{error, field}`) is an answer and is not entered. Metrics:
+  `rangka_script_runs_total{trigger, outcome}` and `rangka_script_cpu_seconds{trigger}`.
+- **Languages (0125).** The Console's Skrip page stays Indonesian; a script's messages are its own text, shown as
+  written in every language.
+- **IP allowlist (0114).** `POST /api/v1/m/<name>` and the scripts' pages sit behind the organisation's allowlist
+  like every member route.
+- **OpenAPI (0133).** api scripts are not part of the data API: they are listed under their own `scripts` tag
+  (`scripts.<name>.call`), only those the caller holds `call` on, with a free JSON body and answer.
+- **App tests (0137).** A step writes as a person: a unit's event scripts run on it, so `check` sees a
+  `before_save` patch and `error:` matches a `validate` refusal.
+
+Tests: `server/scripts_glue_test.go` (passwords, `descendant_of`, settings, bulk edit, update and create imports,
+rename and merge, access log, error log, erasure, IP allowlist) and `apptest/scripts_test.go`.
+
 ## Later
 
 - Shared libraries between scripts, and npm imports.

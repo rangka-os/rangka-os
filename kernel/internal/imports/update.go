@@ -524,6 +524,26 @@ func refusalRowErrors(im *meta.Import, err error, p planned) []RowError {
 	}
 	msg := err.Error()
 	var se *engine.StatusError
+	if errors.As(err, &se) && se.Code == engine.ScriptFailedCode { // a script refused the row (contract 0108): on its fields' columns
+		issues, _ := se.Detail["errors"].([]engine.Issue)
+		if len(issues) == 0 {
+			f, _ := se.Detail["field"].(string)
+			issues = []engine.Issue{{Field: f, Message: msg}}
+		}
+		lineRows := p.LineRows
+		if lineRows == nil {
+			lineRows = p.Rows
+		}
+		out := make([]RowError, 0, len(issues))
+		for _, is := range issues {
+			r, c := row, col
+			if is.Field != "" {
+				r, c = issueSource(im, is.Field, p.Rows, lineRows)
+			}
+			out = append(out, RowError{Row: r, Column: c, Message: is.Message})
+		}
+		return out
+	}
 	if errors.As(err, &se) && se.Code == "not_found" {
 		msg = fmt.Sprintf(`Data "%s" tidak ditemukan`, p.Name)
 	}

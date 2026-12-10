@@ -1262,7 +1262,7 @@
       job: pick(function (id) { return get("/api/v1/system/jobs/" + encodeURIComponent(id)); }, function (id) { return demo.job(id); }),
       /** POST /api/v1/system/jobs/{id}/replay → {id, replay_of}; only a discarded job (409 job_not_dead), owner or connector_auth. */
       replayJob: pick(function (id) { return post("/api/v1/system/jobs/" + encodeURIComponent(id) + "/replay"); }, function (id) { return demo.replayJob(id); }),
-      /** The error log (contract 0131 §1), owner only. q: {source, state, level, q, request_id, limit} → {data: [group], open: {http, flow, job}}. */
+      /** The error log (contract 0131 §1), owner only. q: {source, state, level, q, request_id, limit} → {data: [group], open: {http, flow, job, script}}. */
       errors: pick(function (q) { return get("/api/v1/system/errors" + qs(q)); }, function (q) { return demo.errors(q); }),
       /** GET /api/v1/system/errors/{id} → the group with its newest occurrences. */
       errorGroup: pick(function (id) { return get("/api/v1/system/errors/" + encodeURIComponent(id)); }, function (id) { return demo.errorGroup(id); }),

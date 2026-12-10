@@ -120,7 +120,8 @@ func (h *scriptHost) count(n int) error {
 }
 
 // get is rk.get: the record as the run's identity reads it (grant, row scope, field visibility), or null when it
-// does not exist or that identity may not read it (the two are not told apart).
+// does not exist or that identity may not read it (the two are not told apart). A single (settings) model's record is
+// rk.get(model) or rk.get(model, model); before its first save it is the model's defaults with _unsaved: true.
 func (h *scriptHost) get(model, name string) (any, error) {
 	o := h.o
 	m, err := h.readModel(model)
@@ -130,7 +131,19 @@ func (h *scriptHost) get(model, name string) (any, error) {
 	if err := h.count(1); err != nil {
 		return nil, err
 	}
+	unsaved := false
+	if m.Single && (name == "" || name == m.Name) { // a settings model (0112 §5): rk.get("pengaturan") is its one record
+		name = m.Name
+	}
 	rec, err := o.load(m, name)
+	if IsNotFound(err) && m.Single && name == m.Name { // before its first save: the defaults, as GET /r/<model> answers
+		var issues []Issue
+		if rec, issues = o.e.normalize(m, map[string]any{}, nil, true); len(issues) > 0 {
+			return nil, validation(issues, nil)
+		}
+		o.prepare(m, rec, true)
+		rec["name"], unsaved, err = m.Name, true, nil
+	}
 	if IsNotFound(err) {
 		return nil, nil
 	}
@@ -144,7 +157,39 @@ func (h *scriptHost) get(model, name string) (any, error) {
 	if o.e.guardIn(o.registry(), o.ctx, o.actor, m.Name, out, "read") != nil {
 		return nil, nil
 	}
-	return map[string]any(o.e.Redact(o.actor, m, out)), nil
+	if err := h.access(Access{Action: "view", Model: m.Name, Name: name}); err != nil {
+		return nil, err
+	}
+	res := map[string]any(o.e.Redact(o.actor, m, out))
+	if unsaved {
+		res["_unsaved"] = true
+	}
+	return res, nil
+}
+
+// access records a script's read of a sensitive model (contract 0123 x 0108): as the run's identity (the person of
+// an event script, script:<name> (run_as <role>) of an api or schedule script), what: script, the script named in
+// its data. An entry that cannot be written ends the run, as a refused read would (fail closed).
+func (h *scriptHost) access(x Access) error {
+	o := h.o
+	if !o.e.Sensitive(x.Model) || o.dryRun {
+		return nil
+	}
+	x.What = "script"
+	if x.Data == nil {
+		x.Data = map[string]any{}
+	}
+	x.Data["script"] = h.s.Name
+	ctx := o.ctx
+	if strings.HasPrefix(o.actor.ID, "script:") {
+		src := sourceOf(ctx)
+		src.Kind = "script"
+		ctx = WithSource(ctx, src)
+	}
+	if err := o.e.RecordAccess(ctx, o.actor, x); err != nil {
+		return &jsrt.Fatal{Err: err}
+	}
+	return nil
 }
 
 // findDefault is rk.find's limit when the script gives none.
@@ -184,6 +229,9 @@ func (h *scriptHost) find(model, filter string, opts map[string]any) (any, error
 		rows = rows[:limit]
 	}
 	if err := h.count(len(rows)); err != nil {
+		return nil, err
+	}
+	if err := h.access(Access{Action: "list", Model: m.Name, Data: map[string]any{"rows": len(rows), "filter": filter}}); err != nil {
 		return nil, err
 	}
 	var fields []string

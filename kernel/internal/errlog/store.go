@@ -11,7 +11,7 @@ import (
 
 // Filter narrows a group list (GET /api/v1/system/errors, contract 0131 §1.4).
 type Filter struct {
-	Source    string // http, flow, job; "" = every source
+	Source    string // http, flow, job, script; "" = every source
 	State     string // open, resolved; "" = both
 	Level     string // error, warn; "" = both
 	Query     string // a case-insensitive substring of the message, kind or code
@@ -44,7 +44,7 @@ func groupOut(m map[string]any) map[string]any {
 // List returns org's groups, the most recently seen first, with the counts of open groups per source.
 func List(ctx context.Context, db pg.Querier, org string, f Filter) (groups []map[string]any, open map[string]int64, err error) {
 	switch f.Source {
-	case "", SourceHTTP, SourceFlow, SourceJob:
+	case "", SourceHTTP, SourceFlow, SourceJob, SourceScript:
 	default:
 		return nil, nil, ErrBadFilter
 	}
@@ -85,7 +85,7 @@ func List(ctx context.Context, db pg.Querier, org string, f Filter) (groups []ma
 	for _, m := range res.Maps() {
 		groups = append(groups, groupOut(m))
 	}
-	open = map[string]int64{SourceHTTP: 0, SourceFlow: 0, SourceJob: 0}
+	open = map[string]int64{SourceHTTP: 0, SourceFlow: 0, SourceJob: 0, SourceScript: 0}
 	cr, err := db.Query(ctx, "select source, count(*) from rk_error_groups where org_id = $1 and resolved_at is null group by source", org)
 	if err != nil {
 		return nil, nil, err

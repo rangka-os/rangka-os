@@ -2112,7 +2112,7 @@
             { key: "summary", label: "Ringkasan", render: function (v) { return h("span", { className: "cn-wrap" }, v); } }] })));
   }
   /* ================================================================ Log galat (contract 0131 §1) */
-  var ERR_SOURCE = { http: ["bad", "Permintaan"], flow: ["warn", "Flow"], job: ["info", "Job"] };
+  var ERR_SOURCE = { http: ["bad", "Permintaan"], flow: ["warn", "Flow"], job: ["info", "Job"], script: ["warn", "Skrip"] };
   var ERR_LEVEL = { error: ["bad", "Galat"], warn: ["warn", "Peringatan"] };
   function errSourceLoz(s) { var x = ERR_SOURCE[s] || ["default", s]; return h(R.Lozenge, { tone: x[0] }, x[1]); }
   function errStateLoz(s) { return s === "resolved" ? h(R.Lozenge, { tone: "ok" }, "Selesai") : h(R.Lozenge, { tone: "bad", bold: true }, "Terbuka"); }
@@ -2139,7 +2139,7 @@
       { key: "source", label: "Sumber", options: Object.keys(ERR_SOURCE).map(function (k) { return { value: k, label: ERR_SOURCE[k][1], count: counts[k] }; }) },
       { key: "level", label: "Tingkat", options: [{ value: "error", label: "Galat" }, { value: "warn", label: "Peringatan" }] }] });
     var head = h(R.PageHeader, { title: "Log galat", breadcrumb: ["Rangka Console", "Lapis 0–2", "Log galat"], onNavigate: function () {},
-      subtitle: "Permintaan yang gagal, flow yang gagal jalan dan job yang gagal, dikelompokkan per penyebab. Rahasia dan alamat email disamarkan sebelum disimpan.",
+      subtitle: "Permintaan yang gagal, flow yang gagal jalan, job yang gagal dan skrip yang galat, dikelompokkan per penyebab. Rahasia dan alamat email disamarkan sebelum disimpan.",
       extra: [h(R.Button, { key: "r", icon: "refresh", onClick: list.reload }, "Muat ulang")] });
     var body;
     if (list.error && list.error.status === 403) body = h(R.Alert, { tone: "warn", title: "Hanya pemilik usaha" }, "Log galat bisa memuat isi data usaha, jadi hanya pemilik usaha yang bisa membukanya.");
@@ -2175,13 +2175,14 @@
     var content = g.error ? h(R.DrawerSection, null, h(ErrorBox, { error: g.error, onRetry: g.reload })) : !d ? h(R.DrawerSection, null, h(Loading)) : h(React.Fragment, null,
       h(R.DrawerSection, { title: "Ringkasan" },
         h("p", { className: "cn-err-msg" }, d.message),
-        h(R.Descriptions, { column: 2, items: [["Sumber", errSourceLoz(d.source)], [d.source === "http" ? "Rute" : d.source === "flow" ? "Flow" : "Jenis job", mono(d.kind || "—")],
+        h(R.Descriptions, { column: 2, items: [["Sumber", errSourceLoz(d.source)], [d.source === "http" ? "Rute" : d.source === "flow" ? "Flow" : d.source === "script" ? "Skrip" : "Jenis job", mono(d.kind || "—")],
           ["Kode", d.code ? mono(d.code) : "—"], ["Tingkat", errLevelLoz(d.level)], ["Kejadian", num(d.count)], ["Pertama", dt(d.first_seen)], ["Terakhir", dt(d.last_seen) + " · " + rel(d.last_seen)],
           ["Request id terakhir", d.last_request_id ? mono(d.last_request_id) : "—"], ["Status", d.state === "resolved" ? h("span", null, errStateLoz("resolved"), " oleh " + (d.resolved_by || "—") + ", " + rel(d.resolved_at)) : errStateLoz("open")]] }),
         h("div", { className: "cn-hook-acts", style: { marginTop: "12px" } },
           d.state === "open" ? h(R.Button, { size: "sm", variant: "primary", icon: "check", disabled: busy, onClick: function () { setResolved(true); } }, "Tandai selesai")
             : h(R.Button, { size: "sm", disabled: busy, onClick: function () { setResolved(false); } }, "Buka lagi"),
-          d.source === "flow" && (ctx.meta.flows || {})[d.kind] ? h(R.Button, { size: "sm", variant: "quiet", icon: "time", onClick: function () { ctx.nav("/apps/flow/" + d.kind); } }, "Lihat flow") : null),
+          d.source === "flow" && (ctx.meta.flows || {})[d.kind] ? h(R.Button, { size: "sm", variant: "quiet", icon: "time", onClick: function () { ctx.nav("/apps/flow/" + d.kind); } }, "Lihat flow") : null,
+          d.source === "script" ? h(R.Button, { size: "sm", variant: "quiet", icon: "code", onClick: function () { ctx.nav("/scripts/" + d.kind); } }, "Lihat skrip") : null),
         h("p", { className: "cn-note" }, "Cari request id ini di log kernel (field request_id) untuk melihat baris log lengkapnya. Jumlah kejadian tetap naik meski satu menit sudah tercatat 10 kali; yang disimpan per kelompok hanya 100 kejadian terbaru selama 30 hari.")),
       h(R.DrawerSection, { title: "Kejadian terbaru" },
         (d.occurrences || []).length ? h(R.Table, { card: false, searchPlaceholder: "Cari kejadian…", rows: d.occurrences.map(function (o) { return Object.assign({}, o, { id: String(o.id) }); }),

@@ -31,6 +31,8 @@ type Telemetry struct {
 	jobDuration  *Histogram
 	errors       *Counter
 	errorsDrop   *Counter
+	scriptRuns   *Counter
+	scriptCPU    *Histogram
 }
 
 // New makes the registry with the kernel's own instruments and the process gauges (version is build info).
@@ -41,8 +43,10 @@ func New(version string) *Telemetry {
 		httpDuration: r.Histogram("rangka_http_request_duration_seconds", "Time to answer an HTTP request (event streams and upgraded connections left out).", DurationBuckets, "method", "route"),
 		jobRuns:      r.Counter("rangka_job_runs_total", "Queue job runs, by kind and outcome (completed, retryable, discarded, deferred).", "kind", "outcome"),
 		jobDuration:  r.Histogram("rangka_job_duration_seconds", "Time a queue job run took, by kind.", DurationBuckets, "kind"),
-		errors:       r.Counter("rangka_errors_total", "Entries written to the error log, by source (http, flow, job).", "source"),
+		errors:       r.Counter("rangka_errors_total", "Entries written to the error log, by source (http, flow, job, script).", "source"),
 		errorsDrop:   r.Counter("rangka_errors_dropped_total", "Error log entries dropped by the per-process budget."),
+		scriptRuns:   r.Counter("rangka_script_runs_total", "Sandboxed script runs (contract 0108), by trigger (event, async, api, schedule) and outcome (ok, failed, limit).", "trigger", "outcome"),
+		scriptCPU:    r.Histogram("rangka_script_cpu_seconds", "Script time of a sandboxed script run, by trigger.", DurationBuckets, "trigger"),
 	}
 	r.Gauge("rangka_build_info", "The kernel's version; the value is always 1.", []string{"version", "go_version"}, func(context.Context) []Sample {
 		return []Sample{{Labels: []string{version, runtime.Version()}, Value: 1}}
@@ -81,6 +85,15 @@ func (t *Telemetry) ErrorDropped() {
 	if t != nil {
 		t.errorsDrop.Inc()
 	}
+}
+
+// ScriptRun records a sandboxed script run's outcome and script time (contract 0108).
+func (t *Telemetry) ScriptRun(trigger, outcome string, cpu time.Duration) {
+	if t == nil {
+		return
+	}
+	t.scriptRuns.Inc(trigger, outcome)
+	t.scriptCPU.Observe(cpu.Seconds(), trigger)
 }
 
 // JobDone records a job run's outcome and duration.

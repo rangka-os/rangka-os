@@ -4327,6 +4327,70 @@ def test_import_file_too_large(page, ctx):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+UPSERT_IMPORT_NAME = "barang_upsert"
+UPSERT_IMPORT_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/import.json
+name: barang_upsert
+label: {id: Harga barang dari CSV, en: Item prices from CSV}
+model: item
+source: csv
+mode: upsert
+match: item_name
+map:
+  item_name: Nama barang
+  rate: Harga jual
+  tags: {value: Label, match: tag_name}
+"""
+
+
+def test_import_upsert_review(page, ctx):
+    """Contract 0132: an upsert import says how it finds records, previews the changed price of an existing item and a
+    label no record matches; the person maps the label to an existing one, checks again (the same file with `values`),
+    sees one new and one changed record, and commits. Live only (the contract mock knows create imports)."""
+    if mock_feature(page, "imports"):
+        return
+    h = owner_http(ctx)
+    suffix = uuid.uuid4().hex[:6]
+    old, new, tag = "Upsert Uji A " + suffix, "Upsert Uji B " + suffix, "Promo " + suffix
+    st, rec = h.call("POST", "/api/v1/r/item", {"item_name": old, "rate": 10000})
+    assert st == 201, (st, rec)
+    st, tg = h.call("POST", "/api/v1/r/item_tag", {"tag_name": tag})
+    assert st == 201, (st, tg)
+    tmp = tempfile.mkdtemp(prefix="rk-imp-")
+    try:
+        header = ("Nama barang", "Harga jual", "Label")
+        path = os.path.join(tmp, "harga.csv")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(csv_text([[old, "12500", ""], [new, "9900", "Diskon"]], header=header))
+        open_route(page, ctx, "#/import/" + UPSERT_IMPORT_NAME)
+        main_area(page).get_by_role("heading", name="Harga barang dari CSV").wait_for(timeout=10000)
+        main_area(page).get_by_text('Data dicocokkan lewat kolom "Nama barang"', exact=False).wait_for(timeout=5000)
+        pick_and_check(page, path)
+        counts = main_area(page).locator(".ap-imp-counts")
+        counts.wait_for(timeout=5000)
+        assert counts.get_attribute("role") == "status" and counts.inner_text().strip() == "1 diubah", counts.inner_text()
+        main_area(page).get_by_text("Harga jual: Rp 10.000 → Rp 12.500").wait_for(timeout=5000)
+        main_area(page).get_by_role("heading", name="Nilai yang belum dikenali").wait_for(timeout=5000)
+        assert main_area(page).get_by_role("button", name="Impor", exact=True).is_disabled(), "unresolved values block the commit"
+        assert main_area(page).get_by_role("button", name="Periksa ulang", exact=True).is_disabled(), "nothing picked yet"
+        pick_link(page, 'Label "Diskon" (baris 3)', "Promo", tag)
+        page.get_by_role("button", name="Periksa ulang", exact=True).click()
+        counts.filter(has_text="1 baru · 1 diubah").wait_for(timeout=10000)
+        assert main_area(page).get_by_role("heading", name="Nilai yang belum dikenali").count() == 0
+        main_area(page).get_by_text("Label: " + tg["name"]).wait_for(timeout=5000)
+        page.get_by_role("button", name="Impor", exact=True).click()
+        main_area(page).get_by_text("1 data dibuat · 1 data diubah").wait_for(timeout=10000)
+        _, cur = h.call("GET", "/api/v1/r/item/" + urllib.parse.quote(rec["name"]))
+        assert cur["rate"] == 12500, cur
+        made = items_named(ctx, new)
+        assert len(made) == 1 and made[0]["rate"] == 9900, made
+        _, full = h.call("GET", "/api/v1/r/item/" + urllib.parse.quote(made[0]["name"]))
+        assert full.get("tags") == [tg["name"]], full.get("tags")
+        if ctx.args.width <= 400:
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), "no sideways scroll at 400 px"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_workflow_purchase_request(page, ctx):
     """Contract 0107 end to end: ajukan, tolak with a reason, ajukan again, a held setujui decided by the owner, and a
     payment that moves the record to Dibayar through the lunas flow; then the list's Tahap filter."""
@@ -5468,6 +5532,8 @@ def enable_import_def(site):
         f.write(INVOICE_IMPORT_RK)
     with open(os.path.join(site, "imports", OUTLET_IMPORT_NAME + ".rk"), "w") as f:
         f.write(OUTLET_IMPORT_RK)
+    with open(os.path.join(site, "imports", UPSERT_IMPORT_NAME + ".rk"), "w") as f:
+        f.write(UPSERT_IMPORT_RK)
     return True
 
 

@@ -705,6 +705,7 @@
       var fd = new FormData();
       fd.append("file", file);
       if (o && o.outlet) fd.append("outlet", o.outlet);
+      if (o && o.values) fd.append("values", o.values); // contract 0132 §4: the person's mapping of unresolved link values
       return json("POST", "/api/v1/imports/" + enc(name), fd);
     };
     api.importCommit = function (name, id) { return json("POST", "/api/v1/imports/" + enc(name) + "/" + enc(id) + "/commit", {}); };

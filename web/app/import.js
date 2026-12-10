@@ -8,10 +8,15 @@
  *      message with no Impor button. Impor = POST …/<id>/commit; disabled while the request is in flight.
  *   3. "N data dibuat" (records.length from the server's answer), a note that they are drafts, and a link to the list.
  * Step 1 also offers "Unduh template" (Excel, with a Petunjuk sheet) and "Template CSV": GET …/template (0012 §7).
+ * Imports with mode update or upsert (contract 0132 §8): step 1 says how records are found; step 2 shows the counts
+ * (role=status), the changes per record (fields "Label: dari → ke", child rows added, changed or removed; unchanged
+ * records behind a toggle), the link targets the commit creates, and a picker per link value no record matched with
+ * "Periksa ulang", which uploads the same file again with the form value `values`. Step 3 counts created and changed.
  * Nothing is decided here: counts, errors and names all come from the server's answers.
  *
  * Pure helpers (unit-tested in test/import.test.js): importLabel, importList, accept, importError, previewColumns,
- * formatCell, createdText, skippedText.
+ * formatCell, createdText, skippedText, modeIntro, changeSummary, fieldChangeText, lineChangeText, changeTexts,
+ * valuesBody, doneText.
  */
 (function (global) {
   "use strict";
@@ -62,6 +67,8 @@
     if (e.status === 403) return T("Kamu tidak punya akses untuk mengimpor data ini.");
     if (e.code === "import_empty") return T("File ini tidak punya baris data");
     if (e.code === "import_errors") return T("Masih ada baris yang salah. Perbaiki file lalu unggah lagi.");
+    if (e.code === "import_stale") return T("Sebagian data berubah sejak pratinjau. Periksa file lagi untuk melihat perubahan terbaru.");
+    if (e.code === "bad_values") return T("Pilihan nilai tidak valid. Pilih ulang lalu periksa lagi.");
     if (e.status === 409 || e.code === "already_imported") return e.message || T("Sebagian baris sudah diimpor, unggah ulang file");
     if (e.code === "outlet_required") return T("Pilih outlet dulu");
     if (e.code === "unknown_outlet") return e.message || T("Outlet ini tidak dikenal untuk impor ini. Pilih outlet lain.");
@@ -102,6 +109,97 @@
   }
 
   function createdText(entry) { return ((entry && entry.records) || []).length + " data dibuat"; }
+
+  function updates(def) { return !!def && (def.mode === "update" || def.mode === "upsert"); }
+
+  /** Step 1's line for an update or upsert import ("" for a create import). */
+  function modeIntro(def, modelLabel) {
+    if (!updates(def)) return "";
+    var col = def.match_column || def.match || "";
+    var first = def.mode === "update" ? T("Hanya mengubah {data} yang sudah ada, dicari lewat kolom \"{kolom}\".", { data: modelLabel, kolom: col })
+      : T("Data dicocokkan lewat kolom \"{kolom}\": yang sudah ada diubah, yang belum ada dibuat.", { kolom: col });
+    return first + " " + T("Sel yang kosong tidak mengubah isi.");
+  }
+
+  /** "1 baru · 2 diubah · 5 tidak berubah" (parts that are 0 left out). */
+  function changeSummary(entry) {
+    entry = entry || {};
+    var parts = [];
+    if (entry.created > 0) parts.push(T("{n} baru", { n: entry.created }));
+    if (entry.updated > 0) parts.push(T("{n} diubah", { n: entry.updated }));
+    if (entry.unchanged > 0) parts.push(T("{n} tidak berubah", { n: entry.unchanged }));
+    return parts.length ? parts.join(" · ") : T("Tidak ada perubahan");
+  }
+
+  function fieldOf(model, name) { return (((model && model.fields) || []).filter(function (f) { return f.name === name; })[0]) || null; }
+
+  function shown(field, v) {
+    var t = formatCell(field, v);
+    if (Array.isArray(v)) t = v.join(", ");
+    return t === "" ? T("(kosong)") : t;
+  }
+
+  /** One changed field: "Harga: Rp 20.000 → Rp 25.000"; a new value alone for a create ("Harga: Rp 9.000"). */
+  function fieldChangeText(model, fc, isNew) {
+    var f = fieldOf(model, fc.field);
+    var label = L(f && f.label) || fc.field;
+    if (isNew) return label + ": " + shown(f, fc.to);
+    return label + ": " + shown(f, fc.from) + " → " + shown(f, fc.to);
+  }
+
+  /** One child row change: "Baris 3 ditambah (Barang: BRG-0003, Qty: 3)", "Baris 2: Qty 4 → 6", "Baris 4 dihapus". */
+  function lineChangeText(childModel, lc) {
+    var n = T("Baris {n}", { n: lc.index });
+    if (lc.action === "removed") return T("{baris} dihapus", { baris: n });
+    var parts = (lc.fields || []).map(function (fc) {
+      var f = fieldOf(childModel, fc.field);
+      var label = L(f && f.label) || fc.field;
+      return lc.action === "added" ? label + ": " + shown(f, fc.to) : label + " " + shown(f, fc.from) + " → " + shown(f, fc.to);
+    });
+    if (lc.action === "added") return T("{baris} ditambah", { baris: n }) + (parts.length ? " (" + parts.join(", ") + ")" : "");
+    return n + ": " + parts.join(", ");
+  }
+
+  /** All lines of text for one record's change, fields first, then child rows and the rows not listed. */
+  function changeTexts(meta, modelName, change) {
+    var models = (meta && meta.models) || {};
+    var model = models[modelName] || null;
+    var isNew = change.action === "create";
+    var out = (change.fields || []).map(function (fc) { return fieldChangeText(model, fc, isNew); });
+    var tf = ((model && model.fields) || []).filter(function (f) { return f.type === "table"; })[0];
+    var child = tf ? models[tf.of] || null : null;
+    (change.lines || []).forEach(function (lc) { out.push(lineChangeText(child, lc)); });
+    var c = change.lines_count;
+    if (c) {
+      var more = c.added + c.changed + c.removed - (change.lines || []).length;
+      if (more > 0) out.push(T("…dan {n} perubahan baris lain", { n: more }));
+    }
+    if (!out.length && change.action === "unchanged") out.push(T("Tidak berubah"));
+    return out;
+  }
+
+  /** The form value `values` from the person's picks ({field: {value: record}}); empty picks left out, "" for none. */
+  function valuesBody(picks) {
+    var out = {}, any = false;
+    Object.keys(picks || {}).forEach(function (field) {
+      Object.keys(picks[field] || {}).forEach(function (v) {
+        var name = picks[field][v];
+        if (!name) return;
+        (out[field] = out[field] || {})[v] = name;
+        any = true;
+      });
+    });
+    return any ? JSON.stringify(out) : "";
+  }
+
+  /** Step 3: "2 data dibuat · 3 data diubah" for update and upsert imports, else createdText. */
+  function doneText(entry) {
+    if (!entry || (entry.mode !== "update" && entry.mode !== "upsert")) return createdText(entry);
+    var parts = [];
+    if (entry.created > 0) parts.push(T("{n} data dibuat", { n: entry.created }));
+    parts.push(T("{n} data diubah", { n: entry.updated || 0 }));
+    return parts.join(" · ");
+  }
   function skippedText(entry) { return entry && entry.skipped > 0 ? entry.skipped + " baris dilewati (sudah diimpor)" : ""; }
 
   RA.importLabel = importLabel;
@@ -113,6 +211,13 @@
   RA.formatCell = formatCell;
   RA.createdText = createdText;
   RA.skippedText = skippedText;
+  RA.importModeIntro = modeIntro;
+  RA.importChangeSummary = changeSummary;
+  RA.importFieldChangeText = fieldChangeText;
+  RA.importLineChangeText = lineChangeText;
+  RA.importChangeTexts = changeTexts;
+  RA.importValuesBody = valuesBody;
+  RA.importDoneText = doneText;
 
   /* ================================================================ browser only from here */
   var React = global.React, R = global.Rangka;
@@ -145,6 +250,7 @@
     var modelLabel = L(model && model.label) || def.model || "data";
     var submittable = !!(model && model.is_submittable);
     var perOutlet = def.per === "outlet";
+    var upd = updates(def);
 
     var fs = useState(null), file = fs[0], setFile = fs[1];
     var os = useState(""), outlet = os[0], setOutlet = os[1];
@@ -153,6 +259,8 @@
     var ms = useState(null), msg = ms[0], setMsg = ms[1];
     var bs = useState(null), busy = bs[0], setBusy = bs[1];
     var ds = useState(false), done = ds[0], setDone = ds[1];
+    var ps = useState({}), picks = ps[0], setPicks = ps[1];
+    var ss = useState(false), showSame = ss[0], setShowSame = ss[1];
     var input = useRef(null);
     var busyRef = useRef(null);
 
@@ -181,19 +289,20 @@
     function pick(files) {
       var f = files && files[0];
       setMsg(null);
+      setPicks({}); // a mapping belongs to the file it was made for
       if (!f) { setFile(null); return; }
       var bad = checkFile(f);
       if (bad) { setFile(null); setMsg({ title: bad, body: f.name }); return; }
       setFile(f);
     }
 
-    function upload() {
+    function upload(kind) {
       if (busyRef.current) return;
       var bad = checkFile(file);
       if (bad) { setMsg({ title: bad }); return; }
       if (perOutlet && !outlet) { setMsg({ title: T("Pilih outlet dulu") }); return; }
-      if (!begin("upload")) return;
-      ctx.api.importUpload(name, file, { outlet: perOutlet ? outlet : undefined }).then(function (e) {
+      if (!begin(kind || "upload")) return;
+      ctx.api.importUpload(name, file, { outlet: perOutlet ? outlet : undefined, values: valuesBody(picks) || undefined }).then(function (e) {
         end();
         setEntry(e || {});
       }, function (e) {
@@ -210,7 +319,7 @@
         end();
         setEntry(e || entry);
         setDone(true);
-        ctx.toast("ok", createdText(e), submittable ? T("Data dibuat sebagai draf") : undefined);
+        ctx.toast("ok", doneText(e), submittable && !upd ? T("Data dibuat sebagai draf") : undefined);
       }, function (e) {
         end();
         if (e && e.status === 401) return;
@@ -239,13 +348,14 @@
 
     function again() {
       if (busyRef.current) return;
-      setEntry(null); setDone(false); setFile(null); setMsg(null);
+      setEntry(null); setDone(false); setFile(null); setMsg(null); setPicks({}); setShowSame(false);
       if (input.current) input.current.value = "";
     }
 
     var head = h(R.PageHeader, { title: importLabel(def, name),
       breadcrumbs: def.model ? [{ label: modelLabel, onClick: function () { ctx.navigate("#/r/" + def.model); } }] : undefined });
-    var intro = h("p", { className: "ap-muted ap-imp-intro" }, "Impor " + modelLabel.toLowerCase() + " dari file " + (def.source === "xlsx" ? T("Excel") : "CSV") + ".");
+    var intro = h("p", { className: "ap-muted ap-imp-intro" }, "Impor " + modelLabel.toLowerCase() + " dari file " + (def.source === "xlsx" ? T("Excel") : "CSV") + ".",
+      upd ? h("span", { className: "ap-imp-mode" }, " " + modeIntro(def, modelLabel.toLowerCase())) : null);
     var steps = h(R.Steps, { label: T("Langkah impor"), current: step, items: [{ title: T("Pilih file") }, { title: T("Periksa") }, { title: T("Selesai") }] });
 
     var alert = msg ? h(R.Alert, { tone: "bad", title: msg.title, onClose: function () { setMsg(null); } }, msg.body) : null;
@@ -268,7 +378,7 @@
             h(R.Button, { icon: "download", disabled: !!busy, loading: busy === "template:xlsx", onClick: function () { template("xlsx"); } }, T("Unduh template")),
             h(R.Button, { variant: "quiet", disabled: !!busy, loading: busy === "template:csv", onClick: function () { template("csv"); } }, T("Template CSV")))),
         h("div", { className: "ap-imp-acts" },
-          h(R.Button, { variant: "primary", disabled: !file || !!busy || (perOutlet && !outlet), loading: busy === "upload", onClick: upload }, T("Periksa file"))));
+          h(R.Button, { variant: "primary", disabled: !file || !!busy || (perOutlet && !outlet), loading: busy === "upload", onClick: function () { upload(); } }, T("Periksa file"))));
     } else if (step === 1) {
       var errs = entry.errors || [], preview = (entry.preview || []).slice(0, PREVIEW_ROWS);
       var cols = previewColumns(model, preview).map(function (c) {
@@ -276,15 +386,30 @@
           cell: function (r) { return formatCell(c.field, r[c.key]); } };
       });
       var dup = !!entry.duplicate;
-      var blocked = errs.length > 0 || dup || !(entry.rows > 0);
+      var nothing = upd && !((entry.created || 0) + (entry.updated || 0));
+      var blocked = errs.length > 0 || dup || !(entry.rows > 0) || nothing;
       var skipped = skippedText(entry);
+      var changes = (entry.changes || []).filter(function (c) { return showSame || c.action !== "unchanged"; });
+      var creates = entry.creates || [], unresolved = entry.unresolved || [];
+      var picked = valuesBody(picks) !== "";
+      var models = ctx.meta.models || {};
+      var pathField = function (path) {
+        var parts = String(path).split(".");
+        if (parts.length === 1) return fieldOf(model, parts[0]);
+        var tf = fieldOf(model, parts[0]);
+        return fieldOf(tf ? models[tf.of] : null, parts[1]);
+      };
+      var targetLabel = function (m) { return L((models[m] || {}).label) || m; };
+      var rowsText = function (rows) { return (rows || []).length === 1 ? T("baris {n}", { n: rows[0] }) : T("baris {n}", { n: (rows || []).join(", ") }); };
       body = h(React.Fragment, null,
         alert,
         dup ? h(R.Alert, { tone: "warn", title: entry.message || T("File ini sudah diimpor") }, T("Tidak ada data baru yang bisa dibuat dari file ini.")) : null,
         h(Section, { title: T("Ringkasan") },
           h("p", { className: "ap-imp-sum" }, h("b", null, (entry.rows || 0) + " baris dibaca"), entry.file_name ? " dari " + entry.file_name : ""),
           skipped ? h("p", { className: "ap-muted" }, skipped) : null,
-          !errs.length && !dup && entry.rows > 0 ? h("p", { className: "ap-muted" }, submittable ? T("Tidak ada kesalahan. Data dibuat sebagai draf setelah kamu menekan Impor.") : T("Tidak ada kesalahan. Data dibuat setelah kamu menekan Impor.")) : null,
+          upd && entry.rows > 0 && !dup ? h("p", { className: "ap-imp-counts", role: "status" }, changeSummary(entry)) : null,
+          upd && !errs.length && !dup && entry.rows > 0 ? h("p", { className: "ap-muted" }, nothing ? T("Tidak ada data yang berubah.") : T("Tidak ada kesalahan. Perubahan disimpan setelah kamu menekan Impor.")) : null,
+          !upd && !errs.length && !dup && entry.rows > 0 ? h("p", { className: "ap-muted" }, submittable ? T("Tidak ada kesalahan. Data dibuat sebagai draf setelah kamu menekan Impor.") : T("Tidak ada kesalahan. Data dibuat setelah kamu menekan Impor.")) : null,
           entry.rows === 0 ? h("p", { className: "ap-muted" }, T("File ini tidak punya baris data.")) : null),
         errs.length ? h(Section, { title: errs.length + " baris bermasalah" },
           h("p", { className: "ap-muted" }, T("Perbaiki file lalu unggah lagi. Impor baru bisa dilakukan kalau semua baris benar.")),
@@ -292,15 +417,51 @@
             { key: "row", label: T("Baris"), num: true, cell: function (r) { return r.row; } },
             { key: "column", label: T("Kolom"), cell: function (r) { return r.column || "-"; } },
             { key: "message", label: T("Pesan"), cell: function (r) { return r.message; } }] })) : null,
-        preview.length ? h(Section, { title: "Pratinjau (" + preview.length + (entry.rows > preview.length ? " dari " + entry.rows : "") + " baris pertama)" },
+        unresolved.length ? h(Section, { title: T("Nilai yang belum dikenali") },
+          h("p", { className: "ap-muted" }, T("Pilih data yang dimaksud untuk tiap nilai, lalu periksa ulang. Atau perbaiki file lalu unggah lagi.")),
+          h("div", { className: "ap-imp-unres" }, unresolved.map(function (u, i) {
+            var f = pathField(u.field) || {};
+            var cur = (picks[u.field] || {})[u.value] || "";
+            var fname = "ap_imp_unres_" + i;
+            var fd = { name: fname, type: "link", to: u.model, label: { id: T("{kolom} \"{nilai}\" ({baris})", { kolom: u.column || L(f.label) || u.field, nilai: u.value, baris: rowsText(u.rows) }) } };
+            var rec = {}; rec[fname] = cur;
+            return h("div", { key: u.field + "\u001f" + u.value, className: "ap-imp-unres-row" },
+              RA.FieldEditor ? h(RA.FieldEditor, { ctx: ctx, model: def.model, field: fd, rec: rec,
+                hint: T("Pilih {model} yang sudah ada", { model: targetLabel(u.model).toLowerCase() }),
+                onChange: function (_, v) {
+                  setPicks(function (old) { var n = Object.assign({}, old); n[u.field] = Object.assign({}, n[u.field] || {}); n[u.field][u.value] = v || ""; return n; });
+                } }) : null);
+          })),
+          h("div", { className: "ap-imp-acts" },
+            h(R.Button, { icon: "refresh", disabled: !picked || !!busy, loading: busy === "recheck", onClick: function () { upload("recheck"); } }, T("Periksa ulang")))) : null,
+        upd && creates.length ? h(Section, { title: T("Akan dibuat") },
+          h("ul", { className: "ap-imp-list" }, creates.map(function (c, i) {
+            return h("li", { key: i }, targetLabel(c.model) + ": " + c.value + " (" + rowsText(c.rows) + ")");
+          }))) : null,
+        upd && (entry.changes || []).length ? h(Section, { title: T("Perubahan") },
+          entry.unchanged > 0 ? h("label", { className: "ap-imp-same" },
+            h("input", { type: "checkbox", checked: showSame, onChange: function (e) { setShowSame(e.target.checked); } }),
+            " " + T("Tampilkan yang tidak berubah")) : null,
+          h("ul", { className: "ap-imp-chg", "aria-label": T("Perubahan per data") }, changes.map(function (c, i) {
+            var who = c.action === "create" ? T("Baru") : (c.name || "");
+            var key = c.match != null && c.match !== "" ? String(c.match) : "";
+            return h("li", { key: i, className: "ap-imp-chg-item" + (c.action === "unchanged" ? " is-same" : "") },
+              h("div", { className: "ap-imp-chg-head" },
+                h("span", { className: "ap-muted" }, T("Baris {n}", { n: c.row })),
+                h("b", null, key ? key + (who ? " · " + who : "") : who)),
+              h("ul", { className: "ap-imp-chg-lines" }, changeTexts(ctx.meta, def.model, c).map(function (tx, j) { return h("li", { key: j }, tx); })));
+          })),
+          (entry.created || 0) + (entry.updated || 0) + (entry.unchanged || 0) > (entry.changes || []).length ?
+            h("p", { className: "ap-muted" }, T("Hanya 200 data pertama yang ditampilkan.")) : null) : null,
+        !upd && preview.length ? h(Section, { title: "Pratinjau (" + preview.length + (entry.rows > preview.length ? " dari " + entry.rows : "") + " baris pertama)" },
           h(Table, { label: T("Pratinjau impor"), rows: preview, columns: cols })) : null,
         h("div", { className: "ap-imp-acts" },
           h(R.Button, { variant: "quiet", disabled: !!busy, onClick: again }, T("Pilih file lain")),
           dup ? null : h(R.Button, { variant: "primary", icon: "check", disabled: blocked || !!busy, loading: busy === "commit", onClick: commit }, T("Impor"))));
     } else {
       body = h(Section, { title: T("Selesai") },
-        h("p", { className: "ap-imp-sum" }, h("b", null, createdText(entry))),
-        submittable ? h("p", { className: "ap-muted" }, T("Data dibuat sebagai draf. Periksa lalu ajukan dari daftar.")) : null,
+        h("p", { className: "ap-imp-sum" }, h("b", null, doneText(entry))),
+        submittable && !upd ? h("p", { className: "ap-muted" }, T("Data dibuat sebagai draf. Periksa lalu ajukan dari daftar.")) : null,
         h("div", { className: "ap-imp-acts" },
           h(R.Button, { variant: "quiet", onClick: again }, T("Impor file lain")),
           h("a", { className: "ap-imp-link", href: "#/r/" + def.model }, "Buka daftar " + modelLabel)));

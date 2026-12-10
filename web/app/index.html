@@ -122,6 +122,18 @@
   .ap-imp-tw { overflow-x: auto; max-width: 100%; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
   .ap-imp-link { color: var(--link); }
   .ap-imp .rk-field { max-width: 360px; margin-bottom: 12px; }
+  /* contract 0132: an update or upsert import's review */
+  .ap-imp-counts { margin: 0 0 4px; font-weight: 600; }
+  .ap-imp-list, .ap-imp-chg, .ap-imp-chg-lines { list-style: none; margin: 0; padding: 0; }
+  .ap-imp-list li { padding: 4px 0; overflow-wrap: anywhere; }
+  .ap-imp-chg { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+  .ap-imp-chg-item { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); min-width: 0; }
+  .ap-imp-chg-item.is-same { background: var(--soft); }
+  .ap-imp-chg-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-bottom: 4px; overflow-wrap: anywhere; }
+  .ap-imp-chg-lines li { padding: 2px 0; overflow-wrap: anywhere; }
+  .ap-imp-same { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer; }
+  .ap-imp-same input { width: 18px; height: 18px; }
+  .ap-imp-unres { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
   .ap-att { margin-top: 16px; }
   .ap-att-zone { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px; margin-bottom: 12px; border: 1px dashed var(--border); border-radius: var(--r-lg); background: var(--soft); }
   .ap-att-zone.on { background: var(--selected); border-color: var(--selected-ink); }

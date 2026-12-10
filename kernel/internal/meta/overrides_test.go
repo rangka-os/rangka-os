@@ -140,19 +140,45 @@ func TestFieldOverridesBroken(t *testing.T) {
 		"override_conflict overrides/note/label", "unknown_field overrides/note/default", "override_key overrides/total/default",
 		"heading_key overrides/h_top/required", "password_key overrides/pin/default", "password_key overrides/pin/in_list",
 		"on_delete_required overrides/customer/required", "field_locked overrides/cur/default", "field_locked overrides/rate/default",
-		"field_locked overrides/price_idr/read_only"} {
+		"field_locked overrides/price_idr/read_only",
+		// contract 0128 x 0126
+		"personal_type overrides/visits/personal", "personal_required overrides/phone_no/personal",
+		"personal_required overrides/mobile/required", "schema overrides/nick/personal"} {
 		if !got[want] {
 			t.Errorf("broken-site/custom/field_overrides.rk raises no %s", want)
 		}
 	}
-	for _, clean := range []string{"overrides/code/label", "overrides/code/in_list", "overrides/h_top/label", "overrides/price_idr/label", "overrides/title/required", "overrides/title/help"} {
+	for _, clean := range []string{"overrides/code/label", "overrides/code/in_list", "overrides/h_top/label", "overrides/price_idr/label", "overrides/title/required", "overrides/title/help",
+		"overrides/email_addr/personal", "overrides/email_addr/required"} {
 		for k := range got {
 			if strings.HasSuffix(k, " "+clean) {
 				t.Errorf("%s is refused: %s", clean, k)
 			}
 		}
 	}
-	if len(got) != 16 {
-		t.Errorf("got %d problems, want 16: %v", len(got), got)
+	if len(got) != 20 {
+		t.Errorf("got %d problems, want 20: %v", len(got), got)
+	}
+}
+
+// Contract 0128 x 0126: an overlay may mark a field personal, never unmark one, and only on a type an erasure clears.
+func TestOverridePersonalOnlyTurnsOn(t *testing.T) {
+	fields := []any{
+		map[string]any{"name": "phone", "type": "phone"},
+		map[string]any{"name": "nick", "type": "data", "personal": true},
+		map[string]any{"name": "visits", "type": "int"},
+	}
+	applyOverrides(fields, map[string]any{
+		"phone":  map[string]any{"personal": true},
+		"nick":   map[string]any{"personal": false},
+		"visits": map[string]any{"personal": true},
+	}, nil)
+	got := map[string]any{}
+	for _, f := range fields {
+		fm := f.(map[string]any)
+		got[fm["name"].(string)] = fm["personal"]
+	}
+	if got["phone"] != true || got["nick"] != true || got["visits"] != nil {
+		t.Fatalf("personal after the overrides: %v", got)
 	}
 }

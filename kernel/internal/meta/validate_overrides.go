@@ -6,7 +6,7 @@ import "fmt"
 // messages as check_overrides in rangka_validate.py.
 
 // OverrideKeys are the field properties an overlay's overrides may set (contract 0126 §1).
-var OverrideKeys = map[string]bool{"required": true, "hidden": true, "read_only": true, "default": true, "label": true, "help": true, "in_list": true}
+var OverrideKeys = map[string]bool{"required": true, "hidden": true, "read_only": true, "default": true, "label": true, "help": true, "in_list": true, "personal": true}
 
 // overrideTightens are the boolean overrides whose true is the stricter value: on a locked field they may not be false
 // where the app's field is true (contract 0126 §3).
@@ -88,6 +88,14 @@ func overlayOverrides(add func(level, path, where, code, msg string), p, mn stri
 				add("error", p, at+"/"+k, "heading_key", fmt.Sprintf(`a heading takes only label, help and hidden in an override; "%s" has no meaning on it (contract 0126)`, k))
 			case typ == "password" && (k == "default" || k == "in_list"):
 				add("error", p, at+"/"+k, "password_key", fmt.Sprintf("a password field holds a hash nobody reads back, so it cannot take %s (contract 0111)", k))
+			case k == "personal" && x != true:
+				// the schema allows only true; a site loaded despite it still never drops personal (contract 0128 x 0126)
+			case k == "personal" && !PersonalTypes[typ]:
+				add("error", p, at+"/"+k, "personal_type", fmt.Sprintf("personal on a %s field: mark the fields that hold the person's own data (data, text, phone, email, a file, ...); a table's rows are marked on the child model's fields (contract 0128)", typ))
+			case k == "personal" && overriddenRequired(f, c) && !PersonalRequiredTypes[typ]:
+				add("error", p, at+"/"+k, "personal_required", fmt.Sprintf("a required personal field must be data, text, email, markdown or richtext: an erasure replaces its value with a marker; this one is %s (contract 0128)", typ))
+			case k == "required" && x == true && (f["personal"] == true || c["personal"] == true) && PersonalTypes[typ] && !PersonalRequiredTypes[typ]:
+				add("error", p, at+"/"+k, "personal_required", fmt.Sprintf("a required personal field must be data, text, email, markdown or richtext: an erasure replaces its value with a marker; this one is %s (contract 0128)", typ))
 			case k == "default" && f["compute"] != nil:
 				add("error", p, at+"/"+k, "override_key", fmt.Sprintf("%s is computed: its value comes from its formula, so it takes no default (contract 0126)", fn))
 			case lock != "" && OverrideLoosens(k, x, f):
@@ -105,4 +113,12 @@ func overlayOverrides(add func(level, path, where, code, msg string), p, mn stri
 			}
 		}
 	}
+}
+
+// overriddenRequired reports whether field f is required once the overrides c apply.
+func overriddenRequired(f, c map[string]any) bool {
+	if r, ok := c["required"].(bool); ok {
+		return r
+	}
+	return f["required"] == true
 }

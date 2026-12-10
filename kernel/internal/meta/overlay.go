@@ -201,6 +201,12 @@ func applyOverrides(fields []any, overrides, labels map[string]any) map[string]a
 			switch {
 			case !OverrideKeys[k]:
 			case k == "default" && fm["compute"] != nil:
+			case k == "personal":
+				// an overlay may mark a field personal, never unmark one (contract 0128 x 0126), and only where an
+				// erasure can clear it
+				if x == true && PersonalTypes[pyStr(fm["type"])] {
+					fm["personal"] = true
+				}
 			case locked && OverrideLoosens(k, x, fm):
 			case k == "label":
 				if _, both := labels[fn]; !both {

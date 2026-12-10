@@ -5844,7 +5844,7 @@ def check_overlays(rep, V, apps, allmodels, overlays):
 
 
 # ---- contract 0126: an overlay's overrides of the app's field properties (validate_overrides.go)
-OVERRIDE_KEYS = {"required", "hidden", "read_only", "default", "label", "help", "in_list"}
+OVERRIDE_KEYS = {"required", "hidden", "read_only", "default", "label", "help", "in_list", "personal"}
 OVERRIDE_TIGHTENS = {"required", "hidden", "read_only"}  # true is the stricter value
 HEADING_OVERRIDE_KEYS = {"label", "help", "hidden"}
 
@@ -5901,6 +5901,14 @@ def check_overrides(rep, p, mn, o, merged, exprs):
                 rep.add("error", p, f"{at}/{k}", "heading_key", f'a heading takes only label, help and hidden in an override; "{k}" has no meaning on it (contract 0126)')
             elif typ == "password" and k in ("default", "in_list"):
                 rep.add("error", p, f"{at}/{k}", "password_key", f"a password field holds a hash nobody reads back, so it cannot take {k} (contract 0111)")
+            elif k == "personal" and x is not True:
+                pass  # the schema allows only true; a site loaded despite it still never drops personal (contract 0128 x 0126)
+            elif k == "personal" and typ not in PERSONAL_TYPES:
+                rep.add("error", p, f"{at}/{k}", "personal_type", f"personal on a {typ} field: mark the fields that hold the person's own data (data, text, phone, email, a file, ...); a table's rows are marked on the child model's fields (contract 0128)")
+            elif k == "personal" and overridden_required(f, c) and typ not in PERSONAL_REQUIRED_TYPES:
+                rep.add("error", p, f"{at}/{k}", "personal_required", f"a required personal field must be data, text, email, markdown or richtext: an erasure replaces its value with a marker; this one is {typ} (contract 0128)")
+            elif k == "required" and x is True and (f.get("personal") is True or c.get("personal") is True) and typ in PERSONAL_TYPES and typ not in PERSONAL_REQUIRED_TYPES:
+                rep.add("error", p, f"{at}/{k}", "personal_required", f"a required personal field must be data, text, email, markdown or richtext: an erasure replaces its value with a marker; this one is {typ} (contract 0128)")
             elif k == "default" and f.get("compute") is not None:
                 rep.add("error", p, f"{at}/{k}", "override_key", f"{fn} is computed: its value comes from its formula, so it takes no default (contract 0126)")
             elif lock and override_loosens(k, x, f):
@@ -5912,6 +5920,14 @@ def check_overrides(rep, p, mn, o, merged, exprs):
                 rep.add("error", p, f"{at}/{k}", "on_delete_required", f"{fn} empties itself when the linked record is deleted (on_delete: set_null), so it cannot be required (contract 0106)")
             elif k == "default":
                 exprs(f"{at}/{k}", x)
+
+
+def overridden_required(f, c):
+    """Whether field f is required once the overrides c apply (validate_overrides.go overriddenRequired)."""
+    r = c.get("required")
+    if isinstance(r, bool):
+        return r
+    return f.get("required") is True
 
 
 def check_overlay_options_views(rep, p, mn, o, m, merged, known):

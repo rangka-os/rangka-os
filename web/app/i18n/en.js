@@ -95,6 +95,7 @@
     "Area tanda tangan": "Signature area",
     "Asisten": "Assistant",
     "Atau ketik kode": "Or type the code",
+    "Atur kolom": "Field settings",
     "Atur notifikasi": "Notification settings",
     "Atur tim di Rangka Cloud.": "Manage the team in Rangka Cloud.",
     "Aturan": "Rules",

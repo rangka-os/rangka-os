@@ -15,3 +15,8 @@ fields:
   - {name: cur, type: data, label: {id: Mata uang}}
   - {name: rate, type: float, label: {id: Kurs}}
   - {name: price, type: money, label: {id: Harga}, currency_field: cur}
+  - {name: visits, type: int, label: {id: Kunjungan}}
+  - {name: phone_no, type: phone, label: {id: Telepon}, required: true}
+  - {name: mobile, type: phone, label: {id: HP}, personal: true}
+  - {name: email_addr, type: email, label: {id: Surel}}
+  - {name: nick, type: data, label: {id: Panggilan}, personal: true}

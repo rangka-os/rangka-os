@@ -43,6 +43,7 @@ same meaning:
 | `label` | label | the company's word for the field |
 | `help` | label | the note under the field in the form |
 | `in_list` | boolean | a list column when the list names no columns, and exported |
+| `personal` | `true` only | the field holds the person's own data (0128): a personal data request copies, corrects and erases it. An overlay may turn it on, never off (`personal: false` is a schema error, and the merge never drops an app's `personal: true`), as it may turn `sensitive` on a model on and never off (0123) |
 
 A name may be a field of the app model or one of the overlay's own `x_` fields (as for `checks`). Who may write or see
 a field (`read_only_for`, `hidden_for`), its type, links, computes and every other key stay the app's: an overlay
@@ -94,6 +95,8 @@ Both validators, on `custom/<model>.rk`, with the same messages:
 | `heading_key` | an override of a `heading` other than `label`, `help` or `hidden` (0111 §4) |
 | `password_key` | `default` or `in_list` on a `password` field (0111 §2) |
 | `on_delete_required` | `required: true` on a link with `on_delete: set_null` (0106) |
+| `personal_type` | `personal: true` on a type an erasure cannot clear (0128 §1) |
+| `personal_required` | a field personal and required once the overrides apply whose type takes no erasure marker (0128 §1), whether the override adds `personal` or `required` |
 
 A `default` gets the expression checks (`unknown_field`, `cel_syntax`, …) against the merged model. The schema refuses
 any other key (`overrides.<field>` has `additionalProperties: false`).
@@ -139,7 +142,21 @@ A locked field is marked "(terkunci)" in the list and shows "Kolom ini dikunci a
 are disabled with the reason, and Nilai awal is not offered. The dialog works from phone to desktop and by keyboard and
 screen reader (native select, labelled checkboxes in a fieldset with a legend).
 
-## Decisions made for this contract
+### Beside waves 1-5 and 0132
+
+- **Imports (0132).** Imports save through the same path as the form, so an override's `required`, `read_only` and
+  `default` apply to them: a row without a required value is a row error, a read-only column is not written (create or
+  update), a new record gets the company's default, and the template marks the required column.
+- **Dashboards and pivots (0122, 0120).** They read the merged model: an overridden label is the word a widget's empty
+  link group uses (`Tanpa <label>`), and the axis headers the app shows.
+- **Language (0125).** An override's `label` and `help` are labels like the app's: their `en:`, else the translation
+  files' text for their `id`, and `GET /translations/missing` lists an untranslated one under `custom/<model>.rk`.
+- **Risk.** `personal` counts like `required` (medium; high on a locked, role-limited or submittable field).
+
+| `on_delete_required` | `required: true` on a link with `on_delete: set_null` (0106) |
+| `personal_type` | `personal: true` on a type an erasure cannot clear (0128 §1) |
+| `personal_required` | a field personal and required once the overrides apply whose type takes no erasure marker (0128 §1), whether the override adds `personal` or `required` |
+
 
 - **The key is `overrides`, not `fields.<name>`.** An overlay's `fields` is already the list of its own `x_` fields;
   making it a map as well would give one key two shapes. `overrides` sits beside `labels`, `checks` and `options`, which

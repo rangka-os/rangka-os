@@ -517,7 +517,7 @@
     [/^changes menu labels of (.+)$/, "Mengganti nama grup menu di $1"],
     [/^changes (.+)$/, "Mengubah $1"]
   ];
-  var OVERRIDE_WORDS = { required: "wajib diisi", hidden: "disembunyikan", read_only: "hanya dibaca", "default": "nilai awal", label: "nama", help: "keterangan", in_list: "tampil di daftar" };
+  var OVERRIDE_WORDS = { required: "wajib diisi", hidden: "disembunyikan", read_only: "hanya dibaca", "default": "nilai awal", label: "nama", help: "keterangan", in_list: "tampil di daftar", personal: "data pribadi" };
   function overrideWords(keys) {
     return String(keys).split(/,\s*/).map(function (k) { return OVERRIDE_WORDS[k] || k; }).join(", ");
   }

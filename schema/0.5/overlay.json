@@ -72,6 +72,10 @@
           "in_list": {
             "type": "boolean",
             "description": "Shown as a list column when the list names no columns, and exported"
+          },
+          "personal": {
+            "const": true,
+            "description": "The field holds the person's own data (contract 0128): a personal data request copies, corrects and erases it. An overlay can only turn it on, never off, and only on a type an erasure can clear (personal_type, personal_required)"
           }
         }
       }

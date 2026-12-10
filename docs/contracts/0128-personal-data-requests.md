@@ -53,6 +53,9 @@ particular case is a question for a lawyer, and the web app says so.
 - A personal field may not be a token of the model's naming pattern (or of a `config.numbering` override): the
   existing **`naming_field`** check says "field "x" is personal; a document name keeps it after an erasure". A name
   is how other records link the record, so it never changes.
+- A company overlay may mark an app's field personal with `overrides.<field>.personal: true` (0126), with the same
+  `personal_type` and `personal_required` checks; it can never unmark one (`personal: false` is a schema error and the
+  merge keeps the app's `true`), as `sensitive` (0123) only turns on.
 - **Subject models.** A document model (not a child) with a personal field of its own or in its child rows can be the
   subject of a request. **Linked records** of a subject are the records of every other installed document model that
   link it (`LinkRefs`, 0106: a link field, a multilink, or a link field of a child row), one level deep, whatever their

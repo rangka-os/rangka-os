@@ -50,7 +50,7 @@ func assessOverrides(a *Assessment, p string, old, nw, target map[string]any, su
 		}
 		var keys []string
 		display := true
-		for _, k := range []string{"default", "help", "hidden", "in_list", "label", "read_only", "required"} {
+		for _, k := range []string{"default", "help", "hidden", "in_list", "label", "personal", "read_only", "required"} {
 			if !reflect.DeepEqual(normalize(was[k]), normalize(now[k])) {
 				keys = append(keys, k)
 				display = display && overrideDisplayKeys[k]

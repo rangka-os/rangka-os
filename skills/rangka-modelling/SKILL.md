@@ -30,7 +30,7 @@ Search `rangka_meta` for the owner's noun in labels (`Pelanggan`, `Barang`, `Kar
 | --- | --- | --- | --- |
 | An installed model already has the field | Point the owner to it. Change nothing. A different word? Relabel with overlay `labels` | `custom/<model>.rk` | low (labels) |
 | An installed model is right but lacks a few facts | **Overlay field** (`x_` name) on that model | `custom/<model>.rk` | medium; high for money/stock fields |
-| An app field should be required, hidden, read-only, have a starting value, or read differently | Overlay `overrides.<field>` (contract 0126); never fork the app for it | `custom/<model>.rk` | low (label, help, in_list); medium; high on money/stock, role-limited or submittable fields |
+| An app field should be required, hidden, read-only, have a starting value, read differently, or count as personal data | Overlay `overrides.<field>` (contract 0126; `personal: true` only turns on); never fork the app for it | `custom/<model>.rk` | low (label, help, in_list); medium; high on money/stock, role-limited or submittable fields |
 | An available catalogue app or module covers it | Compose it (`rangka-compose`); do not rebuild it | `config.rk` | medium |
 | The app exists but is `not_in_plan` | Say so; never rebuild it as a company model to get around the plan | none | — |
 | Something new the catalogue does not cover, with its own life (own list, own number, own dates) | **Company model** `models/x_<name>.rk` linking to the core models | `models/x_<name>.rk` | medium; high when submittable, append-only, moving stock or with money fields |

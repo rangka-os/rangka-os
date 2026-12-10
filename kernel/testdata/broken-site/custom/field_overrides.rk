@@ -16,3 +16,9 @@ overrides:
   rate: {default: "1"}
   price_idr: {read_only: false, label: {id: Harga rupiah}}
   title: {required: false, help: {id: Boleh kosong}}
+  # contract 0128 x 0126: personal may be turned on (email_addr), never off (nick), and only where an erasure clears it
+  visits: {personal: true}
+  phone_no: {personal: true}
+  mobile: {required: true}
+  email_addr: {personal: true, required: true}
+  nick: {personal: false}

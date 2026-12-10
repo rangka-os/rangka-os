@@ -233,6 +233,7 @@ owner sentences, notices, mappings, webhooks, module composition) reads `on_fail
   vendor bodies, API key scrubbed from jobs and audit), a refused rates call with `on_fail`, a refused booking without
   it (502, `flow.call_failed`, error log, shipment untouched), an answer above 64 KB, a value that does not fit its
   field (422 `flow_failed`), a slow vendor (202 `waiting_call`, finished in the background), the Flip batch loop with
-  one refused line, the "Cek rekening" button and a run by hand, a member without write (403), and a call handler run
-  twice resuming once.
+  one refused line, the "Cek rekening" button and a run by hand, a member without write (403), a call handler run
+  twice resuming once, each part of a run losing a race once (0025: the vendor asked once, the run resumed once), and
+  a run under `serve --today` (jobs due on the database's clock, the resumed part writing the business date).
 - `kernel/internal/jobs/runnow_test.go` (`Queue.RunNow`), `kernel/internal/engine/flowcalls_test.go`.

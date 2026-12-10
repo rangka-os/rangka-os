@@ -8,5 +8,5 @@ steps:
     answer: inq
   - {find: payout_line, where: name == event.name, as: l}
   - update: l
-    set: {bank_holder: inq.account_holder, inquiry_status: inq.status, payable: inq.payable}
+    set: {bank_holder: inq.account_holder, inquiry_status: inq.status, payable: inq.payable, checked_on: today()}
   - return: "'Nama di bank: ' + inq.account_holder"

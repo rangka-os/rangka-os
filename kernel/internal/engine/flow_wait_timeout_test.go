@@ -34,7 +34,9 @@ func (q *timedQueue) last(t *testing.T) timedJob {
 
 // A wait: {until, timeout} step re-checks its condition every minute until it holds or the deadline set when the
 // wait started passes; then the run ends (flow.timed_out, idempotency key released) and the steps after the wait
-// never run. Without timeout the wait has no end.
+// never run. Without timeout the wait has no end. The business clock (Engine.Now, here November as under serve
+// --today) sets the deadline; each re-check is due on the queue's clock (queueNow, here December), the time left
+// added to it.
 func TestFlowWaitUntilTimeout(t *testing.T) {
 	files := map[string]string{}
 	for k, v := range memoFiles {
@@ -61,6 +63,10 @@ steps:
 	t0 := time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC)
 	clock := t0
 	e.Now = func() time.Time { return clock }
+	q0 := time.Date(2026, 12, 11, 2, 0, 0, 0, time.UTC) // the database's clock
+	qclock := func() time.Time { return q0.Add(clock.Sub(t0)) }
+	defer func(f func() time.Time) { queueNow = f }(queueNow)
+	queueNow = qclock
 	ctx := context.Background()
 	ev := func(ref string, ready bool) map[string]any { return map[string]any{"ref": ref, "ready": ready} }
 	start := func(flow, ref string) *FlowResult {
@@ -100,7 +106,7 @@ steps:
 	if got := WaitDeadline(j.args); !got.Equal(deadline) {
 		t.Fatalf("deadline %v, want %v (args %v)", got, deadline, j.args)
 	}
-	if !j.runAt.Equal(t0.Add(time.Minute)) {
+	if !j.runAt.Equal(q0.Add(time.Minute)) {
 		t.Fatalf("first re-check at %v", j.runAt)
 	}
 	clock = t0.Add(time.Minute)
@@ -124,8 +130,8 @@ steps:
 	clock = t0.Add(2*time.Minute + 30*time.Second)
 	resume("memo_when_ready", j, false)
 	j = q.last(t)
-	if !j.runAt.Equal(deadline) {
-		t.Fatalf("last re-check at %v, want the deadline %v", j.runAt, deadline)
+	if want := q0.Add(deadline.Sub(t0)); !j.runAt.Equal(want) {
+		t.Fatalf("last re-check at %v, want the deadline on the queue's clock %v", j.runAt, want)
 	}
 	clock = deadline
 	jobs := len(q.jobs)
@@ -156,7 +162,7 @@ steps:
 		t.Fatalf("wait without timeout has a deadline: %v", j.args)
 	}
 	clock = t0.Add(30 * 24 * time.Hour)
-	if out := resume("memo_ready_forever", j, false); out.TimedOut || out.WaitingJob == 0 || !q.last(t).runAt.Equal(clock.Add(time.Minute)) {
+	if out := resume("memo_ready_forever", j, false); out.TimedOut || out.WaitingJob == 0 || !q.last(t).runAt.Equal(qclock().Add(time.Minute)) {
 		t.Fatalf("wait without timeout after 30 days: %+v", out)
 	}
 	before = memos()

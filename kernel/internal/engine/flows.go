@@ -1118,7 +1118,7 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 				args[waitDeadlineArg] = deadline.UTC().Format(time.RFC3339Nano)
 			}
 			id, err := e.Queue.Enqueue(o.ctx, o.tx, "flow", a.Org, args,
-				EnqueueOpts{RunAt: e.Now().Add(d)})
+				EnqueueOpts{RunAt: queueNow().Add(d)}) // the queue's clock, not the business one (serve --today)
 			if err != nil {
 				return err
 			}

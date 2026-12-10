@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
+	"github.com/rangka-os/rangka-os/kernel/internal/testdb"
 )
 
 // Contract 0139: action calls. testdata/action-calls holds mock Biteship and Flip connectors (their real actions'
@@ -99,9 +100,21 @@ func ratesAnswer() string {
 
 func actionCallsEnv(t *testing.T) (*env, *routeVendor) {
 	t.Helper()
+	return actionCallsEnvCfg(t, nil)
+}
+
+// actionCallsEnvCfg is actionCallsEnv with a last change to the kernel's Config (its business clock).
+func actionCallsEnvCfg(t *testing.T, cfgMut func(*Config)) (*env, *routeVendor) {
+	t.Helper()
 	t.Setenv("RANGKA_MASTER_KEY", testKEK(t))
 	t.Setenv("RANGKA_MASTER_KEY_FILE", "")
-	e := newEnv(t, false, func(apps, site string) {
+	e := newEnvCfg(t, false, func(dir string) (string, string) {
+		for _, p := range []string{testdb.Catalogue("apps"), testdb.Catalogue("fixtures"), testdb.Catalogue("sites"), testdb.Sibling(t, "rangka-connectors")} {
+			if out, err := exec.Command("cp", "-r", p, filepath.Join(dir, filepath.Base(p))).CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+		}
+		apps, site := filepath.Join(dir, "apps"), filepath.Join(dir, "sites", "kopi-senja")
 		p := filepath.Join(site, "system.rk")
 		b, _ := os.ReadFile(p)
 		os.WriteFile(p, []byte(strings.Replace(string(b), "secrets: {driver: env}", "secrets: {driver: db}", 1)), 0o644)
@@ -119,7 +132,8 @@ func actionCallsEnv(t *testing.T) (*env, *routeVendor) {
 				t.Fatalf("%v: %s", err, out)
 			}
 		}
-	})
+		return apps, site
+	}, cfgMut)
 	v := &routeVendor{}
 	v.set(func(path string, body map[string]any, n int) (int, string, time.Duration) {
 		switch path {
@@ -452,5 +466,52 @@ func TestActionCallRetriedTransactions(t *testing.T) {
 	}
 	if l := e.must(200, "GET", "/api/v1/r/payout_line/"+line, nil).JSON; l["bank_holder"] != "PT KOPI SENJA" || l["inquiry_status"] != "SUCCESS" || l["payable"] != true {
 		t.Fatalf("line: %v", l)
+	}
+}
+
+// serve --dev-open --today with action calls: the business clock runs from 3 November (10:00 WIB, ticking), the
+// database's from today. The jobs a run queues (the call, the flow job that resumes it) are due on the database's
+// clock, so a person's press still waits for its answer and a call left to the workers is not due before the press's
+// grace; the resumed part writes the business date (today()), as the first part would.
+func TestActionCallBusinessClockToday(t *testing.T) {
+	anchor, start := time.Date(2026, 11, 3, 3, 0, 0, 0, time.UTC), time.Now()
+	e, v := actionCallsEnvCfg(t, func(c *Config) { c.Now = func() time.Time { return anchor.Add(time.Since(start)) } })
+	if got := e.s.Engine.Today(); got != "2026-11-03" {
+		t.Fatalf("Engine.Today = %s", got)
+	}
+	line := func(acct string) string {
+		return e.must(201, "POST", "/api/v1/r/payout_line", map[string]any{"batch": "B3", "bank_code": "bca", "account_number": acct}).JSON["name"].(string)
+	}
+	// a press the request drives: answered within it, the date of the business day on the line
+	a := line("111")
+	r := e.must(200, "POST", "/api/v1/r/payout_line/"+a+"/actions/cek_rekening", map[string]any{})
+	if r.JSON["waiting_call"] != nil || get(r.JSON, "record", "checked_on") != "2026-11-03" || get(r.JSON, "record", "bank_holder") != "PT KOPI SENJA" {
+		t.Fatalf("press: %s", r.Body)
+	}
+	// a press the request does not drive: the call is due after the press's wait and grace on the database's clock,
+	// not at once (a due time on the business clock, weeks ago, would hand it to the workers straight away)
+	b := line("222")
+	e.s.Engine.RunJob = nil
+	r = e.must(202, "POST", "/api/v1/r/payout_line/"+b+"/actions/cek_rekening", map[string]any{})
+	id := int64(r.JSON["waiting_call"].(float64))
+	if late := e.scalar("select scheduled_at > now() + interval '5 seconds' and scheduled_at < now() + interval '1 minute' from rk_jobs where id = $1", id); late != true {
+		t.Fatalf("call job %d due at %v", id, e.scalar("select scheduled_at::text from rk_jobs where id = $1", id))
+	}
+	ctx := context.Background()
+	if o, err := e.s.Queue.RunNow(ctx, id, 5*time.Second); err != nil || o.State != "completed" {
+		t.Fatalf("call job: %+v %v", o, err)
+	}
+	res := e.sql("select id, scheduled_at <= now() + interval '1 second' from rk_jobs where kind = 'flow' and args->>'flow' = 'payout_line_check' and args->'event'->>'name' = $1", b)
+	if len(res.Rows) != 1 || res.Rows[0][1] != true {
+		t.Fatalf("resuming job: %v", res.Rows)
+	}
+	if o, err := e.s.Queue.RunNow(ctx, res.Rows[0][0].(int64), 5*time.Second); err != nil || o.State != "completed" {
+		t.Fatalf("resuming job: %+v %v", o, err)
+	}
+	if l := e.must(200, "GET", "/api/v1/r/payout_line/"+b, nil).JSON; l["checked_on"] != "2026-11-03" || l["bank_holder"] != "PT KOPI SENJA" {
+		t.Fatalf("line resumed by the queue: %v", l)
+	}
+	if n := len(v.sentTo(inquiryPath)); n != 2 {
+		t.Fatalf("the vendor was asked %d times", n)
 	}
 }

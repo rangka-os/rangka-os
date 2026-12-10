@@ -66,13 +66,19 @@ func withHandRun(ctx context.Context) context.Context {
 
 func isHandRun(ctx context.Context) bool { v, _ := ctx.Value(handRunKey{}).(bool); return v }
 
+// queueNow is the clock a job's due time is set on: the real one, as the queue compares scheduled_at with the
+// database's now(). Never Engine.Now: the business clock may run from another date (serve --today, a test's fixed
+// clock), and a job due on it would be due at once (a date in the past) or not for days. Dates a run gives records
+// (today(), now(), defaults) and a wait's deadline stay on Engine.Now; both clocks tick at the same pace.
+var queueNow = time.Now
+
 // handRunAt is when a job queued in ctx becomes due for the workers: now, or for a person's run its wait plus
-// handGrace from now (time.Now, as the queue compares with the database clock).
+// handGrace from now (queueNow).
 func handRunAt(ctx context.Context, wait time.Duration) time.Time {
 	if !isHandRun(ctx) {
 		return time.Time{}
 	}
-	return time.Now().Add(wait + handGrace)
+	return queueNow().Add(wait + handGrace)
 }
 
 // callInput evaluates a call step's with: (CEL text, or a literal kept as written).

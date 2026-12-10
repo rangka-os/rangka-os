@@ -14,5 +14,6 @@ fields:
   - {name: bank_holder, type: data, label: {id: Nama di bank}, read_only: true}
   - {name: inquiry_status, type: data, label: {id: Hasil cek rekening}, read_only: true}
   - {name: payable, type: check, label: {id: Bisa dikirim}, read_only: true}
+  - {name: checked_on, type: date, label: {id: Tanggal cek}, read_only: true}
 actions:
   - {name: cek_rekening, label: {id: Cek rekening}, flow: payout_line_check}

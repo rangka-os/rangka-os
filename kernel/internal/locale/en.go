@@ -34,6 +34,7 @@ var english = map[string]string{
 	"Asisten (atas nama {author}) menyebutmu di {name}": "The assistant (for {author}) mentioned you on {name}",
 	"{by} menugaskanmu di {name}":                       "{by} assigned you on {name}",
 	"Formulir masuk: {page}":                            "Form received: {page}",
+	"Reservasi masuk: {page}":                           "Booking received: {page}",
 	"{name} dari halaman publik":                        "{name} from the public page",
 	"Asisten (atas nama {by}) menugaskanmu di {name}":   "The assistant (for {by}) assigned you on {name}",
 	"Buka {name} untuk melihat tugasnya.":               "Open {name} to see the task.",

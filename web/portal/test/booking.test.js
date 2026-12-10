@@ -42,6 +42,14 @@ test("the slots query and the book body carry only what the page declares", () =
   assert.deepStrictEqual(plain(B.bookBody({}, c, {}, "x")), { start: c.start, visitor: {} });
   assert.ok(!("resource" in B.bookBody(data, Object.assign({}, c, { resource: "" }), {}, "")));
 });
+test("a page that asks for consent gets it in the book body, true only when ticked (contract 0129 §3 beside 0130)", () => {
+  const c = { start: "2026-10-30T11:00:00+07:00" };
+  const data = { consent: "Saya setuju nomor HP saya dipakai untuk reservasi ini." };
+  assert.deepStrictEqual(plain(B.bookBody(data, c, {}, "", true)), { start: c.start, visitor: {}, consent: true });
+  assert.strictEqual(B.bookBody(data, c, {}, "", false).consent, false);
+  assert.strictEqual(B.bookBody(data, c, {}, "").consent, false);
+  assert.ok(!("consent" in B.bookBody({}, c, {}, "", true)));
+});
 test("ready says what is missing before the times can be listed", () => {
   const data = { services: [{}], resources: [{}], any: false };
   assert.match(B.ready(data, {}), /layanan/);

@@ -10,6 +10,7 @@
 ../modules/reservasi/portal/b_model.rk:9:17  error  portal_unknown_model  closed/model  "libur" is not a model; did you mean "hari_libur"?
 ../modules/reservasi/portal/b_pendek.rk:8:7  error  portal_slot_unused  menu  "menu" is not a slot of booking pages
 ../modules/reservasi/portal/b_pendek.rk:5:57  error  portal_booking_hours  slots/hours  no window is as long as slots.length (120 minutes)
+../modules/reservasi/portal/b_pendek.rk:1:1  warn   portal_personal_consent  (root)  the page writes personal fields (hp); declare consent so the visitor agrees before sending
 ../modules/reservasi/portal/b_salah.rk:18:12  error  schema  daily_max  0 is less than the minimum of 1
 ../modules/reservasi/portal/b_salah.rk:12:11  error  schema  slots/hours/tue/0  '9:00-10:00' does not match '^([01][0-9]|2[0-3]):[0-5][0-9]-(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$'
 ../modules/reservasi/portal/b_salah.rk:5:34  error  portal_field_type  service/field  service/field "catatan" must be a link to layanan, not data
@@ -28,7 +29,9 @@
 ../modules/reservasi/portal/b_salah.rk:16:9  error  portal_unknown_field  status  "tunggu" is not an option of reservasi.status
 ../modules/reservasi/portal/b_salah.rk:14:10  error  portal_visitor_contact  visitor  booking pages need a required visitor.phone: a booking is kept or moved over the phone
 ../modules/reservasi/portal/b_salah.rk:17:18  error  portal_unknown_field  receipt/1  "rahasia" is not a field of reservasi
+../modules/reservasi/portal/kelas.rk:21:17  error  portal_unknown_role  notify/1  role "gudang" is not a role of any module or app
+../modules/reservasi/portal/kelas.rk:1:1  warn   portal_personal_consent  (root)  the page writes personal fields (hp); declare consent so the visitor agrees before sending
 ../modules/reservasi/portal/x_kontak.rk:8:8  error  portal_slot_unused  slots  "slots" is not a slot of intake pages
 ../modules/reservasi/portal/x_kontak.rk:7:16  error  portal_slot_unused  cancel_before  "cancel_before" is not a slot of intake pages
 
-32 error(s), 0 warning(s)
+33 error(s), 2 warning(s)

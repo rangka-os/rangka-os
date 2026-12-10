@@ -237,6 +237,26 @@ Made while writing and building this contract, with the option most consistent w
   unanchored class page with `capacity: 2`; `broken-booking-portal` carries every code of §1.
 - `broken-portal`'s reserved page now uses `documents`, the one type still refused as `portal_type_unbuilt`.
 
+## Beside waves 1-7 (integration)
+
+- **Public web forms (0129).** A booking page takes `consent` and `notify` as an intake page does (the slots join the
+  booking set in both validators and the schema): `/data` carries the consent text and marks a visitor key whose field
+  is personal (`personal: true`, the "Data pribadi" mark), `/book` refuses a booking without the ticked box (400
+  `portal_consent`, key `consent`) before any slot check, the `portal.open.create` audit entry keeps the consent's hash
+  (never the visitor's data), and the `notify` roles get `kernel.portal.submitted` titled "Reservasi masuk: <page>"
+  ("Booking received" in English) with the record's name only. The validators warn `portal_personal_consent` when a
+  booking page writes a personal field (the visitor's name, phone or e-mail, or the note; an overlay's `personal`
+  counts) without `consent`. Attachments stay an intake slot: a booking takes no files.
+- **IP allowlist (0114).** `/p/…/slots` and `/p/…/book` are public routes and not behind the allowlist: a visitor at any
+  address books. The owner's side (Pengaturan → Halaman publik, `/api/v1/portal`, opening links, change sets) is behind
+  it as before.
+- **Access log (0123).** A visitor's booking and the slot lists are public reads, never a member's: no `access.*` entry
+  is written, even on a `sensitive: true` booking model; the page views stay `portal.view` (0109).
+- **OpenAPI (0133).** The document describes the data API under `/api/v1`; the `/p/` routes of booking pages are not in
+  it.
+- **Locale (0125).** The portal page speaks Indonesian (as every public page); the web app's "Reservasi" type label and
+  the notice title go through the translation tables (`T()` in the web app, the kernel's English table).
+
 ## Limits
 
 100 services and 100 resources listed; 5 to 720 minutes per slot and per step; 180 days ahead; 10080 minutes of lead and
@@ -265,3 +285,9 @@ at most 2000; receipts 30 days.
 - **Engine (Postgres):** `WithInsertCheck` runs inside the create's transaction and its refusal writes nothing.
 - **Web:** node tests of `booking.js` (body, day labels, slot grouping, receipt helpers) and `publik.js`; the
   Playwright suite of §8 at 390 px.
+- **Beside waves 1-7:** `TestPortalBookingConsentAndNotify` (consent text and personal mark in `/data`, a booking
+  refused without the box and written with it, the consent hash in the audit, the notify role's "Reservasi masuk"
+  notice without visitor data); `TestPortalBookingIPAllowlistAccessOpenAPI` (a visitor outside the allowlist books
+  while the owner's Halaman publik answers 403, no access entry on a sensitive booking model, no `/p/` route in
+  `openapi.json`); `portal_personal_consent` and a `notify` role in `testdata/broken-booking-portal`; `bookBody` with
+  consent in `web/portal/test/booking.test.js`.

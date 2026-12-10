@@ -207,7 +207,7 @@ var (
 		"catalogue": slotSet("index", "anchor", "menu", "lines", "options", "visitor", "fulfilment", "note", "status", "estimate", "receipt"),
 		"intake":    slotSet("anchor", "visitor", "fields", "prefill", "intro", "thanks", "daily_max", "attachments", "consent", "notify"),
 		"booking": slotSet("anchor", "visitor", "note", "status", "receipt", "daily_max", "service", "resource", "slots", "closed",
-			"cancel_before"),
+			"cancel_before", "consent", "notify"),
 	}
 	portalNeed = map[string][]string{"document": {}, "order_page": {"anchor", "menu", "lines", "status"},
 		"catalogue": {"menu", "lines", "status", "visitor"}, "intake": {"fields", "thanks"}, "booking": {"slots", "status", "visitor"}}
@@ -510,7 +510,7 @@ func (v *validator) overlayPersonal(name string) map[string]bool {
 	return out
 }
 
-// portalPersonal are the personal fields (contract 0128 §1) an intake page writes, visitor keys first, each once
+// portalPersonal are the personal fields (contract 0128 §1) an intake or booking page writes, visitor keys first, each once
 // (contract 0129 §3); also are the fields an overlay's overrides make personal (contract 0126). Mirrors intake_personal
 // in rangka_validate.py.
 func portalPersonal(p *Portal, m *Model, also map[string]bool) []string {
@@ -525,6 +525,9 @@ func portalPersonal(p *Portal, m *Model, also map[string]bool) []string {
 		if s, ok := asMap(x)["field"].(string); ok {
 			names = append(names, s)
 		}
+	}
+	if s, ok := p.Raw["note"].(string); ok && p.Type == "booking" { // a booking's note (contract 0130 §1)
+		names = append(names, s)
 	}
 	var out []string
 	for _, n := range names {

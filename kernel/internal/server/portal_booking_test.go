@@ -29,13 +29,19 @@ type bookingFix struct {
 
 const bookingPage = "/p/kopi-senja/reservasi/@blok-m"
 
-func bookingEnv(t *testing.T) *bookingFix {
+func bookingEnv(t *testing.T) *bookingFix { return bookingEnvWith(t, nil) }
+
+// bookingEnvWith is bookingEnv on a copy of the fixture that change edits first (nil: as it is).
+func bookingEnvWith(t *testing.T, change func(dir string)) *bookingFix {
 	t.Helper()
 	t.Setenv("RANGKA_TRUSTED_PROXIES", "127.0.0.1/32, ::1")
 	e := newEnvFrom(t, func(dir string) (string, string) {
 		src := filepath.Join(testdb.RepoRoot(), "kernel", "testdata", "booking-portal")
 		if err := exec.Command("cp", "-r", src+"/.", dir).Run(); err != nil {
 			t.Fatal(err)
+		}
+		if change != nil {
+			change(dir)
 		}
 		return filepath.Join(dir, "apps"), filepath.Join(dir, "site")
 	})

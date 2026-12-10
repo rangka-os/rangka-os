@@ -6152,7 +6152,7 @@ PORTAL_SLOTS = {
     "order_page": {"anchor", "menu", "lines", "guest", "note", "status", "options", "requests", "estimate", "session", "visitor", "lifetime_days"},
     "catalogue": {"index", "anchor", "menu", "lines", "options", "visitor", "fulfilment", "note", "status", "estimate", "receipt"},
     "intake": {"anchor", "visitor", "fields", "prefill", "intro", "thanks", "daily_max", "attachments", "consent", "notify"},
-    "booking": {"anchor", "visitor", "note", "status", "receipt", "daily_max", "service", "resource", "slots", "closed", "cancel_before"},
+    "booking": {"anchor", "visitor", "note", "status", "receipt", "daily_max", "service", "resource", "slots", "closed", "cancel_before", "consent", "notify"},
 }
 PORTAL_NEED = {"document": [], "order_page": ["anchor", "menu", "lines", "status"], "catalogue": ["menu", "lines", "status", "visitor"],
                "intake": ["fields", "thanks"], "booking": ["slots", "status", "visitor"]}
@@ -6259,7 +6259,7 @@ def check_portal(rep, V, allmodels, roles, p, d, prints, site=None):
         check_intake(rep, p, raw, m, allmodels, overlay_personal(site, mn))
         return
     if raw.get("type") == "booking":
-        check_booking(rep, p, raw, m, allmodels)
+        check_booking(rep, p, raw, m, allmodels, overlay_personal(site, mn))
         return
     f = portal_field(rep, p, "customer", m, raw.get("customer"))
     if f is not None and ftype(f) != "link":
@@ -6479,7 +6479,7 @@ def overlay_personal(site, name):
 
 
 def intake_personal(raw, m, also_personal=()):
-    """The personal fields (contract 0128 §1) an intake page writes, visitor keys first, each once (contract 0129 §3);
+    """The personal fields (contract 0128 §1) an intake or booking page writes, visitor keys first, each once (contract 0129 §3);
     also_personal are fields an overlay's overrides make personal (contract 0126)."""
     names = []
     vis = raw.get("visitor") if isinstance(raw.get("visitor"), dict) else {}
@@ -6490,6 +6490,8 @@ def intake_personal(raw, m, also_personal=()):
     for x in raw.get("fields") if isinstance(raw.get("fields"), list) else []:
         if isinstance(x, dict) and isinstance(x.get("field"), str):
             names.append(x["field"])
+    if raw.get("type") == "booking" and isinstance(raw.get("note"), str):  # a booking's note (contract 0130 §1)
+        names.append(raw["note"])
     fields = fields_of({"fields": with_twins([f for f in m.get("fields", []) if isinstance(f, dict)])})
     out = []
     for n in names:
@@ -6519,7 +6521,7 @@ def portal_window(s):
     return (start, stop)
 
 
-def check_booking(rep, p, raw, m, allmodels):
+def check_booking(rep, p, raw, m, allmodels, also_personal=()):
     """A booking page (contract 0130 §1): bookingPage in validate_portal_booking.go, the same checks in the same order."""
     ftype = lambda f: f.get("type") if isinstance(f.get("type"), str) else ""
     def type_err(where, name, want, got):
@@ -6601,6 +6603,11 @@ def check_booking(rep, p, raw, m, allmodels):
         rep.add("error", p, "visitor", "portal_visitor_contact", "booking pages need a required visitor.phone: a booking is kept or moved over the phone")
     for i, x in enumerate(raw.get("receipt") if isinstance(raw.get("receipt"), list) else []):
         portal_field(rep, p, f"receipt/{i}", m, x)
+    # consent and notify as on an intake page (contract 0129 §3, §4 beside 0130)
+    if "consent" not in raw:
+        personal = intake_personal(raw, m, also_personal)
+        if personal:
+            rep.add("warning", p, "(root)", "portal_personal_consent", f'the page writes personal fields ({", ".join(personal)}); declare consent so the visitor agrees before sending')
 
 
 def check_booking_hours(rep, p, raw, sl):

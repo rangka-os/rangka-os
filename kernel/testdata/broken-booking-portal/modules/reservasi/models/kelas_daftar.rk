@@ -8,7 +8,7 @@ fields:
   - {name: mulai, type: datetime, label: {id: Mulai}, required: true}
   - {name: selesai, type: datetime, label: {id: Selesai}, required: true}
   - {name: nama, type: data, label: {id: Nama}}
-  - {name: hp, type: phone, label: {id: HP}}
+  - {name: hp, type: phone, label: {id: HP}, personal: true}
   - name: status
     type: select
     label: {id: Status}

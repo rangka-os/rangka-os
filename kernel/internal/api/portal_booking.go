@@ -377,7 +377,7 @@ func (s *Server) portalBookingData(w http.ResponseWriter, r *http.Request, hit *
 	out := map[string]any{
 		"org":           portalOrg(reg, hit.org),
 		"page":          map[string]any{"name": p.Name, "label": p.Label.Text(), "type": p.Type},
-		"visitor":       portalVisitorSpec(p),
+		"visitor":       portalBookingVisitor(p, reg.Model(p.Model)),
 		"fields":        map[string]any{"note": p.Note != ""},
 		"currency":      portalCurrency(reg, hit.org),
 		"form":          form,
@@ -388,6 +388,9 @@ func (s *Server) portalBookingData(w http.ResponseWriter, r *http.Request, hit *
 	}
 	if hit.rec != nil {
 		out["anchor"] = map[string]any{"title": portalAnchorTitle(reg, p, hit.rec, fmt.Sprint(hit.rec["name"]))}
+	}
+	if c := p.Consent.Text(); c != "" { // contract 0129 §3 beside 0130
+		out["consent"] = c
 	}
 	if b.HasService() {
 		list := []any{}
@@ -630,6 +633,10 @@ func (s *Server) portalBookingCreate(w http.ResponseWriter, r *http.Request, hit
 	if perr == nil {
 		length, candidates, perr = s.bookingPick(ctx, hit, service, resource, false)
 	}
+	consent := p.Consent.Text()
+	if perr == nil && consent != "" && body["consent"] != true { // contract 0129 §3 beside 0130
+		perr = &portalErr{status: http.StatusBadRequest, code: "portal_consent", key: "consent", msg: msgConsent}
+	}
 	if perr != nil {
 		perr.write(w, s)
 		return ""
@@ -721,9 +728,23 @@ func (s *Server) portalBookingCreate(w http.ResponseWriter, r *http.Request, hit
 		s.portalMiss(w, http.StatusInternalServerError, fmt.Errorf("receipt of %s: %w", name, err), nil)
 		return ""
 	}
-	s.portalOpenAudit(ctx, r, hit, p.Model+"/"+name, nil)
+	var extra map[string]any
+	if consent != "" {
+		extra = map[string]any{"consent": portalConsentHash(consent)}
+	}
+	s.portalOpenAudit(ctx, r, hit, p.Model+"/"+name, extra)
+	s.Engine.NoticePortalBooked(ctx, hit.org, p.Notify, p.Label.Text(), p.Model, name) // contract 0129 §4 beside 0130
 	answer(w, name, url)
 	return id
+}
+
+// portalBookingVisitor is the visitor spec of a booking page with personal: true on the keys whose field is personal,
+// as an intake page's (contract 0129 §3).
+func portalBookingVisitor(p *meta.Portal, m *meta.Model) map[string]any {
+	if m == nil {
+		return portalVisitorSpec(p)
+	}
+	return portalIntakeVisitor(p, m)
 }
 
 // bookingCheck is the insert check of one booking (contract 0130 §4): the advisory lock of the thing it holds, then

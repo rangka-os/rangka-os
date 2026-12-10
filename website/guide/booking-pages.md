@@ -43,6 +43,9 @@ receipt: [harga, bayar]     # fields shown on the receipt; a url field shows as 
 - Prices come from the booking model's own computes (for example `harga: {compute: layanan.harga}`), never from the
   customer.
 - `capacity` under `slots` lets more than one booking hold the same time (a class with 10 seats).
+- `consent` (a text the customer ticks before booking) and `notify` (roles told of each booking) work as on a
+  [public web form](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0129-public-web-forms.md); the
+  validator warns when a page writes a personal field, such as the customer's phone, without `consent`.
 
 ## Switch it on
 

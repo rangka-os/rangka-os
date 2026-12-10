@@ -963,6 +963,16 @@ const PortalSubmittedKind = "kernel.portal.submitted"
 // roles ("owner" is the owner) who may read the record. The notice names the record and the page, never what the
 // visitor typed. It never fails the submit: a failure is logged.
 func (e *Engine) NoticePortalSubmitted(ctx context.Context, org string, roles []string, page, model, name string) {
+	e.noticePortal(ctx, org, roles, page, model, name, "Formulir masuk: {page}")
+}
+
+// NoticePortalBooked is NoticePortalSubmitted for a booking page's booking (contract 0130 beside 0129 §4): the same
+// kind, titled "Reservasi masuk".
+func (e *Engine) NoticePortalBooked(ctx context.Context, org string, roles []string, page, model, name string) {
+	e.noticePortal(ctx, org, roles, page, model, name, "Reservasi masuk: {page}")
+}
+
+func (e *Engine) noticePortal(ctx context.Context, org string, roles []string, page, model, name, title string) {
 	if len(roles) == 0 {
 		return
 	}
@@ -980,8 +990,8 @@ func (e *Engine) NoticePortalSubmitted(ctx context.Context, org string, roles []
 	err := e.run(ctx, Actor{Org: org, ID: "system", System: true}, func(o *op) error {
 		return o.notice(NoticeEvent{
 			ID: PortalSubmittedKind + ":" + model + "/" + name, Kind: PortalSubmittedKind, Severity: "info", To: to,
-			Title: "Formulir masuk: " + page, Text: name + " dari halaman publik",
-			Local: kernelNotice("Formulir masuk: {page}", "{name} dari halaman publik", args),
+			Title: strings.ReplaceAll(title, "{page}", page), Text: name + " dari halaman publik",
+			Local: kernelNotice(title, "{name} dari halaman publik", args),
 			Link:  "/app/#/r/" + model + "/" + name, Data: map[string]any{"model": model, "name": name},
 		}, noticeOpts{record: &noticeRecord{model: model, name: name}})
 	})

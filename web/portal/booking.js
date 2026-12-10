@@ -76,12 +76,14 @@
     if (c.resource) q += "&resource=" + encodeURIComponent(c.resource);
     return q;
   }
-  // the body of POST {base}/book: only what the page declares; never a price
-  function bookBody(data, c, visitor, note) {
+  // the body of POST {base}/book: only what the page declares; never a price. consent goes when the page asks for it
+  // (contract 0129 §3 beside 0130): true only when the box is ticked
+  function bookBody(data, c, visitor, note, consent) {
     var b = { start: c.start, visitor: visitor || {} };
     if (data.services && c.service) b.service = c.service;
     if (data.resources && c.resource) b.resource = c.resource;
     if (data.fields && data.fields.note && trim(note)) b.note = trim(note);
+    if (data.consent) b.consent = consent === true;
     return b;
   }
   // what is still missing before a start can be listed: a service, a resource (unless any), a day
@@ -191,6 +193,23 @@
         add(nw, nl, ni);
         f.note = ni;
         wrap.appendChild(nw);
+      }
+      if (S.data.consent) { // the consent the page asks for (contract 0129 §3): one box the visitor ticks
+        var cid = uid();
+        var cw = el("div", "field consent");
+        var crow = el("label", "choice-row");
+        var cb = el("input"); cb.type = "checkbox"; cb.id = cid; cb.setAttribute("aria-required", "true");
+        var cerr = el("p", "error"); cerr.id = cid + "-err"; cerr.hidden = true;
+        cb.setAttribute("aria-describedby", cerr.id);
+        cb.addEventListener("change", function () { f.consentShow(""); });
+        add(crow, cb, el("span", null, S.data.consent));
+        add(cw, crow, cerr);
+        f.consent = cb;
+        f.consentShow = function (msg) {
+          cerr.textContent = msg || ""; cerr.hidden = !msg;
+          if (msg) cb.setAttribute("aria-invalid", "true"); else cb.removeAttribute("aria-invalid");
+        };
+        wrap.appendChild(cw);
       }
       f.hpWrap = RKOpen.honeypot();
       f.hp = f.hpWrap.querySelector("input");
@@ -312,7 +331,11 @@
       F.visitor.clearErrors();
       showError("");
       if (F.visitor.problems()) return;
-      var b = bookBody(S.data, S.c, F.visitor.values(), F.note ? F.note.value : "");
+      if (F.consent) {
+        F.consentShow("");
+        if (!F.consent.checked) { F.consentShow("Centang persetujuan dulu ya."); F.consent.focus(); return; }
+      }
+      var b = bookBody(S.data, S.c, F.visitor.values(), F.note ? F.note.value : "", F.consent ? F.consent.checked : undefined);
       var sig = JSON.stringify(b);
       if (sig !== S.sig || !S.key) { S.sig = sig; S.key = RKOpen.newKey("bk-"); }
       S.sending = true; render();
@@ -331,6 +354,9 @@
         if (!RKOpen.keepKey(r)) S.key = "";
         render();
         if (F.visitor.apply(r.json)) return;
+        if (F.consent && r.json && r.json.error && r.json.error.code === "portal_consent") {
+          F.consentShow(r.json.error.message || "Centang persetujuan dulu ya."); F.consent.focus(); return;
+        }
         showError(RKOpen.refusal(r));
         if (slotGone(r.json)) { S.c.start = ""; S.c.end = ""; loadSlotsKeep(); }
         if (r.json && r.json.error && /^booking_(service|resource)/.test(r.json.error.code || "")) refreshData();

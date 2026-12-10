@@ -691,7 +691,7 @@
         "type": "string",
         "maxLength": 400
       },
-      "description": "intake: consent text the visitor must tick before sending (contract 0129 §3)"
+      "description": "intake, booking: consent text the visitor must tick before sending (contract 0129 §3)"
     },
     "notify": {
       "type": "array",
@@ -702,7 +702,7 @@
         "type": "string",
         "pattern": "^[a-z][a-z0-9_]*$"
       },
-      "description": "intake: roles told of every new submission (contract 0129 §4)"
+      "description": "intake, booking: roles told of every new submission or booking (contract 0129 §4)"
     },
     "service": {
       "type": "object",

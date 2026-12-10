@@ -3,6 +3,7 @@ package meta
 import (
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // bookingPage checks a booking page (contract 0130 §1): anchor, service, resource, slots, closed dates, note, status,
@@ -98,6 +99,13 @@ func (v *validator) bookingPage(p *Portal, m *Model, all map[string]vis) {
 	}
 	for i, x := range asList(raw["receipt"]) {
 		v.portalField(path, fmt.Sprintf("receipt/%d", i), m, x)
+	}
+	// consent and notify as on an intake page (contract 0129 §3, §4 beside 0130): a booking writes the visitor's name,
+	// phone and note
+	if _, has := raw["consent"]; !has {
+		if personal := portalPersonal(p, m, v.overlayPersonal(m.Name)); len(personal) > 0 {
+			v.rep.extra("warning", path, "(root)", "portal_personal_consent", fmt.Sprintf(`the page writes personal fields (%s); declare consent so the visitor agrees before sending`, strings.Join(personal, ", ")))
+		}
 	}
 }
 

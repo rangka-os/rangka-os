@@ -693,7 +693,14 @@ func (s *Server) static() http.Handler {
 				return
 			}
 		}
+		if r.URL.Path == "/app/rkqjs.wasm" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			serveScriptWasm(w, r) // contract 0108, #365: the engine's own build, not a copy in web/app
+			return
+		}
 		staticHeaders(w.Header(), r.URL.Path)
+		if r.URL.Path == "/app/formscripts-worker.js" {
+			w.Header().Set("Content-Security-Policy", FormScriptWorkerCSP)
+		}
 		if full := s.brandFile(r.URL.Path); full != "" {
 			http.ServeFile(w, r, full)
 			return

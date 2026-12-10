@@ -49,6 +49,29 @@ func TestParityCorpus(t *testing.T) {
 		}
 	}
 	checkWants(t, outs)
+	checkServerOut(t, outs)
+}
+
+// testdata/validate_server_out.json is this side's outputs, committed: the web app's node tests and its Playwright run
+// hold the form's Worker (#365) to it, field for field. It must never go stale, so it is compared here on every run
+// (regenerate with UPDATE_WANT=1).
+func checkServerOut(t *testing.T, outs []caseOut) {
+	const path = "testdata/validate_server_out.json"
+	b, _ := json.MarshalIndent(outs, "", " ")
+	b = append(b, '\n')
+	if os.Getenv("UPDATE_WANT") != "" {
+		if err := os.WriteFile(path, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(want) != string(b) {
+		t.Errorf("%s is stale: run the parity test with UPDATE_WANT=1 and review the change", path)
+	}
 }
 
 // runCorpus runs every corpus case in the server realm.

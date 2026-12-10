@@ -640,3 +640,75 @@ func TestScriptScheduleInTick(t *testing.T) {
 		t.Fatalf("a run past its tick's end succeeded: %v", out)
 	}
 }
+
+// Contract 0108 (#365): form scripts. Form events never run on the server; /meta hands a model's form scripts (form
+// events and runs: [form, server] checks, with the form's limit) to who may read the model, without the ones the owner
+// turned off, plus what rk.user, rk.org and rk.tz answer in the form.
+func TestFormScriptsServed(t *testing.T) {
+	e := newEnv(t, false, func(apps, site string) {
+		writeTree(t, filepath.Join(site, "scripts"), map[string]string{
+			"cek_pelanggan.rk": testScripts["cek_pelanggan.rk"], "cek_pelanggan.js": testScripts["cek_pelanggan.js"],
+			"kota_besar.rk": testScripts["kota_besar.rk"], "kota_besar.js": testScripts["kota_besar.js"],
+			"isi_awal.rk":     scriptHead + "script: isi_awal\nmodel: customer\non: form_load\n",
+			"isi_awal.js":     `function form_load(doc) { rk.log("form only"); throw new Error("a form event ran on the server"); }`,
+			"ubah_kota.rk":    scriptHead + "script: ubah_kota\nmodel: customer\non: form_change\nfields: [city]\n",
+			"ubah_kota.js":    `function form_change(doc) { form.set("city", String(doc.city).toUpperCase()); }`,
+			"tombol_rekap.rk": scriptHead + "script: tombol_rekap\nmodel: customer\non: form_button\nbutton: {label: {id: Rekap}, call: rekap}\n",
+			"tombol_rekap.js": `function form_button(doc, ctx) { if (ctx.reply) form.message("ok", "ok"); return {}; }`,
+			"prospek_awal.rk": scriptHead + "script: prospek_awal\nmodel: lead\non: form_load\n",
+			"prospek_awal.js": `function form_load(doc) { form.hide("email"); }`,
+			"rekap.rk":        testScripts["rekap.rk"], "rekap.js": testScripts["rekap.js"],
+		})
+		appendFile(t, filepath.Join(site, "system.rk"), "\nscripts:\n  grants:\n    - {role: owner, call: [rekap]}\n")
+	})
+	e.login()
+	// saves never run form events: the throwing form_load is not even logged
+	e.must(201, "POST", "/api/v1/r/customer", map[string]any{"customer_name": "Toko Form", "city": "bogor"})
+	if n := e.scalar("select count(*) from rk_script_runs where script in ('isi_awal', 'ubah_kota', 'tombol_rekap')"); n != int64(0) {
+		t.Fatalf("a form event ran on the server: %v runs", n)
+	}
+	m := e.must(200, "GET", "/api/v1/meta", nil).JSON
+	list, _ := get(m, "models", "customer", "scripts").([]any)
+	byName := map[string]map[string]any{}
+	for _, x := range list {
+		byName[x.(map[string]any)["name"].(string)] = x.(map[string]any)
+	}
+	for _, want := range []string{"cek_pelanggan", "isi_awal", "ubah_kota", "tombol_rekap"} {
+		if byName[want] == nil {
+			t.Fatalf("customer scripts %v, missing %s", list, want)
+		}
+	}
+	if byName["kota_besar"] != nil {
+		t.Fatal("a server-only before_save is sent to the form")
+	}
+	if get(byName["isi_awal"], "limits", "cpu_ms") != 100.0 || get(byName["isi_awal"], "limits", "calls") != 20.0 {
+		t.Fatalf("limits %v", byName["isi_awal"]["limits"])
+	}
+	if get(byName["tombol_rekap"], "button", "call") != "rekap" || get(byName["ubah_kota"], "fields", 0) != "city" ||
+		!strings.Contains(byName["cek_pelanggan"]["code"].(string), "function validate") {
+		t.Fatalf("form scripts %v", byName)
+	}
+	if get(m, "scripts_env", "user", "id") != "ceo@saga.co.id" || get(m, "scripts_env", "org") != "kopi-senja" || get(m, "scripts_env", "timezone") != "Asia/Jakarta" {
+		t.Fatalf("scripts_env %v", m["scripts_env"])
+	}
+	// who may not read a model gets none of its scripts
+	rm := repEnv(t, e).must(200, "GET", "/api/v1/meta", nil).JSON
+	for _, model := range []string{"customer", "lead"} {
+		mm, _ := get(rm, "models", model).(map[string]any)
+		if mm == nil {
+			continue
+		}
+		read, _ := get(mm, "can", "read").(bool)
+		if _, has := mm["scripts"]; has != read {
+			t.Fatalf("rep: %s can.read %v, scripts sent %v", model, read, has)
+		}
+	}
+	// a script the owner turned off is not sent to the form either
+	e.must(200, "POST", "/api/v1/scripts/isi_awal/disable", nil)
+	m = e.must(200, "GET", "/api/v1/meta", nil).JSON
+	for _, x := range get(m, "models", "customer", "scripts").([]any) {
+		if x.(map[string]any)["name"] == "isi_awal" {
+			t.Fatal("a disabled form script is still sent")
+		}
+	}
+}

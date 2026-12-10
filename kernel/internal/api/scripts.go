@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -108,7 +109,9 @@ type ScriptInfo struct {
 	Async    bool                  `json:"async,omitempty"`
 	RunAs    string                `json:"run_as,omitempty"`
 	Schedule string                `json:"schedule,omitempty"`
-	Path     string                `json:"path,omitempty"` // POST /api/v1/m/<name> for an api script
+	Fields   []string              `json:"fields,omitempty"` // form_change
+	Button   *meta.ScriptButton    `json:"button,omitempty"` // form_button
+	Path     string                `json:"path,omitempty"`   // POST /api/v1/m/<name> for an api script
 	Callers  []string              `json:"callers,omitempty"`
 	Limits   meta.ScriptLimit      `json:"limits"`
 	Version  string                `json:"version"`
@@ -121,7 +124,7 @@ type ScriptInfo struct {
 
 func scriptInfo(reg *meta.Registry, sc *meta.Script, off map[string]store.ScriptDisabled, stats map[string]store.ScriptRunStats) ScriptInfo {
 	in := ScriptInfo{Name: sc.Name, Label: sc.Label, Unit: sc.Unit, Model: sc.Model, On: sc.On, Runs: sc.Runs, Async: sc.Async, RunAs: sc.RunAs,
-		Schedule: sc.Schedule, Limits: sc.Limit(), Version: sc.Version, File: sc.Key, Stats: stats[sc.Name]}
+		Schedule: sc.Schedule, Fields: sc.Fields, Button: sc.Button, Limits: sc.Limit(), Version: sc.Version, File: sc.Key, Stats: stats[sc.Name]}
 	if sc.On == meta.ScriptAPI {
 		in.Path = "/api/v1/m/" + sc.Name
 		in.Callers = reg.ScriptCallRoles(sc.Name)
@@ -244,3 +247,77 @@ func (s *Server) mcpScripts(ctx context.Context, a engine.Actor, human bool) (an
 	}
 	return map[string]any{"scripts": list}, nil
 }
+
+// formScriptsOff is the set of scripts the owner turned off in the caller's org: the form does not run them either.
+func (s *Server) formScriptsOff(ctx context.Context, a engine.Actor) (map[string]store.ScriptDisabled, error) {
+	if s.DB == nil || a.Org == "" || len(s.Engine.Reg().Scripts()) == 0 {
+		return nil, nil
+	}
+	return store.DisabledScripts(pg.WithOrg(ctx, a.Org), s.DB, a.Org)
+}
+
+// FormScript is one script as the web app's form receives it in /meta (contract 0108, #365): enough to run it in the
+// form's Worker. Its code goes to everyone who may read the model, as any code the browser runs does.
+type FormScript struct {
+	Name    string             `json:"name"`
+	Label   meta.Label         `json:"label,omitempty"`
+	On      string             `json:"on"`
+	Runs    []string           `json:"runs"`
+	Fields  []string           `json:"fields,omitempty"`
+	Button  *meta.ScriptButton `json:"button,omitempty"`
+	Code    string             `json:"code"`
+	Version string             `json:"version"`
+	Limits  FormScriptLimits   `json:"limits"`
+}
+
+// FormScriptLimits is a form script's limit per event (contract 0108 §5, lowered by its manifest).
+type FormScriptLimits struct {
+	CPUMs    int `json:"cpu_ms"`
+	MemoryMB int `json:"memory_mb"`
+	Calls    int `json:"calls"`
+	Rows     int `json:"rows"`
+}
+
+// formScriptsMeta lists the scripts model's form runs (form events and runs: [form, server] validate and
+// before_save), without the ones turned off.
+func formScriptsMeta(reg *meta.Registry, model string, off map[string]store.ScriptDisabled) []FormScript {
+	var out []FormScript
+	for _, sc := range reg.FormScripts(model) {
+		if _, disabled := off[sc.Name]; disabled || !sc.HasSource || sc.On == meta.ScriptFormButton && sc.Button == nil {
+			continue // a button script without its button has nothing to press (the validator says so)
+		}
+		l := sc.FormLimit()
+		out = append(out, FormScript{Name: sc.Name, Label: sc.Label, On: sc.On, Runs: sc.Runs, Fields: sc.Fields, Button: sc.Button,
+			Code: sc.Source, Version: sc.Version, Limits: FormScriptLimits{CPUMs: l.CPUMs, MemoryMB: l.MemoryMB, Calls: l.Calls, Rows: l.Rows}})
+	}
+	return out
+}
+
+// scriptsEnv is what rk.user, rk.org and rk.tz answer in the form: the caller as the server's host describes them,
+// and the org's time zone (its offset is taken at each run's time).
+func scriptsEnv(e *engine.Engine, a engine.Actor) map[string]any {
+	roles, outlets := append([]string{}, a.Roles...), append([]string{}, a.Outlets...)
+	return map[string]any{"user": map[string]any{"id": a.ID, "name": a.UserName, "roles": roles, "outlets": outlets},
+		"org": a.Org, "timezone": e.Location().String()}
+}
+
+// serveScriptWasm serves /app/rkqjs.wasm: the engine's own bytes (jsrt.WASM), so the form's Worker always runs the
+// build the server runs (contract 0108 §1). It is revalidated by its hash; the service worker keeps it for offline.
+func serveScriptWasm(w http.ResponseWriter, r *http.Request) {
+	b := jsrt.WASM()
+	etag := `"` + store.FileHash(string(b))[:32] + `"`
+	w.Header().Set("Content-Type", "application/wasm")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("ETag", etag)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	http.ServeContent(w, r, "rkqjs.wasm", time.Time{}, bytes.NewReader(b))
+}
+
+// FormScriptWorkerCSP is the Content-Security-Policy of the form scripts' Worker (/app/formscripts-worker.js): it
+// may load its one helper file and compile WebAssembly, and reach nothing else, so even the Worker realm around the
+// script's sandbox has no network.
+const FormScriptWorkerCSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'"

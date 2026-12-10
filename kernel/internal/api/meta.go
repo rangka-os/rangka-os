@@ -72,6 +72,10 @@ func (s *Server) metaFor(ctx context.Context, e *engine.Engine, a engine.Actor, 
 		}
 	}
 	models := map[string]any{}
+	formOff, err := s.formScriptsOff(ctx, a)
+	if err != nil {
+		return nil, err
+	}
 	for _, m := range reg.InstalledModels() {
 		raw := map[string]any{}
 		for k, v := range m.Raw {
@@ -95,6 +99,9 @@ func (s *Server) metaFor(ctx context.Context, e *engine.Engine, a engine.Actor, 
 			raw["sensitive"] = m.Sensitive // contract 0123 §1: whether reads are recorded in the audit log
 		}
 		raw["can"] = e.Allowed(a, m.Name) // model level: a conditional grant (if:) counts as true
+		if fs := formScriptsMeta(reg, m.Name, formOff); len(fs) > 0 && raw["can"].(map[string]bool)["read"] {
+			raw["scripts"] = fs // contract 0108, #365: the scripts the form runs, for who may read the model
+		}
 		// contract 0027: a field hidden from the caller is not described to them either
 		if fl, ok := raw["fields"].([]any); ok {
 			kept := make([]any, 0, len(fl))
@@ -192,10 +199,11 @@ func (s *Server) metaFor(ctx context.Context, e *engine.Engine, a engine.Actor, 
 		"theme": s.theme(reg), "layout": layout, "menu": defaultMenu(reg, layout),
 		"installed": reg.AppOrder(), "org": a.Org, "portals": s.portalNav(a),
 		"config": siteConfig(reg), "capabilities": capabilityList(reg), "maps": mapsMeta(reg),
-		"user":       map[string]any{"email": a.ID, "name": a.UserName, "roles": a.Roles},
-		"changesets": s.changesetsMeta(a, human),
-		"today":      e.Today(),
-		"features":   s.aiFeatures(ctx, reg.SiteConfig("ai.enabled") != false),
+		"user":        map[string]any{"email": a.ID, "name": a.UserName, "roles": a.Roles},
+		"changesets":  s.changesetsMeta(a, human),
+		"today":       e.Today(),
+		"scripts_env": scriptsEnv(e, a), // contract 0108, #365: rk.user and rk.tz in the form
+		"features":    s.aiFeatures(ctx, reg.SiteConfig("ai.enabled") != false),
 	}
 	return out, nil
 }

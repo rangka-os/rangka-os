@@ -1,0 +1,326 @@
+[
+ {
+  "id": "spec-vip-passes",
+  "ok": true,
+  "result": null,
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "spec-base-refused",
+  "ok": true,
+  "result": "{\"error\":\"Tanggal kirim harus sesudah tanggal pesan.\",\"field\":\"tgl_kirim\"}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "spec-dates-ok",
+  "ok": true,
+  "result": null,
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "multi-error-list",
+  "ok": true,
+  "result": "[{\"error\":\"Customer wajib.\",\"field\":\"customer\"},{\"error\":\"Jumlah harus positif.\",\"field\":\"qty\"}]",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "get-missing-throws",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "script",
+   "message": "customer \"NOPE\" not found",
+   "line": 1
+  }
+ },
+ {
+  "id": "get-missing-caught",
+  "ok": true,
+  "result": "{\"error\":\"customer \\\"NOPE\\\" not found\",\"field\":\"customer\"}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "find-count",
+  "ok": true,
+  "result": "{\"n\":30,\"first\":{\"item\":\"ITEM-1\",\"qty\":1,\"rate\":1001},\"total\":474455}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "find-limit",
+  "ok": true,
+  "result": "[\"ITEM-1\",\"ITEM-2\",\"ITEM-3\"]",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "typical-ten-reads",
+  "ok": true,
+  "result": "{\"error\":\"Terlalu panjang: 70\",\"field\":\"a0\"}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "log-and-console",
+  "ok": true,
+  "result": "\"é\u2028ok\"",
+  "logs": [
+   "halo 1 {\"a\":[1,2]}",
+   "dua"
+  ],
+  "error": null
+ },
+ {
+  "id": "throw-line-3",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "script",
+   "message": "boom 1",
+   "line": 3
+  }
+ },
+ {
+  "id": "syntax-error",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "script",
+   "message": "unexpected token in expression: ';'",
+   "line": 2
+  }
+ },
+ {
+  "id": "fn-undefined",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "script",
+   "message": "validate is not defined",
+   "line": 0
+  }
+ },
+ {
+  "id": "import-refused",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "script",
+   "message": "Unexpected token ';'",
+   "line": 1
+  }
+ },
+ {
+  "id": "no-eval",
+  "ok": true,
+  "result": "{\"eval\":\"undefined\",\"Function\":\"undefined\",\"ctor\":\"eval is not supported\",\"indirect\":\"not a function\"}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "ambient-probe",
+  "ok": true,
+  "result": "{\"fetch\":\"undefined\",\"self\":\"undefined\",\"postMessage\":\"undefined\",\"importScripts\":\"undefined\",\"indexedDB\":\"undefined\",\"XMLHttpRequest\":\"undefined\",\"WebSocket\":\"undefined\",\"caches\":\"undefined\",\"navigator\":\"undefined\",\"window\":\"undefined\",\"document\":\"undefined\",\"localStorage\":\"undefined\",\"WebAssembly\":\"undefined\",\"SharedArrayBuffer\":\"undefined\",\"Atomics\":\"undefined\",\"setTimeout\":\"undefined\",\"setInterval\":\"undefined\",\"queueMicrotask\":\"undefined\",\"require\":\"undefined\",\"process\":\"undefined\",\"std\":\"undefined\",\"os\":\"undefined\",\"bjson\":\"undefined\",\"print\":\"undefined\",\"performance\":\"undefined\",\"crypto\":\"undefined\",\"nowIsFrozen\":true}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "clock-and-random",
+  "ok": true,
+  "result": "[1796083200000,\"2026-12-01T00:00:00.000Z\",0.8997725545002053,0.9008029989285302]",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "number-edges",
+  "ok": true,
+  "result": "{\"a\":0.30000000000000004,\"big\":9007199254740994,\"neg0\":0,\"tiny\":1e-7,\"huge\":1e+21,\"fixed\":\"1234.57\",\"s\":\"é\u2028\\u0001\",\"nan\":null,\"d\":\"1970-01-01T00:00:00.000Z\"}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "proto-key-own",
+  "ok": true,
+  "result": "{\"own\":true,\"polluted\":false}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "bad-fn-name",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "other",
+   "message": "bad function name \"1bad\"",
+   "line": 0
+  }
+ },
+ {
+  "id": "nul-byte-source",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "script",
+   "message": "source contains a NUL byte",
+   "line": 0
+  }
+ },
+ {
+  "id": "throw-string",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "script",
+   "message": "just a string",
+   "line": 0
+  }
+ },
+ {
+  "id": "throw-object",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "script",
+   "message": "[object Object]",
+   "line": 0
+  }
+ },
+ {
+  "id": "null-deref-typeerror",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "script",
+   "message": "cannot read property 'x' of undefined",
+   "line": 2
+  }
+ },
+ {
+  "id": "astral-and-surrogates",
+  "ok": true,
+  "result": "{\"astral\":\"😀𝄞é\",\"len\":5,\"cp\":128512,\"spread\":3,\"lone\":\"a\\ud800b\",\"loneLen\":3,\"viaJSON\":\"\\\"a\\\\ud800b\\\"\",\"up\":\"STRASSE\",\"norm\":1}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "throw-lone-surrogate",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "script",
+   "message": "x���y",
+   "line": 1
+  }
+ },
+ {
+  "id": "date-parse-local",
+  "ok": true,
+  "result": "{\"h\":10,\"s\":\"Tue Dec 01 2026 10:30:00 GMT+0000\",\"off\":0,\"iso\":\"2026-12-01T10:30:00.000Z\",\"p\":1796083200000,\"loc\":\"12/01/2026, 10:30:00 AM\"}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "doc-numbers",
+  "ok": true,
+  "result": "{\"big\":12345678901234567000,\"one\":1,\"huge\":1e+21,\"negz\":0,\"e\":100,\"text\":\"{\\\"big\\\":12345678901234567000,\\\"one\\\":1,\\\"huge\\\":1e+21,\\\"negz\\\":0,\\\"e\\\":100}\",\"isInt\":true}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "realm-names",
+  "ok": true,
+  "result": "[\"AggregateError\",\"Array\",\"ArrayBuffer\",\"AsyncDisposableStack\",\"BigInt\",\"BigInt64Array\",\"BigUint64Array\",\"Boolean\",\"DataView\",\"Date\",\"DisposableStack\",\"Error\",\"EvalError\",\"FinalizationRegistry\",\"Float16Array\",\"Float32Array\",\"Float64Array\",\"Infinity\",\"Int16Array\",\"Int32Array\",\"Int8Array\",\"InternalError\",\"Iterator\",\"JSON\",\"Map\",\"Math\",\"NaN\",\"Number\",\"Object\",\"Promise\",\"Proxy\",\"RangeError\",\"ReferenceError\",\"Reflect\",\"RegExp\",\"Set\",\"String\",\"SuppressedError\",\"Symbol\",\"SyntaxError\",\"TypeError\",\"URIError\",\"Uint16Array\",\"Uint32Array\",\"Uint8Array\",\"Uint8ClampedArray\",\"WeakMap\",\"WeakRef\",\"WeakSet\",\"console\",\"decodeURI\",\"decodeURIComponent\",\"encodeURI\",\"encodeURIComponent\",\"escape\",\"globalThis\",\"isFinite\",\"isNaN\",\"parseFloat\",\"parseInt\",\"rk\",\"undefined\",\"unescape\",\"validate\"]",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "tamper-own-globals",
+  "ok": true,
+  "result": "{\"error\":\"tampered\",\"field\":\"f\"}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "deep-recursion-caught",
+  "ok": true,
+  "result": "{\"ok600\":600,\"deep\":\"RangeError: Maximum call stack size exceeded\"}",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "script-internal-error",
+  "ok": false,
+  "result": null,
+  "logs": [],
+  "error": {
+   "kind": "script",
+   "message": "mine",
+   "line": 1
+  }
+ },
+ {
+  "id": "depth-plain",
+  "ok": true,
+  "result": "[\"RangeError\",817]",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "depth-60-locals",
+  "ok": true,
+  "result": "[\"RangeError\",326]",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "depth-via-map",
+  "ok": true,
+  "result": "[\"RangeError\",255]",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "depth-via-sort",
+  "ok": true,
+  "result": "[\"RangeError\",158]",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "depth-via-foreach",
+  "ok": true,
+  "result": "[\"RangeError\",255]",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "depth-via-reduce",
+  "ok": true,
+  "result": "[\"RangeError\",247]",
+  "logs": [],
+  "error": null
+ },
+ {
+  "id": "depth-via-json-reviver",
+  "ok": true,
+  "result": "[\"RangeError\",232]",
+  "logs": [],
+  "error": null
+ }
+]

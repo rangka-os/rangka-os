@@ -303,4 +303,4 @@ Built on `feat/auth-hardening` (29 Nov 2026) as decided above, with these specif
   organisation; a cookie naming no row (signed out, an earlier demo database) is anonymous and gets the dev
   principal. Test `server/multiorg_test.go` `TestDevOpenKeepsSessions`.
 - **Follow-ups:** an `amr`/`acr` check of upstream id_tokens for businesses that want proof of the provider's second
-  factor; passkeys (`auth.passkeys`) as a second factor.
+  factor; passkeys (`auth.passkeys`) as a second factor: built in contract 0127.

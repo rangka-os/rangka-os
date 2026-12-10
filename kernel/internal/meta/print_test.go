@@ -412,3 +412,29 @@ func lineWith(out, a, b string) bool {
 	}
 	return false
 }
+
+// A template that ranges over a number is template_error (contract 0135 §3), for html and xml formats; 58mm paper is
+// accepted (§1).
+func TestValidatePrintRangeOverNumber(t *testing.T) {
+	dir := t.TempDir()
+	copyDir(t, printRoot, dir)
+	copyDir(t, printSite, dir+"/site")
+	editFile(t, dir+"/site/print/sales_invoice.html", "{{.Doc.name}}", "{{$n := 100000000}}{{range $n}}x{{end}}{{.Doc.name}}")
+	writeFile(t, dir+"/site/print/receipt.rk", `# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/print.json
+name: receipt
+model: quotation
+paper: 58mm
+template: receipt.html
+`)
+	writeFile(t, dir+"/site/print/receipt.html", "{{range $i, $r := .Doc.items}}{{sub $i -1}}{{end}}\n")
+	_, rep := Validate(dir+"/apps", dir+"/site", nil, schema.Embedded())
+	var errs []Item
+	for _, it := range rep.All() {
+		if it.Level == "error" {
+			errs = append(errs, it)
+		}
+	}
+	if len(errs) != 1 || errs[0].Code != "template_error" || !strings.Contains(errs[0].Message, "range over a number") || !strings.Contains(errs[0].File, "sales_invoice.rk") {
+		t.Fatalf("errors: %+v", errs)
+	}
+}

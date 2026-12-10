@@ -78,11 +78,11 @@
           },
           "path": {
             "type": "string",
-            "pattern": "^(apps/[a-z0-9_]+/(app|models/[a-z0-9_]+|dashboards/[a-z0-9_]+|screens/[a-z0-9_]+|flows/[a-z0-9_]+|roles/[a-z0-9_]+|mappings/[a-z0-9_]+|messages/[a-z0-9_]+|reports/[a-z0-9_]+|patches/[a-z0-9_]+)|modules/[a-z0-9_]+/(module|models/[a-z0-9_]+|dashboards/[a-z0-9_]+|screens/[a-z0-9_]+|flows/[a-z0-9_]+|roles/[a-z0-9_]+|mappings/[a-z0-9_]+|messages/[a-z0-9_]+|reports/[a-z0-9_]+|patches/[a-z0-9_]+)|custom/[a-z0-9_]+|custom/app\\.[a-z][a-z0-9_]*|custom/message\\.[a-z][a-z0-9_]*|models/[a-z0-9_]+|flows/[a-z0-9_]+|mappings/[a-z0-9_]+|messages/[a-z0-9_]+|reports/[a-z0-9_]+|portal/[a-z0-9_]+|system|themes/[a-z0-9_]+|layouts/[a-z0-9_]+|processes/[a-z][a-z0-9_]*|dashboards/[a-z0-9_]+|features|config|connectors/[a-z0-9_]+)\\.rk$|^rangka\\.lock$"
+            "pattern": "^(apps/[a-z0-9_]+/(app|models/[a-z0-9_]+|dashboards/[a-z0-9_]+|screens/[a-z0-9_]+|flows/[a-z0-9_]+|roles/[a-z0-9_]+|mappings/[a-z0-9_]+|messages/[a-z0-9_]+|reports/[a-z0-9_]+|patches/[a-z0-9_]+)|modules/[a-z0-9_]+/(module|models/[a-z0-9_]+|dashboards/[a-z0-9_]+|screens/[a-z0-9_]+|flows/[a-z0-9_]+|roles/[a-z0-9_]+|mappings/[a-z0-9_]+|messages/[a-z0-9_]+|reports/[a-z0-9_]+|patches/[a-z0-9_]+)|custom/[a-z0-9_]+|custom/app\\.[a-z][a-z0-9_]*|custom/message\\.[a-z][a-z0-9_]*|models/[a-z0-9_]+|flows/[a-z0-9_]+|mappings/[a-z0-9_]+|messages/[a-z0-9_]+|reports/[a-z0-9_]+|portal/[a-z0-9_]+|system|themes/[a-z0-9_]+|layouts/[a-z0-9_]+|processes/[a-z][a-z0-9_]*|dashboards/[a-z0-9_]+|features|config|connectors/[a-z0-9_]+)\\.rk$|^rangka\\.lock$|^print/[a-z][a-z0-9_]*\\.(rk|html)$"
           },
           "content": {
             "type": "string",
-            "description": "Full .rk text for create/replace"
+            "description": "Full file text for create/replace (.rk, or a site print template print/<name>.html)"
           },
           "base": {
             "type": "string",

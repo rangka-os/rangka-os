@@ -112,6 +112,7 @@ func TestRenderPapers(t *testing.T) {
 		{"A4", "@page{size:A4;margin:15mm}", "print-a4", "10pt"},
 		{"", "@page{size:A4;margin:15mm}", "print-a4", "10pt"},
 		{"80mm", "@page{size:80mm auto;margin:4mm}", "print-80mm", "8pt"},
+		{"58mm", "@page{size:58mm auto;margin:3mm}", "print-58mm", "body.print-58mm{font-size:7pt}"}, // contract 0135 §1
 	}
 	for _, c := range cases {
 		out := renderBody(t, `x`, c.paper, map[string]any{"name": "INV-1"}, nil)

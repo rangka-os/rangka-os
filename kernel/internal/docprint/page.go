@@ -10,6 +10,7 @@ var paper = map[string]struct{ page, class string }{
 	"A4":   {"@page{size:A4;margin:15mm}", "a4"},
 	"A5":   {"@page{size:A5;margin:10mm}", "a5"},
 	"80mm": {"@page{size:80mm auto;margin:4mm}", "80mm"},
+	"58mm": {"@page{size:58mm auto;margin:3mm}body.print-58mm{font-size:7pt}", "58mm"}, // contract 0135 §1
 }
 
 // baseCSS uses the Rangka tokens: ink text, stone rules, muted stone for secondary text.

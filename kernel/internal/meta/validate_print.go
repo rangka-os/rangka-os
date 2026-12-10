@@ -145,13 +145,16 @@ func (v *validator) printTemplate(p *Print) {
 		v.rep.extra("error", d.Path, "template", "template_missing", fmt.Sprintf(`template file "%s" does not exist`, t))
 		return
 	}
+	var tmpl any
 	if p.Output == "xml" {
-		if _, err := ttemplate.New(filepath.Base(p.Template)).Funcs(ttemplate.FuncMap(printFuncStubs())).Parse(string(src)); err != nil {
-			v.rep.extra("error", d.Path, "template", "template_error", truncMsg(err.Error()))
-		}
-		return
+		tmpl, err = ttemplate.New(filepath.Base(p.Template)).Funcs(ttemplate.FuncMap(printFuncStubs())).Parse(string(src))
+	} else {
+		tmpl, err = template.New(filepath.Base(p.Template)).Funcs(printFuncStubs()).Parse(string(src))
 	}
-	if _, err := template.New(filepath.Base(p.Template)).Funcs(printFuncStubs()).Parse(string(src)); err != nil {
+	if err == nil {
+		err = RangeOverNumber(tmpl) // contract 0135 §3
+	}
+	if err != nil {
 		v.rep.extra("error", d.Path, "template", "template_error", truncMsg(err.Error()))
 	}
 }

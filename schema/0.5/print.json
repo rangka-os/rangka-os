@@ -13,7 +13,7 @@
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
     "model": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
     "label": {"type": "object", "additionalProperties": {"type": "string"}},
-    "paper": {"enum": ["A4", "A5", "80mm"]},
+    "paper": {"enum": ["A4", "A5", "80mm", "58mm"]},
     "template": {"type": "string", "pattern": "\\.(html|xml)$"},
     "output": {"enum": ["html", "xml"], "default": "html", "description": "html: a printed page (contract 0008); xml: a downloaded XML file (contract 0029)"},
     "default": {"type": "boolean"},

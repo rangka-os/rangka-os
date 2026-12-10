@@ -5,7 +5,7 @@
 ../modules/core/print/bad_related.rk:7:12  error  unknown_model  related/invoices/model  "sales_invoce" is not a model; did you mean "sales_invoice"?
 ../modules/core/print/bad_related.rk:11:23  error  unknown_field  related/lines/match/customer  "nofield" is not a field of customer
 ../modules/core/print/bad_related.rk:11:38  error  unknown_field  related/lines/match/nope  "nope" is not a field of sales_invoice
-../modules/core/print/bad_schema.rk:5:8  error  schema  paper  'A3' is not one of ['A4', 'A5', '80mm']
+../modules/core/print/bad_schema.rk:5:8  error  schema  paper  'A3' is not one of ['A4', 'A5', '80mm', '58mm']
 ../modules/core/print/outside.rk:4:11  error  template_outside  template  template "../../../escape.html" must stay inside ../modules/core
 ../../broken-print-site/print/missing.rk:4:11  error  template_missing  template  template file "nope.html" does not exist
 ../../broken-print-site/letterhead.rk:3:7  error  logo_missing  logo  logo "../outside.svg" must be a file inside the site folder ../../broken-print-site

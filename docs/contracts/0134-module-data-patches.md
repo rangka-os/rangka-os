@@ -184,6 +184,34 @@ The flow step checks apply as in flows (`unknown_model`, `unknown_field`, `cel_s
 9. **`transition` is refused** although it runs only auto transitions: a workflow state can carry a docstatus move
    (0107), which posts stock and ledger rows.
 
+## Beside waves 1-6 (integration)
+
+- **Flow steps (0117).** A patch runs every 0117 step that stays inside the transaction: `find`, `find_all`, `create`,
+  `update`, `delete` (to Sampah, as in a flow), `set`, `if`/`then`/`else`, `for_each`, `return` (ends the patch; the
+  steps after it do not run) and `map` (0081). `run_flow` stays refused, as do `notify`, `call`, `emit`, `wait`,
+  `approve` and `transition` (§3). `map` writes its mapping's `target`, so it gets the own-models rule at run time as
+  `update` and `delete` do (422 `patch_model`); the validators check only `create` (a mapping's target is not a step
+  key).
+- **Overlay overrides (0126) and personal fields (0128).** A patch writes through the merged model, as every write does:
+  an overlay's `required` refuses a patch that leaves the field empty (the migration rolls back), its `default` fills a
+  record the patch creates, and `read_only` does not stop it (flows and hooks still write a read-only field). A field an
+  overlay marks `personal` is erased by a data request whatever wrote it; the patch's history versions are erased with
+  the record's.
+- **Access log (0123).** Patch reads and writes are the system's inside the migration, never a person's read: a patch
+  over a `sensitive` model writes no `access.*` entry. Its writes are in the audit as `patch.applied` and in the record
+  history.
+- **Error log (0131).** A migration a patch failed in (`rangka serve` at start, `rangka migrate`, the reload after a
+  change set) enters a `flow` entry in that patch's organisation's error log, written outside the rolled-back
+  transaction: kind and flow `patch:<unit>/<name>` (the name the record history uses), actor `system`, the error code
+  of the refusal (`validation_failed`, `patch_model`, …) and the message `migration (<serve|migrate|changeset>) rolled
+  back: data patch <unit>/<name> in <org>: <why>`. A dry run and a change-set rehearsal enter nothing (the rehearsal's
+  failure is the change set's `patch_failed`).
+- **Rename and merge (0124).** A patch reads the records as they are when it runs: after a rename or a merge it finds
+  the surviving record by its new name, and its history versions are that record's. `rk_data_patches` names units and
+  patches, never records or models, so neither `rename_model` nor a record rename rewrites it.
+- **Language (0125).** The Console (Perbaikan data) stays Indonesian, as 0125 leaves the Console; the web app's patch
+  lines are in Ubah's dry run, whose change-set texts are Indonesian like the rest of Ubah.
+
 ## Limits
 
 - At most 50 top-level steps per patch (schema). A `for_each` over a large table runs in the one migration

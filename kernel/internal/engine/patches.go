@@ -2,9 +2,11 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/errlog"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
@@ -91,4 +93,32 @@ func (r *flowRun) patchWrite(model, i string) error {
 		return nil
 	}
 	return &StatusError{Status: 422, Code: "patch_model", Msg: fmt.Sprintf("%s step %s: %s is not a model of %s; a patch writes only its own unit's models", r.f.Name, i, model, unit)}
+}
+
+// CapturePatchFailure enters a migration that a data patch failed in that patch's organisation's error log
+// (contract 0134 §2 x 0131 §1): a flow entry named patch:<unit>/<name>, as the patch's record history names it, whose
+// message says which migration rolled back (source: serve, migrate, changeset) and why. The entry is written outside
+// the rolled-back transaction, so it stays. Any other error, and a rehearsal's failure (the change set is invalid,
+// nothing was applied), is not entered. It reports whether an entry was captured.
+func CapturePatchFailure(ctx context.Context, rec *errlog.Recorder, err error, source string) bool {
+	var pe *store.PatchError
+	if rec == nil || !errors.As(err, &pe) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	kind := "patch:" + pe.Unit + "/" + pe.Name
+	ent := errlog.Entry{Org: pe.Org, Source: errlog.SourceFlow, Kind: kind, Flow: kind, Actor: "system",
+		Message: fmt.Sprintf("migration (%s) rolled back: %v", source, err)}
+	var se *StatusError
+	var ve *ValidationError
+	var pme *PermissionError
+	switch {
+	case errors.As(err, &pme):
+		ent.Code = "permission_denied"
+	case errors.As(err, &ve):
+		ent.Code = "validation_failed"
+	case errors.As(err, &se):
+		ent.Code = se.Code
+	}
+	rec.Capture(pg.WithOrg(ctx, pe.Org), ent)
+	return true
 }

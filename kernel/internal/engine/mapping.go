@@ -211,6 +211,9 @@ func (r *flowRun) mapStep(st map[string]any, i, as string) error {
 	if m == nil {
 		return badRequest(fmt.Sprintf("flow %s step %s: %s is not an installed mapping", r.f.Name, i, name))
 	}
+	if err := r.patchWrite(m.Target, i); err != nil { // a data patch writes its own unit's models only (contract 0134 §3)
+		return err
+	}
 	var src any = r.vars["event"]
 	if from, ok := st["from"].(string); ok && from != "" {
 		v, err := cel.Eval(from, r.env())

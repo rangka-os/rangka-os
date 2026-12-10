@@ -292,7 +292,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 		}
 	} else {
 		warnIfBypassRLS(ctx, db, cfg.Logf)
-		res, err := store.MigrateWith(ctx, db, reg, store.MigrateOpts{Source: "serve", SubmittedNotes: true, Before: cfg.preBackup(db, reg, fstore)})
+		res, err := Migrate(ctx, db, reg, store.MigrateOpts{Source: "serve", SubmittedNotes: true, Before: cfg.preBackup(db, reg, fstore)}, cfg.Logf)
 		if err != nil {
 			db.Close()
 			return nil, fmt.Errorf("migrate: %w", err)
@@ -1105,7 +1105,7 @@ func (c Config) reloadRegistry(ctx context.Context, db *pg.Pool, blobs files.Sto
 	if err != nil {
 		return nil, err
 	}
-	if _, err := store.MigrateWith(ctx, db, reg, store.MigrateOpts{Source: "changeset", Before: c.preBackup(db, reg, blobs)}); err != nil {
+	if _, err := Migrate(ctx, db, reg, store.MigrateOpts{Source: "changeset", Before: c.preBackup(db, reg, blobs)}, c.Logf); err != nil {
 		return nil, err
 	}
 	if err := SyncOrgs(ctx, db, reg); err != nil {
@@ -1119,6 +1119,17 @@ func (c Config) reloadRegistry(ctx context.Context, db *pg.Pool, blobs files.Sto
 		return nil, err
 	}
 	return reg, nil
+}
+
+// Migrate is store.MigrateWith, and a migration a data patch failed in is entered in that patch's organisation's
+// error log (contract 0134 §2 x 0131 §1), written outside the rolled-back transaction. A dry run or a rehearsal enters
+// nothing.
+func Migrate(ctx context.Context, db *pg.Pool, reg *meta.Registry, o store.MigrateOpts, logf func(string, ...any)) (*store.MigrateResult, error) {
+	res, err := store.MigrateWith(ctx, db, reg, o)
+	if err != nil && !o.DryRun && !o.Rehearse {
+		engine.CapturePatchFailure(ctx, &errlog.Recorder{DB: db, Log: logf}, err, o.Source)
+	}
+	return res, err
 }
 
 // warnIfBypassRLS logs when the database role skips row-level security (superuser or BYPASSRLS).

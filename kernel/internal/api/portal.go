@@ -905,7 +905,7 @@ func (s *Server) portalPrint(w http.ResponseWriter, r *http.Request) {
 	ctx := pg.WithOrg(r.Context(), hit.org)
 	m := hit.model
 	rec := store.Record(portalStrip(reg, m, hit.rec))
-	related, truncated, _, rerr := s.printRelated(ctx, hit.actor, f, hit.rec, false)
+	related, truncated, _, rerr := s.printRelated(ctx, s.Engine, hit.actor, f, hit.rec, false)
 	if rerr != nil {
 		s.portalMiss(w, http.StatusInternalServerError, rerr, nil)
 		return
@@ -930,7 +930,7 @@ func (s *Server) portalPrint(w http.ResponseWriter, r *http.Request) {
 	}
 	// link records: the page's customer is the customer's own record (minus hidden_for fields); any other link
 	// gives its name and title only
-	links := s.printLinks(ctx, hit.actor, m, hit.rec)
+	links := s.printLinks(ctx, s.Engine, hit.actor, m, hit.rec)
 	for fn, lr := range links {
 		lf := m.Field(fn)
 		lm := (*meta.Model)(nil)

@@ -424,6 +424,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/preview/{id}/r/{model}", a(s.previewGuard(s.previewList)))
 	mux.HandleFunc("GET /api/v1/preview/{id}/r/{model}/{name}", a(s.previewGuard(s.previewGet)))
 	mux.HandleFunc("GET /api/v1/preview/{id}/dashboards/{name}", a(s.previewGuard(s.previewDashboard)))
+	mux.HandleFunc("GET /api/v1/preview/{id}/r/{model}/{name}/print", a(s.previewGuard(s.previewPrint))) // contract 0135 §5
+	// the print format designer (contract 0135 §5)
+	mux.HandleFunc("GET /api/v1/print-designer/{format}", a(s.getPrintDesign))
+	mux.HandleFunc("POST /api/v1/print-designer/render", a(s.renderPrintDesign))
 	for _, m := range []string{"POST", "PUT", "PATCH", "DELETE"} {
 		mux.HandleFunc(m+" /api/v1/preview/{path...}", a(s.previewReadOnly))
 		mux.HandleFunc(m+" /api/v1/preview", a(s.previewReadOnly))

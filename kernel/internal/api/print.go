@@ -51,11 +51,17 @@ func printsMeta(reg *meta.Registry, model string) []any {
 // GET /api/v1/r/{model}/{name}/print?format=&as=html|pdf, behind recordGuard("print"): rec is already read as
 // the caller (org and row scope) and the caller may print it.
 func (s *Server) printRecord(w http.ResponseWriter, r *http.Request, c *caller, rec store.Record) {
+	s.printOn(w, r, c, s.Engine, rec)
+}
+
+// printOn serves a print of rec with engine e: the live one, or a change set's preview engine (contract 0135 §5), whose
+// registry holds the change set's formats while records, links and related lists come from the live database.
+func (s *Server) printOn(w http.ResponseWriter, r *http.Request, c *caller, e *engine.Engine, rec store.Record) {
 	ctx := r.Context()
 	model, name := r.PathValue("model"), r.PathValue("name")
 	q := r.URL.Query()
 	as := q.Get("as")
-	reg := s.Engine.Reg()
+	reg := e.Reg()
 	m := reg.Model(model)
 	f := printFormat(reg, model, q.Get("format"))
 	if f == nil {
@@ -77,25 +83,19 @@ func (s *Server) printRecord(w http.ResponseWriter, r *http.Request, c *caller, 
 		writeError(w, http.StatusBadRequest, "bad_request", "as harus html atau pdf")
 		return
 	}
-	related, truncated, _, err := s.printRelated(ctx, c.actor, f, rec, false)
+	related, truncated, _, err := s.printRelated(ctx, e, c.actor, f, rec, false)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	if s.refuseInvalid(w, ctx, c, f, rec, related) {
+	if s.refuseInvalid(w, ctx, e, c, f, rec, related) {
 		return
 	}
-	children := map[string]*meta.Model{}
-	for _, fd := range m.Fields {
-		if fd.Type == "table" {
-			children[fd.Of] = reg.Model(fd.Of)
-		}
-	}
 	page, err := docprint.Render(docprint.Input{
-		Format: f, Model: m, Doc: rec, Links: s.printLinks(ctx, c.actor, m, rec), Related: related, RelatedTruncated: truncated,
+		Format: f, Model: m, Doc: rec, Links: s.printLinks(ctx, e, c.actor, m, rec), Related: related, RelatedTruncated: truncated,
 		Letterhead: reg.Letterhead(c.actor.Org), Org: printOrg(reg, c.actor.Org),
-		Tax: reg.TaxSettings(c.actor.Org), Printed: s.Engine.Now().In(s.Engine.Location()),
-		Children: children,
+		Tax: reg.TaxSettings(c.actor.Org), Printed: e.Now().In(e.Location()),
+		Children: printChildren(reg, m),
 	})
 	if err != nil {
 		fail(w, err)
@@ -153,6 +153,17 @@ func (s *Server) printRecord(w http.ResponseWriter, r *http.Request, c *caller, 
 	w.Write(body)
 }
 
+// printChildren is the child model of each table field of m, by model name.
+func printChildren(reg *meta.Registry, m *meta.Model) map[string]*meta.Model {
+	children := map[string]*meta.Model{}
+	for _, fd := range m.Fields {
+		if fd.Type == "table" {
+			children[fd.Of] = reg.Model(fd.Of)
+		}
+	}
+	return children
+}
+
 // printOrg is .Org (contract 0008 §2): Registry.OrgIdentity, so a PT listed in orgs: never prints another
 // entity's legal name, NPWP or PKP status.
 func printOrg(reg *meta.Registry, org string) map[string]any {
@@ -184,7 +195,7 @@ func asciiFilename(name string) string {
 }
 
 // printLinks reads each top-level link field's record as the caller; a link that cannot be read is left out.
-func (s *Server) printLinks(ctx context.Context, a engine.Actor, m *meta.Model, rec store.Record) map[string]map[string]any {
+func (s *Server) printLinks(ctx context.Context, e *engine.Engine, a engine.Actor, m *meta.Model, rec store.Record) map[string]map[string]any {
 	out := map[string]map[string]any{}
 	for _, fd := range m.Fields {
 		if fd.Type != "link" || fd.To == "" {
@@ -194,7 +205,7 @@ func (s *Server) printLinks(ctx context.Context, a engine.Actor, m *meta.Model, 
 		if v == "" {
 			continue
 		}
-		if lr, err := s.Engine.Get(ctx, a, fd.To, v); err == nil {
+		if lr, err := e.Get(ctx, a, fd.To, v); err == nil {
 			out[fd.Name] = lr
 		}
 	}
@@ -207,7 +218,7 @@ func (s *Server) printLinks(ctx context.Context, a engine.Actor, m *meta.Model, 
 // matching rows than the limit.
 // With export true (an XML file, contract 0029) the rows are the ones the caller may export (Engine.Export), so a
 // tax file never carries rows its reader could not download as a list.
-func (s *Server) printRelated(ctx context.Context, a engine.Actor, f *meta.Print, rec store.Record, export bool) (out map[string][]map[string]any, truncated map[string]bool, missing map[string]int, err error) {
+func (s *Server) printRelated(ctx context.Context, e *engine.Engine, a engine.Actor, f *meta.Print, rec store.Record, export bool) (out map[string][]map[string]any, truncated map[string]bool, missing map[string]int, err error) {
 	out, truncated, missing = map[string][]map[string]any{}, map[string]bool{}, map[string]int{}
 	for key, rel := range f.Related {
 		list := []map[string]any{}
@@ -226,12 +237,12 @@ func (s *Server) printRelated(ctx context.Context, a engine.Actor, f *meta.Print
 		var rows []store.Record
 		var total int
 		if export {
-			_, rows, _, err = s.Engine.Export(ctx, a, rel.Model, opts)
+			_, rows, _, err = e.Export(ctx, a, rel.Model, opts)
 			if err == nil {
 				// every row the list holds for the kernel, with the same options and the same defence-in-depth check:
 				// the rows the caller lost to their row scope or an if: of their grants (contract 0029 §4, export_partial)
 				var all []store.Record
-				all, _, err = s.Engine.List(ctx, engine.Actor{Org: a.Org, ID: "system", System: true}, rel.Model,
+				all, _, err = e.List(ctx, engine.Actor{Org: a.Org, ID: "system", System: true}, rel.Model,
 					engine.ListOpts{Filter: filter, Sort: rel.Sort, Limit: math.MaxInt32, Children: rel.Children})
 				n := 0
 				for _, r := range all {
@@ -251,7 +262,7 @@ func (s *Server) printRelated(ctx context.Context, a engine.Actor, f *meta.Print
 				}
 			}
 		} else {
-			rows, total, err = s.Engine.List(ctx, a, rel.Model, opts)
+			rows, total, err = e.List(ctx, a, rel.Model, opts)
 		}
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("print %s: related %s: %w", f.Name, key, err)
@@ -371,8 +382,8 @@ func refusePartial(w http.ResponseWriter, f *meta.Print, missing map[string]int)
 
 // refuseInvalid checks every related row against its list's require checks (contract 0029 §4) and, when one
 // fails, writes 422 export_invalid with the problems in list order and returns true. A check that errors fails.
-func (s *Server) refuseInvalid(w http.ResponseWriter, ctx context.Context, c *caller, f *meta.Print, rec store.Record, related map[string][]map[string]any) bool {
-	problems := s.invalidRows(ctx, c.actor, f, rec, related)
+func (s *Server) refuseInvalid(w http.ResponseWriter, ctx context.Context, e *engine.Engine, c *caller, f *meta.Print, rec store.Record, related map[string][]map[string]any) bool {
+	problems := s.invalidRows(ctx, e, c.actor, f, rec, related)
 	if len(problems) == 0 {
 		return false
 	}
@@ -383,7 +394,7 @@ func (s *Server) refuseInvalid(w http.ResponseWriter, ctx context.Context, c *ca
 
 // invalidRows lists the related rows that fail their list's require checks (contract 0029 §4), in list order, at most
 // maxProblems. A check that errors fails.
-func (s *Server) invalidRows(ctx context.Context, a engine.Actor, f *meta.Print, rec store.Record, related map[string][]map[string]any) []any {
+func (s *Server) invalidRows(ctx context.Context, e *engine.Engine, a engine.Actor, f *meta.Print, rec store.Record, related map[string][]map[string]any) []any {
 	vars := map[string]any{"doc": map[string]any(rec)}
 	var problems []any
 	keys := make([]string, 0, len(f.Related))
@@ -398,7 +409,7 @@ func (s *Server) invalidRows(ctx context.Context, a engine.Actor, f *meta.Print,
 		}
 		for _, row := range related[key] {
 			for _, q := range rel.Require {
-				ok, err := s.Engine.Holds(ctx, a, rel.Model, row, q.Check, vars)
+				ok, err := e.Holds(ctx, a, rel.Model, row, q.Check, vars)
 				if err != nil {
 					s.logf("print %s: require on %s/%v: %v", f.Name, rel.Model, row["name"], err)
 				}
@@ -437,24 +448,18 @@ func (s *Server) PrintPDF(ctx context.Context, a engine.Actor, model, name, form
 	if err != nil {
 		return nil, "", err
 	}
-	related, truncated, _, err := s.printRelated(ctx, a, f, rec, false)
+	related, truncated, _, err := s.printRelated(ctx, s.Engine, a, f, rec, false)
 	if err != nil {
 		return nil, "", err
 	}
-	if len(s.invalidRows(ctx, a, f, rec, related)) > 0 {
+	if len(s.invalidRows(ctx, s.Engine, a, f, rec, related)) > 0 {
 		return nil, "", fmt.Errorf("print: %s %s fails the require checks of %s", model, name, f.Name)
 	}
-	children := map[string]*meta.Model{}
-	for _, fd := range m.Fields {
-		if fd.Type == "table" {
-			children[fd.Of] = reg.Model(fd.Of)
-		}
-	}
 	page, err := docprint.Render(docprint.Input{
-		Format: f, Model: m, Doc: rec, Links: s.printLinks(ctx, a, m, rec), Related: related, RelatedTruncated: truncated,
+		Format: f, Model: m, Doc: rec, Links: s.printLinks(ctx, s.Engine, a, m, rec), Related: related, RelatedTruncated: truncated,
 		Letterhead: reg.Letterhead(a.Org), Org: printOrg(reg, a.Org),
 		Tax: reg.TaxSettings(a.Org), Printed: s.Engine.Now().In(s.Engine.Location()),
-		Children: children,
+		Children: printChildren(reg, m),
 	})
 	if err != nil {
 		return nil, "", err
@@ -491,7 +496,7 @@ func (s *Server) printXML(w http.ResponseWriter, r *http.Request, c *caller, rec
 	}
 	reg := s.Engine.Reg()
 	m := reg.Model(model)
-	related, truncated, missing, err := s.printRelated(ctx, c.actor, f, rec, true)
+	related, truncated, missing, err := s.printRelated(ctx, s.Engine, c.actor, f, rec, true)
 	if err != nil {
 		fail(w, err)
 		return
@@ -506,7 +511,7 @@ func (s *Server) printXML(w http.ResponseWriter, r *http.Request, c *caller, rec
 	if refusePartial(w, f, missing) {
 		return
 	}
-	if s.refuseInvalid(w, ctx, c, f, rec, related) {
+	if s.refuseInvalid(w, ctx, s.Engine, c, f, rec, related) {
 		return
 	}
 	h := w.Header()
@@ -536,7 +541,7 @@ func (s *Server) printXML(w http.ResponseWriter, r *http.Request, c *caller, rec
 		addChildren(relModels[key])
 	}
 	body, err := docprint.RenderXML(docprint.Input{
-		Format: f, Model: m, Doc: rec, Links: s.printLinks(ctx, c.actor, m, rec), Related: related, RelatedTruncated: truncated,
+		Format: f, Model: m, Doc: rec, Links: s.printLinks(ctx, s.Engine, c.actor, m, rec), Related: related, RelatedTruncated: truncated,
 		Org: printOrg(reg, c.actor.Org), Tax: reg.TaxSettings(c.actor.Org), Printed: s.Engine.Now().In(s.Engine.Location()),
 		Children: children,
 	}, relModels)

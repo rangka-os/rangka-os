@@ -3,6 +3,29 @@
 JSON over HTTP at `/api/v1`. Authenticate with the `rk_session` cookie (from `/auth/login`) or
 `Authorization: Bearer rk_…` (an API token) or an OIDC access token.
 
+## OpenAPI document and docs page
+
+`GET /api/v1/openapi.json` is an OpenAPI 3.1 document of the data API, generated from the installed models, actions and
+flows for the caller ([contract 0133](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0133-openapi-from-models.md)):
+only the models it may read or write, only the fields it may see (hidden fields are left out, read-only ones marked
+`readOnly`) and only the operations its role, and an integration key's scopes, allow. Two callers can get two
+documents, so it is never cached (`Cache-Control: private, no-store`).
+
+| Part | What it holds |
+| --- | --- |
+| Paths | List, get, create, update and delete of each model (`GET` and `PUT` on a single model's path); `submit`, `cancel`, submit of several drafts, `amend`, `rename`, a workflow's `transition` and `transitions`, each action; `/aggregate/{model}`; `/flows/{flow}/run` for each flow the caller may start (not for an integration key) |
+| Schemas | `<model>` (as read), `<model>Input` (create, or a single model's `PUT`), `<model>Update` (`PATCH`, with `_if`); `Error`, `ValidationError`, `Held`, `Queued`, `Approval`, `AggResult`, `FlowResult`, `SubmitManyResult`, `AvailableTransition` |
+| Field types | Every type mapped: a `money` field is a decimal text and its `_idr` twin an integer; a `password` reads as `""` and is written `writeOnly`; a `multilink` is a list of at most 100 names; a `heading` is never a property; a field's `pattern`, `min_length`, `max_length`, `min` and `max` become JSON Schema keywords |
+| Security | `bearerAuth` (an `rk_` token, an integration key or an OIDC access token) or `sessionCookie` (`rk_session`) |
+| Responses | 400, 401, 403, 404, 409, 422 and 429 (with `Retry-After`) as each operation can answer them; 202 for a verb held for approval or a queued action |
+
+`GET /api/v1/docs` shows the same document as a page (sign-in, operations by model with their parameters, bodies and
+answers, every schema) with a link to download `openapi.json`. An integration key reads the document but not the page.
+
+```bash
+curl -s -H "Authorization: Bearer rk_…" https://<kernel>/api/v1/openapi.json -o openapi.json
+```
+
 ## Records
 
 | Method | Path | Notes |
@@ -29,7 +52,7 @@ JSON over HTTP at `/api/v1`. Authenticate with the `rk_session` cookie (from `/a
 | (header) | `Idempotency-Key` on `POST /r/{model}`, `/submit`, `/cancel`, `/amend`, `/rename`, `/actions/{action}` | A retry with the same key answers the stored result (`Idempotency-Replayed: true`) and writes nothing; another body is 409 `idempotency_conflict`, the same request still running 409 `idempotency_in_progress`. Body `_occurred_at` (RFC 3339) goes to the audit ([contract 0030](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0030-work-screens.md) §6, §7) |
 | (body) | `_if` on `PATCH /r/{model}/{name}` | `{field: value}` checked under the row lock; a mismatch is 409 `precondition_failed` (contract 0030 §6a) |
 | GET | `/screens/{name}` | A work screen the caller may open: `{name, screen, set}`, `set` = the screen's `set:` evaluated for the caller now; 404 otherwise ([contract 0030](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0030-work-screens.md)) |
-| POST | `/flows/{name}/run` | Run a flow now with `{event: {…}}` |
+| POST | `/flows/{name}/run` | Run a flow now with `{event: {…}}` (or the event as the body) → `{flow, steps, created, updated, calls, notifications, …}`. A flow on a connector event only for the owner; a member with a row scope runs none |
 
 ## Trees and settings
 

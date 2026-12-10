@@ -1706,6 +1706,21 @@ button.ap-qrow:hover .ap-qrow-verb { background: var(--neutral); }
   .ap-audit-date { flex: 1 1 calc(50% - 6px); min-width: 0; }
 }
 
+/* ---- Permintaan data pribadi (contract 0128 §9): the list and a request reuse Sampah's sheet; the form is one column ---- */
+.ap-pdr-form { display: flex; flex-direction: column; gap: 16px; max-width: 640px; }
+.ap-pdr-form .rk-field { margin: 0; }
+.ap-pdr-corr { border: 1px solid var(--line); border-radius: var(--r-lg); padding: 12px 16px; margin: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ap-pdr-corr legend { padding: 0 4px; font: 600 14px/20px var(--font-sans); color: var(--ink); }
+.ap-pdr-acts { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.ap-pdr-what { margin: 0; padding-left: 20px; font: 400 14px/20px var(--font-sans); color: var(--ink); }
+.ap-pdr-what li + li { margin-top: 4px; }
+.ap-pdr-reasons { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ap-pdr-reason { all: unset; box-sizing: border-box; display: block; width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: var(--r-md); font: 400 14px/20px var(--font-sans); color: var(--ink); cursor: pointer; }
+.ap-pdr-reason:hover { border-color: var(--brand); }
+.ap-pdr-reason:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+@media (max-width: 600px) { .ap-pdr-acts .rk-btn { flex: 1 1 100%; } }
+
 /* ---- Terkait and the refused delete (contract 0106 §9) ---- */
 .ap-links { list-style: none; margin: 0; padding: 0; }
 .ap-links li + li { border-top: 1px solid var(--line); }

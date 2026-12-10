@@ -75,6 +75,7 @@
     "docs.js",
     "history.js",
     "trash.js",
+    "datarequests.js",
     "timeline.js",
     "comments.js",
     "assignments.js",

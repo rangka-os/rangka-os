@@ -5,7 +5,7 @@ attachments and CSV imports. It is plain React (UMD) plus the design system, wit
 a Rangka kernel over `/api/v1`. The kernel serves this folder at `/app/` (`/` redirects there). Routes are hash routes,
 so deep links survive a reload and the kernel needs no SPA fallback:
 
-`#/d/<dashboard>` · `#/r/<model>` · `#/r/<model>/new` · `#/r/<model>/<name>` · `#/approvals` · `#/import/<import>` · `#/proses` · `#/proses/<process>` · `#/w/<screen>` · `#/sampah` · `#/sampah/<model>/<uid>` · `#/pengaturan/katalog` · `#/pengaturan/tim` · `#/masuk/tautan?t=<token>`
+`#/d/<dashboard>` · `#/r/<model>` · `#/r/<model>/new` · `#/r/<model>/<name>` · `#/approvals` · `#/import/<import>` · `#/proses` · `#/proses/<process>` · `#/w/<screen>` · `#/sampah` · `#/sampah/<model>/<uid>` · `#/permintaan-data` · `#/permintaan-data/baru[/<model>/<name>]` · `#/permintaan-data/<id>` · `#/pengaturan/katalog` · `#/pengaturan/tim` · `#/masuk/tautan?t=<token>`
 
 The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
 

@@ -634,6 +634,24 @@
         return res.blob().then(function (b) { return { blob: b, filename: m ? m[1] : "log-audit.csv" }; });
       });
     };
+    /* ----- personal data requests under UU PDP (contract 0128 §5): the owner's register */
+    api.dataRequests = function (o) {
+      o = o || {};
+      return json("GET", "/api/v1/data-requests" + qs([["state", o.state], ["before", o.before], ["limit", o.limit]]));
+    };
+    api.dataRequest = function (id) { return json("GET", "/api/v1/data-requests/" + enc(id)); };
+    api.createDataRequest = function (body) { return json("POST", "/api/v1/data-requests", body); };
+    api.completeDataRequest = function (id) { return json("POST", "/api/v1/data-requests/" + enc(id) + "/complete"); };
+    api.rejectDataRequest = function (id, reason) { return json("POST", "/api/v1/data-requests/" + enc(id) + "/reject", { reason: reason }); };
+    api.notifiedDataRequest = function (id) { return json("POST", "/api/v1/data-requests/" + enc(id) + "/notified"); };
+    /** The copy of an access request (contract 0128 §7): GET …/export → {blob, filename}; rejects with ApiError. */
+    api.dataRequestExport = function (id) {
+      return raw("GET", "/api/v1/data-requests/" + enc(id) + "/export").then(function (res) {
+        if (res.status < 200 || res.status >= 300) return failure(res).then(function (e) { throw e; });
+        var m = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "");
+        return res.blob().then(function (b) { return { blob: b, filename: m ? m[1] : "data-pribadi.zip" }; });
+      });
+    };
     /* ----- record timeline (contract 0105 §4): newest first; before is the next of the previous page */
     api.timeline = function (model, name, before, limit) {
       var q = [];
@@ -875,8 +893,14 @@
         catalogue: false,
         tasks: false, // Tugas saya (contract 0113): on when GET /api/v1/assignments answers
         // Sampah (contract 0104 §10): a kernel that keeps a bin says so per model in /meta
-        trash: Object.keys(meta.models || {}).some(function (k) { return (meta.models[k] || {}).trash === true; })
+        trash: Object.keys(meta.models || {}).some(function (k) { return (meta.models[k] || {}).trash === true; }),
+        // Permintaan data pribadi (contract 0128 §9): the owner, when some model has a personal field
+        dataRequests: false
       };
+      var owner = ((meta.user && meta.user.roles) || []).indexOf("owner") >= 0;
+      var personal = Object.keys(meta.models || {}).some(function (k) {
+        return ((meta.models[k] || {}).fields || []).some(function (fd) { return fd && fd.personal === true; });
+      });
       return api.approvals({ state: "pending", limit: 1 }).then(function () {
         f.approvals = true;
       }, function (e) {
@@ -891,6 +915,13 @@
         // Tugas saya: an older kernel answers 404 and the entry, the form's Tugas and the list toggle stay off
         return Promise.resolve().then(function () { return api.myTasks({ limit: 1 }); }).then(function (r) { f.tasks = true; f.taskCount = (r && r.open) || 0; },
           function (e) { f.tasks = !isMissingRoute(e); });
+      }).then(function () {
+        // the badge counts requests due within 24 hours or overdue; an older kernel answers 404 and the entry stays off
+        if (!owner || !personal || !api.dataRequests) return;
+        return Promise.resolve().then(function () { return api.dataRequests({ state: "open", limit: 1 }); }).then(function (r) {
+          f.dataRequests = true;
+          f.dataRequestCount = ((r && r.counts && r.counts.due_soon) || 0) + ((r && r.counts && r.counts.overdue) || 0);
+        }, function () { f.dataRequests = false; });
       }).then(function () {
         f.attachments = attachmentsOK;
         return f;

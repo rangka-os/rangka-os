@@ -71,6 +71,10 @@
     if (parts[0] === "tugas" && parts.length === 1) return { kind: "tasks" }; // Tugas saya (contract 0113 §8)
     if (parts[0] === "ubah-massal" && parts.length === 2) return { kind: "bulkEdit", id: parts[1] }; // a bulk edit's result (contract 0119 §6)
     if (parts[0] === "sampah" && parts.length === 3) return { kind: "trash", model: parts[1], uid: parts[2] };
+    // Permintaan data pribadi (contract 0128 §9): the register, a new request (for a record), one request
+    if (parts[0] === "permintaan-data" && parts.length === 1) return { kind: "dataRequests" };
+    if (parts[0] === "permintaan-data" && parts[1] === "baru" && (parts.length === 2 || parts.length === 4)) return { kind: "dataRequests", isNew: true, model: parts[2] || null, record: parts[3] || null };
+    if (parts[0] === "permintaan-data" && parts.length === 2) return { kind: "dataRequests", id: parts[1] };
     if (parts[0] === "import" && parts.length === 2) return { kind: "import", import: parts[1] };
     if (parts[0] === "laporan" && parts.length === 1) return { kind: "reports" }; // contract 0120 §10
     if (parts[0] === "laporan" && parts.length === 2) { // #/laporan/<name>?p.<param>=<value>
@@ -353,6 +357,8 @@
     }
     if (Object.keys(meta.reports || {}).length) more.push({ id: "laporan", label: T("Laporan"), icon: "chart" }); // contract 0120 §10
     if (features.trash) more.push({ id: "sampah", label: T("Sampah"), icon: "delete" }); // contract 0104 §10
+    if (features.dataRequests) more.push({ id: "permintaan-data", label: T("Permintaan data pribadi"), icon: "shield", // contract 0128 §9
+      count: features.dataRequestCount > 0 ? features.dataRequestCount : undefined });
     return { more: more, imports: imports };
   }
 
@@ -556,6 +562,7 @@
       case "processes": case "process": return "proses";
       case "import": return "import/" + route.import;
       case "trash": return "sampah";
+      case "dataRequests": return "permintaan-data";
       case "tasks": return "tugas";
       case "reports": return "laporan";
       case "catalogue": return "pengaturan/katalog";
@@ -910,7 +917,7 @@
   }
 
   /* ---------------------------------------------------------------- views */
-  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", language: "LanguagePage", audit: "AuditPage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage", tasks: "TasksPage", bulkEdit: "BulkEditPage", reports: "ReportsPage" };
+  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", language: "LanguagePage", audit: "AuditPage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage", dataRequests: "DataRequestsPage", tasks: "TasksPage", bulkEdit: "BulkEditPage", reports: "ReportsPage" };
 
   function Placeholder(p) {
     return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: p.title, actions: p.home ? h(R.Button, { onClick: function () { RA.navigate(p.home); } }, T("Ke beranda")) : null }, p.children));
@@ -923,6 +930,7 @@
     if (route.kind === "work") return !!(meta.screens || {})[route.screen];
     if (route.kind === "processes" || route.kind === "process") return !!(features && features.processes);
     if (route.kind === "trash") return !!(features && features.trash);
+    if (route.kind === "dataRequests") return !!(features && features.dataRequests);
     if (route.kind === "tasks") return !!(features && features.tasks);
     if (route.kind === "reports") return route.report ? !!(meta.reports || {})[route.report] : Object.keys(meta.reports || {}).length > 0;
     // the catalogue and Tim pages answer "no access" themselves

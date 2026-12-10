@@ -2390,6 +2390,51 @@ def test_delete_blocked_by_links(page, ctx):
     page.wait_for_function("() => location.hash === '#/r/sales_invoice'", timeout=10000)
 
 
+def test_personal_data_erasure(page, ctx):
+    """Contract 0128 §9: the owner records an erasure request from a customer's form, sees its target deadline and what it
+    reaches, and erases: the customer's name carries the marker and its submitted invoice keeps its total."""
+    h = Http(ctx.base).login(*ctx.owner)
+    st, cust = h.call("POST", "/api/v1/r/customer", {"customer_name": "Bu Sari Wulandari", "phone": "081234567890", "city": "Depok"})
+    assert st == 201, f"customer: {st} {cust}"
+    name = cust["name"]
+    st, inv = h.call("POST", "/api/v1/r/sales_invoice", {"customer": name, "outlet": "OUT-01", "items": [{"item": "BRG-0044", "qty": 1}]})
+    assert st == 201, f"invoice: {st} {inv}"
+    st, inv = h.call("POST", "/api/v1/r/sales_invoice/" + urllib.parse.quote(inv["name"]) + "/submit", {"force": True})
+    assert st in (200, 202), f"submit: {st} {inv}"
+    if st == 202:
+        return  # an approval policy holds it in this run; the kernel tests cover the erasure of a submitted invoice
+    total = inv["grand_total"]
+    open_route(page, ctx, "#/r/customer/" + urllib.parse.quote(name))
+    wait_form(page)
+    more_item(page, "Catat permintaan data pribadi").click()
+    page.wait_for_function("(n) => location.hash === '#/permintaan-data/baru/customer/' + encodeURIComponent(n)", arg=name, timeout=10000)
+    form = main_area(page).locator("form.ap-pdr-form")
+    form.wait_for(timeout=10000)
+    assert form.get_by_label("Data milik siapa").input_value() == name, "the record is filled in"
+    form.locator("label.rk-check", has_text="Hapus data").click()
+    form.get_by_label("Siapa yang meminta, lewat apa").fill("Bu Sari lewat WhatsApp")
+    form.get_by_role("button", name="Catat permintaan").click()
+    page.wait_for_function("() => /^#\\/permintaan-data\\/pdr_/.test(location.hash)", timeout=10000)
+    main = main_area(page)
+    main.get_by_text("UU PDP tidak menetapkan batas jam").wait_for(timeout=10000)
+    assert "(target)" in main.inner_text(), "an erasure's deadline is a target"
+    assert "Faktur penjualan" in main.inner_text(), f"the scope names the linked invoices: {main.inner_text()}"
+    page.get_by_role("button", name="Hapus data pribadi").click()
+    dlg = page.get_by_role("alertdialog")
+    dlg.wait_for(timeout=5000)
+    assert "tidak bisa dikembalikan" in dlg.inner_text(), dlg.inner_text()
+    dlg.get_by_role("button", name="Ya, hapus data pribadinya").click()
+    main.get_by_text("Data pribadinya sudah diganti").wait_for(timeout=15000)
+    st, c = h.call("GET", "/api/v1/r/customer/" + urllib.parse.quote(name))
+    assert st == 200 and c["customer_name"].startswith("Dihapus-") and not c["phone"] and c["city"] == "Depok", f"customer: {c}"
+    st, i = h.call("GET", "/api/v1/r/sales_invoice/" + urllib.parse.quote(inv["name"]))
+    assert st == 200 and i["docstatus"] == 1 and i["grand_total"] == total, f"invoice kept: {i}"
+    page.get_by_role("button", name="Tandai pemohon sudah diberi tahu").click()
+    main.get_by_text("Pemohon diberi tahu").wait_for(timeout=10000)
+    page.evaluate("() => { location.hash = '#/permintaan-data'; }")
+    main.locator(".ap-trash-list li", has_text="Hapus data").first.wait_for(timeout=10000)
+
+
 def test_server_errors_win(page, ctx):
     ctx.allow_http(422, r"/api/v1/r/sales_invoice$")
     posts = []
@@ -7029,6 +7074,18 @@ body: 'Nilai {record.value}, tahap {record.stage}'
 """
 
 
+def enable_personal_fields(apps):
+    """Mark the temp catalogue's customer name, phone and NPWP personal (contract 0128 §1), for Permintaan data pribadi."""
+    p = os.path.join(apps, "core", "models", "customer.rk")
+    with open(p) as f:
+        text = f.read()
+    for label in ("    label: {id: Nama pelanggan}\n", "    label: {id: Nomor WhatsApp}\n", "    label: {id: NPWP}\n"):
+        assert label in text, f"customer.rk has no {label!r}"
+        text = text.replace(label, label + "    personal: true\n", 1)
+    with open(p, "w") as f:
+        f.write(text)
+
+
 def enable_messages(apps):
     """A message file in the crm app (contract 0116 §5), for Ubah pesan."""
     os.makedirs(os.path.join(apps, "crm", "messages"), exist_ok=True)
@@ -7498,6 +7555,7 @@ def main():
         enable_queue_dashboard(APPS)
         enable_chart_dashboard(APPS)
         enable_messages(APPS)
+        enable_personal_fields(APPS)
         pg_started = True  # stop even after a failed start: it may have left a cluster behind
         pg = subprocess.run([pgtemp, "start"], capture_output=True, text=True, env=env, timeout=180)
         if pg.returncode:

@@ -1045,6 +1045,10 @@
     if (renameOffered(mm, can, isNew, ctx.readOnly) && ctx.api.rename && !(sub && own && !bannerOn)) {
       more.push({ label: T("Ganti nama"), icon: "edit", disabled: dirty || !!busy, onSelect: function () { if (!busyRef.current) setRdlg({ value: rec.name, merge: false, error: "" }); } });
     }
+    // Catat permintaan data pribadi (contract 0128 §9): the owner, on a record of a model with personal fields
+    if (!ctx.readOnly && !isNew && ctx.features && ctx.features.dataRequests && RA.dataRequestSubject && RA.dataRequestSubject(ctx.meta, m)) {
+      more.push({ label: T("Catat permintaan data pribadi"), icon: "shield", onSelect: function () { ctx.navigate("#/permintaan-data/baru/" + enc(m) + "/" + enc(rec.name)); } });
+    }
     // Hapus: a saved record that is not submitted, for who may delete it; never while its request waits
     if (!ctx.readOnly && !isNew && allowed("delete") && ctx.api.remove && !(sub && docstatus === 1) && !(sub && own && !bannerOn)) {
       more.push({ label: T("Hapus"), icon: "delete", danger: true, onSelect: function () { if (!busyRef.current) setConfirmDel(true); } });

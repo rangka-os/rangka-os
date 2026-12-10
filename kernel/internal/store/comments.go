@@ -248,7 +248,7 @@ func commentRIDTodo(ctx context.Context, q pg.Querier) (bool, error) {
 // the record table's backfill (they list by name meanwhile). It never changes BackfillRIDs' done.
 func backfillCommentRIDs(ctx context.Context, c ridConn, deadline time.Time) (filled int64, err error) {
 	var models []string
-	if err := ridTx(ctx, c, "", false, func(tx *pg.Tx) error {
+	if err := ridTx(ctx, c, "", ridNoLock, func(tx *pg.Tx) error {
 		r, err := tx.Query(ctx, `select distinct model from rk_comments where rid is null`)
 		if err != nil {
 			return err
@@ -264,7 +264,7 @@ func backfillCommentRIDs(ctx context.Context, c ridConn, deadline time.Time) (fi
 		t := TableName(model)
 		for !time.Now().After(deadline) && ctx.Err() == nil {
 			var n int64
-			err := ridTx(ctx, c, "", false, func(tx *pg.Tx) error {
+			err := ridTx(ctx, c, "", ridNoLock, func(tx *pg.Tx) error {
 				got, err := tx.Query(ctx, "select pg_try_advisory_xact_lock(hashtextextended($1, $2)), to_regclass($3) is not null", commentRIDLock, ridLockSeed, t)
 				if err != nil {
 					return err

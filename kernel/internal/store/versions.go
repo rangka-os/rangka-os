@@ -247,8 +247,8 @@ func ridTodo(ctx context.Context, q pg.Querier) ([]string, error) {
 // statement, each in its own short transaction (resumable: a restart goes on with the rows still empty), until
 // deadline. With nothing to fill it returns at once after one catalog query. Otherwise it holds one pooled connection
 // for the run (it never needs a second) and keeps no session state: every batch and every constraint step is a
-// transaction that first takes the table's transaction advisory lock and skips its work when another runner holds
-// it, so it works behind a transaction pooler. A table counts as filled only when no row is left without a uid; rows
+// transaction that first takes the table's transaction advisory lock (a batch queues for it briefly, so two runners
+// take turns; a constraint step skips its work when another runner holds it), so it works behind a transaction pooler. A table counts as filled only when no row is left without a uid; rows
 // writers hold are skipped, and a table whose last rows stay held (or that another runner keeps working) is left for a
 // later run after ridHeldGrace. A filled table is made not null through a check added not valid and validated, each
 // step with a short lock timeout; a check a later step leaves behind is dropped again, so a failed run never leaves a
@@ -313,10 +313,28 @@ var (
 	errRIDDone  = errors.New("store: the column is already not null")
 )
 
+// How a backfill transaction takes its table's advisory lock: not at all (ridNoLock), or try once and answer
+// errRIDBusy when another runner holds it (ridTryLock, the constraint steps), or queue for it up to ridFillWait
+// (ridQueueLock, the fill batches). Advisory lock waiters are served first come, first served, so two runners on one
+// table take turns batch by batch: a runner that just committed a batch queues behind the one already waiting instead
+// of taking the lock again before it (with a try lock and a polling waiter, the busy runner kept winning and the
+// other never filled a row).
+type ridLock int
+
+const (
+	ridNoLock ridLock = iota
+	ridTryLock
+	ridQueueLock
+)
+
+// ridFillWait bounds how long a fill batch queues for its table's lock: about three batches of another runner. Past
+// it (another runner's constraint step, or a long batch) the batch counts as busy.
+const ridFillWait = "1s"
+
 // ridTx runs body in one short transaction on c whose first statement clears the row-level org for the transaction
-// (rk_org_ok then admits every org, whatever session value a pooled server connection carries), then, with lock,
-// takes table's advisory lock (errRIDBusy when another runner holds it) and bounds lock waits with ridLockTimeout.
-func ridTx(ctx context.Context, c ridConn, table string, lock bool, body func(tx *pg.Tx) error) error {
+// (rk_org_ok then admits every org, whatever session value a pooled server connection carries), then takes table's
+// advisory lock as lock says (errRIDBusy when another runner holds it) and bounds lock waits with ridLockTimeout.
+func ridTx(ctx context.Context, c ridConn, table string, lock ridLock, body func(tx *pg.Tx) error) error {
 	tx, err := c.Begin(ctx)
 	if err != nil {
 		return err
@@ -325,14 +343,28 @@ func ridTx(ctx context.Context, c ridConn, table string, lock bool, body func(tx
 	if _, err := tx.Query(ctx, "select set_config('rangka.org', '', true)"); err != nil {
 		return err
 	}
-	if lock {
-		got, err := tx.Query(ctx, "select pg_try_advisory_xact_lock(hashtextextended($1, $2))", "rk_rid_backfill|"+table, ridLockSeed)
+	key := "rk_rid_backfill|" + table
+	switch lock {
+	case ridTryLock:
+		got, err := tx.Query(ctx, "select pg_try_advisory_xact_lock(hashtextextended($1, $2))", key, ridLockSeed)
 		if err != nil {
 			return err
 		}
 		if len(got.Rows) != 1 || got.Rows[0][0] != true {
 			return errRIDBusy
 		}
+	case ridQueueLock:
+		if _, err := tx.Exec(ctx, "set local lock_timeout = '"+ridFillWait+"'"); err != nil {
+			return err
+		}
+		if _, err := tx.Query(ctx, "select pg_advisory_xact_lock(hashtextextended($1, $2))", key, ridLockSeed); err != nil {
+			if pgCode(err) == "55P03" { // still held after ridFillWait
+				return errRIDBusy
+			}
+			return err
+		}
+	}
+	if lock != ridNoLock {
 		if _, err := tx.Exec(ctx, "set local lock_timeout = '"+ridLockTimeout+"'"); err != nil {
 			return err
 		}
@@ -368,7 +400,7 @@ func ridCheck(ctx context.Context, q pg.Querier, table string) (name string, exi
 // ridFillBatch fills up to ridBackfillBatch of table's empty uids, skipping rows writers hold.
 func ridFillBatch(ctx context.Context, c ridConn, table string) (n int64, err error) {
 	t := pg.QuoteIdent(table)
-	err = ridTx(ctx, c, table, true, func(tx *pg.Tx) error {
+	err = ridTx(ctx, c, table, ridQueueLock, func(tx *pg.Tx) error {
 		r, err := tx.Exec(ctx, fmt.Sprintf(`update %s set _rid = gen_random_uuid() where ctid in (select ctid from %s where _rid is null limit %d for update skip locked)`,
 			t, t, ridBackfillBatch))
 		if err == nil {
@@ -383,7 +415,7 @@ func ridFillBatch(ctx context.Context, c ridConn, table string) (n int64, err er
 // uid, else the helper check added not valid unless it exists already (an earlier run's or another runner's, validated
 // or not, is kept, so a validated one is never swapped for one that is not).
 func ridAddStep(ctx context.Context, c ridConn, table string) error {
-	return ridTx(ctx, c, table, true, func(tx *pg.Tx) error {
+	return ridTx(ctx, c, table, ridTryLock, func(tx *pg.Tx) error {
 		if nn, err := ridNotNull(ctx, tx, table); err != nil || nn {
 			if err == nil {
 				err = errRIDDone
@@ -408,7 +440,7 @@ func ridAddStep(ctx context.Context, c ridConn, table string) error {
 // ridValidateStep validates the helper check (a scan under a lock that lets reads and writes go on; a validated check
 // validates again at no cost).
 func ridValidateStep(ctx context.Context, c ridConn, table string) error {
-	return ridTx(ctx, c, table, true, func(tx *pg.Tx) error {
+	return ridTx(ctx, c, table, ridTryLock, func(tx *pg.Tx) error {
 		_, err := tx.Exec(ctx, fmt.Sprintf("alter table %s validate constraint %s", pg.QuoteIdent(table), pg.QuoteIdent(identName(table+"_rid_nn"))))
 		return err
 	})
@@ -418,7 +450,7 @@ func ridValidateStep(ctx context.Context, c ridConn, table string) error {
 // (so set not null never scans the table under its exclusive lock): errRIDDone when the column is already not null,
 // errRIDLater when the check is missing or not validated.
 func ridFinalStep(ctx context.Context, c ridConn, table string) error {
-	return ridTx(ctx, c, table, true, func(tx *pg.Tx) error {
+	return ridTx(ctx, c, table, ridTryLock, func(tx *pg.Tx) error {
 		if nn, err := ridNotNull(ctx, tx, table); err != nil || nn {
 			if err == nil {
 				err = errRIDDone
@@ -495,7 +527,7 @@ func backfillTable(ctx context.Context, c ridConn, table string, deadline time.T
 		// a batch can fill nothing while rows are still empty: their writers hold them (skipped while locked, or
 		// changed after the batch's snapshot); the table counts as filled only when no row is left empty
 		var left bool
-		if err := ridTx(ctx, c, table, false, func(tx *pg.Tx) error {
+		if err := ridTx(ctx, c, table, ridNoLock, func(tx *pg.Tx) error {
 			var err error
 			left, err = ridEmptyLeft(ctx, tx, table)
 			return err
@@ -519,7 +551,7 @@ func backfillTable(ctx context.Context, c ridConn, table string, deadline time.T
 		return false, filled, nil
 	}
 	cleanup := func() {
-		_ = ridTx(ctx, c, table, true, func(tx *pg.Tx) error {
+		_ = ridTx(ctx, c, table, ridTryLock, func(tx *pg.Tx) error {
 			_, err := tx.Exec(ctx, fmt.Sprintf("alter table %s drop constraint if exists %s", pg.QuoteIdent(table), pg.QuoteIdent(identName(table+"_rid_nn"))))
 			return err
 		})

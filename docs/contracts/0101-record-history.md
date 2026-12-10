@@ -59,9 +59,11 @@ loads tables in foreign-key order, and a reference to a session row broke restor
   work there in short transactions, so it never needs a second connection (a request-only pool of 2 is enough) and
   holds no snapshot between statements (vacuum keeps working). Nothing it relies on outlives a transaction, so it
   works behind a transaction pooler (contract 0040 §5): every batch and every constraint step first takes the table's
-  transaction advisory lock (`pg_try_advisory_xact_lock(hashtextextended('rk_rid_backfill|<table>', 101))`) and skips
-  its work when another runner holds it. Two runners interleave their batches on a table (each skips the other's
-  locked rows); the step that adds the check re-checks, under the lock, that no row is empty, so a runner never
+  transaction advisory lock (`hashtextextended('rk_rid_backfill|<table>', 101)`). A constraint step tries it once
+  (`pg_try_advisory_xact_lock`) and skips its work when another runner holds it; a batch queues for it
+  (`pg_advisory_xact_lock` under a 1 s `lock_timeout`, then it counts as busy). Lock waiters are served in order, so
+  two runners take turns batch by batch on a table instead of the one that just committed taking the lock again
+  before the other (each also skips the other's locked rows); the step that adds the check re-checks, under the lock, that no row is empty, so a runner never
   tightens a table another is still filling. Each of these transactions first runs `select set_config('rangka.org',
   '', true)`: a pooled server connection may carry another org's session value, and row security must not hide any
   org's empty rows from the fill or the check.

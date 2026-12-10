@@ -89,6 +89,7 @@ export default defineConfig({
           { text: '.rk files', link: '/guide/rk-files' },
           { text: 'Your first app', link: '/guide/first-app' },
           { text: 'Print formats', link: '/guide/print-formats' },
+          { text: 'Public forms', link: '/guide/public-forms' },
           { text: 'Process canvas', link: '/guide/process-canvas' },
           { text: 'Zafdoz in the app', link: '/guide/assistant' }
         ] }

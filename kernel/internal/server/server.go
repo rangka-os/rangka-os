@@ -82,6 +82,9 @@ type Config struct {
 	// AllowUnsignedPackages loads source local, signed: false lock entries (contract 0004 §8 dev mode); honoured
 	// only on deploy target dev or desktop and never with RequestOnly (§11).
 	AllowUnsignedPackages bool
+	// Registry is metadata the caller already loaded and validated (`rangka test` builds one kernel per test file,
+	// contract 0137): New uses it instead of loading the directories again. nil = LoadRegistry.
+	Registry *meta.Registry
 }
 
 // allowUnsigned reports whether unsigned dev packages may load: the flag, on deploy target dev (the default) or
@@ -245,9 +248,12 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	reg, err := LoadRegistry(cfg)
-	if err != nil {
-		return nil, err
+	reg := cfg.Registry
+	if reg == nil {
+		var err error
+		if reg, err = LoadRegistry(cfg); err != nil {
+			return nil, err
+		}
 	}
 	ups, err := upstreams(reg.SystemConfig("auth.upstream"), os.LookupEnv)
 	if err != nil {

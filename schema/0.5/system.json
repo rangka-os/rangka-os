@@ -29,7 +29,7 @@
         "url": {
           "type": "string",
           "pattern": "^(\\$\\{[A-Z][A-Z0-9_]*\\}|[^$].*)$",
-          "description": "A literal or ${ENV_VAR}. Secrets must use ${…}; the validator refuses literal passwords and keys."
+          "description": "The OTLP/HTTP collector base URL (contract 0131 §4). The kernel reads it only as a ${ENV_VAR} reference, from the operator's environment; a literal is ignored. RANGKA_OTLP_ENDPOINT in the environment wins. Secrets must use ${…}; the validator refuses literal passwords and keys."
         },
         "pool": {
           "type": "integer",
@@ -615,6 +615,7 @@
           "description": "A literal or ${ENV_VAR}. Secrets must use ${…}; the validator refuses literal passwords and keys."
         },
         "log_level": {
+          "description": "The level of the structured (JSON) log, set at start and at every reload.",
           "enum": [
             "debug",
             "info",
@@ -625,7 +626,8 @@
         },
         "metrics": {
           "type": "boolean",
-          "default": true
+          "default": true,
+          "description": "GET /metrics in the Prometheus text format (contract 0131 §3); it also needs RANGKA_METRICS_TOKEN in the environment, which the scraper sends as a bearer token. false: 404 even with the token."
         }
       }
     },

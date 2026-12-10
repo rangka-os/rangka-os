@@ -15,10 +15,12 @@ import (
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/cache"
+	"github.com/rangka-os/rangka-os/kernel/internal/errlog"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/plan"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
+	"github.com/rangka-os/rangka-os/kernel/internal/telemetry"
 )
 
 // Actor is who performs an operation.
@@ -80,6 +82,10 @@ type Engine struct {
 	// Webhooks offers record events and emit steps to the org's outbound webhook subscriptions (contract 0092); the
 	// server turns it on. Off: no subscription is read and no delivery is made.
 	Webhooks bool
+	// Errors is the error log a failed flow run is entered in (contract 0131 §1); nil = none.
+	Errors *errlog.Recorder
+	// Tel traces flow runs when OTLP traces are on (contract 0131 §4); nil = none.
+	Tel *telemetry.Telemetry
 
 	// TolerateMissingTables makes a dashboard widget over a table that does not exist yet carry an error
 	// instead of failing the dashboard (live preview of a change set, contract 0015 §4).
@@ -358,7 +364,10 @@ func (e *Engine) run(ctx context.Context, a Actor, fn func(o *op) error) error {
 		}
 	}
 	if err != nil && errors.Is(err, errConflict) {
-		return conflict("write_conflict", "Data ini sedang diubah orang lain bersamaan. Coba simpan lagi.")
+		err = conflict("write_conflict", "Data ini sedang diubah orang lain bersamaan. Coba simpan lagi.")
+	}
+	if err != nil {
+		e.captureFlow(ctx, a, err)
 	}
 	return err
 }

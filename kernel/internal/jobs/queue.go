@@ -12,14 +12,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
+	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
+	"github.com/rangka-os/rangka-os/kernel/internal/errlog"
+	"github.com/rangka-os/rangka-os/kernel/internal/logx"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
+	"github.com/rangka-os/rangka-os/kernel/internal/telemetry"
 )
 
 // Job is a claimed job.
@@ -30,6 +37,9 @@ type Job struct {
 	Args        map[string]any `json:"args"`
 	Attempt     int            `json:"attempt"`
 	MaxAttempts int            `json:"max_attempts"`
+	// RequestID is the id of the request that queued the job ("" for the scheduler's and the kernel's own jobs,
+	// contract 0131 §2).
+	RequestID string `json:"request_id,omitempty"`
 }
 
 // Permanent is an error a retry cannot fix (a connector without its keys, a 4xx the action does not retry): the job
@@ -69,10 +79,14 @@ type Queue struct {
 	Backoff     func(attempt int) time.Duration
 	Handlers    map[string]Handler
 	Log         func(format string, args ...any)
-	wake        chan struct{}
-	wg          sync.WaitGroup
-	running     bool
-	mu          sync.Mutex
+	// Errors is the error log a failed run is entered in (contract 0131 §1); nil = none.
+	Errors *errlog.Recorder
+	// Tel counts and traces job runs (contract 0131 §3, §4); nil = none.
+	Tel     *telemetry.Telemetry
+	wake    chan struct{}
+	wg      sync.WaitGroup
+	running bool
+	mu      sync.Mutex
 }
 
 // New makes a queue (workers from system.rk queue.workers, retries from queue.retries).
@@ -115,8 +129,9 @@ func (q *Queue) Enqueue(ctx context.Context, qr pg.Querier, kind, org string, ar
 	if args == nil {
 		args = map[string]any{}
 	}
-	res, err := qr.Query(ctx, `insert into rk_jobs (kind, org_id, args, max_attempts, unique_key, scheduled_at) values ($1, $2, $3, $4, $5, $6)
-		on conflict (unique_key) where unique_key is not null do nothing returning id`, kind, org, pg.JSON{V: args}, max, uk, runAt)
+	// the request that queued the job (contract 0131 §2): its failure is entered in the error log under that id
+	res, err := qr.Query(ctx, `insert into rk_jobs (kind, org_id, args, max_attempts, unique_key, scheduled_at, request_id) values ($1, $2, $3, $4, $5, $6, $7)
+		on conflict (unique_key) where unique_key is not null do nothing returning id`, kind, org, pg.JSON{V: args}, max, uk, runAt, logx.RequestID(ctx))
 	if err != nil {
 		return 0, err
 	}
@@ -177,7 +192,7 @@ func (q *Queue) RunOne(ctx context.Context) (bool, error) {
 	res, err := q.DB.Query(ctx, `update rk_jobs set state = 'running', attempt = attempt + 1, attempted_at = now()
 		where id = (select id from rk_jobs where state in ('available', 'retryable') and scheduled_at <= now()
 			order by scheduled_at, id for update skip locked limit 1)
-		returning id, kind, org_id, args, attempt, max_attempts`)
+		returning id, kind, org_id, args, attempt, max_attempts, request_id`)
 	if err != nil {
 		return false, err
 	}
@@ -187,17 +202,33 @@ func (q *Queue) RunOne(ctx context.Context) (bool, error) {
 	r := res.Rows[0]
 	j := &Job{ID: r[0].(int64), Kind: r[1].(string), Org: r[2].(string), Attempt: int(r[4].(int64)), MaxAttempts: int(r[5].(int64))}
 	j.Args, _ = r[3].(map[string]any)
+	j.RequestID, _ = r[6].(string)
 	q.event(ctx, j, "running")
+	// the run's context (contract 0131 §2): its log lines and error log entries name the job and the request that
+	// queued it; a job queued by no request gets a fresh request id, so its lines still join
+	rid := j.RequestID
+	if rid == "" {
+		rid = logx.NewRequestID()
+	}
+	jctx := errlog.Track(logx.With(ctx, slog.String("request_id", rid), slog.Int64("job_id", j.ID)))
+	jctx, span := q.Tel.StartSpan(jctx, "job "+j.Kind, telemetry.KindConsumer, "")
+	span.Set("rangka.job.id", j.ID)
+	span.Set("rangka.job.kind", j.Kind)
+	span.Set("rangka.job.attempt", j.Attempt)
+	span.Set("rangka.request_id", rid)
+	started := time.Now()
 	h := q.Handlers[j.Kind]
 	var out any
 	if h == nil {
 		err = fmt.Errorf("no handler for job kind %q", j.Kind)
 	} else {
-		out, err = safeRun(ctx, h, j)
+		out, err = safeRun(jctx, h, j)
 	}
 	if err == nil {
 		_, uerr := q.DB.Query(ctx, "update rk_jobs set state = 'completed', finalized_at = now(), result = $2 where id = $1", j.ID, pg.JSON{V: out})
 		q.event(ctx, j, "completed")
+		q.Tel.JobDone(j.Kind, "completed", time.Since(started))
+		span.End()
 		return true, uerr
 	}
 	var df *Defer
@@ -209,9 +240,13 @@ func (q *Queue) RunOne(ctx context.Context) (bool, error) {
 		_, uerr := q.DB.Query(ctx, `update rk_jobs set state = 'available', attempt = greatest(attempt - 1, 0),
 			scheduled_at = now() + make_interval(secs => $2) where id = $1`, j.ID, after.Seconds())
 		q.event(ctx, j, "available")
+		q.Tel.JobDone(j.Kind, "deferred", time.Since(started))
+		span.End()
 		return true, uerr
 	}
-	entry := map[string]any{"at": time.Now().UTC().Format(time.RFC3339), "attempt": j.Attempt, "error": err.Error()}
+	// the stored error is redacted (contract 0131 §2): the job monitor shows it to the owner
+	msg := logx.RedactString(err.Error())
+	entry := map[string]any{"at": time.Now().UTC().Format(time.RFC3339), "attempt": j.Attempt, "error": msg}
 	state := "retryable"
 	var perm *Permanent
 	if j.Attempt >= j.MaxAttempts || errors.As(err, &perm) {
@@ -222,6 +257,16 @@ func (q *Queue) RunOne(ctx context.Context) (bool, error) {
 		finalized_at = case when $2 = 'discarded' then now() else null end where id = $1`,
 		j.ID, state, pg.JSON{V: []any{entry}}, q.retryDelay(j, err).Seconds())
 	q.event(ctx, j, state)
+	q.Tel.JobDone(j.Kind, state, time.Since(started))
+	span.Fail(msg)
+	span.End()
+	if !errlog.Captured(jctx) { // a flow job's failure is the engine's flow entry already
+		level := errlog.LevelWarn // a retry may still succeed
+		if state == "discarded" {
+			level = errlog.LevelError
+		}
+		q.Errors.Capture(jctx, errlog.Entry{Org: j.Org, Source: errlog.SourceJob, Kind: j.Kind, Level: level, Message: msg, Attempt: j.Attempt})
+	}
 	q.Log("jobs: job %d (%s) attempt %d failed: %v", j.ID, j.Kind, j.Attempt, err)
 	return true, uerr
 }
@@ -261,10 +306,11 @@ func (q *Queue) Counts(ctx context.Context) (map[string]int64, error) {
 	return out, nil
 }
 
-const jobCols = `id, kind, queue, state, attempt, max_attempts, created_at, scheduled_at, finalized_at, errors, args, org_id, result`
+const jobCols = `id, kind, queue, state, attempt, max_attempts, created_at, scheduled_at, attempted_at, finalized_at, errors, args, org_id, result, request_id`
 
-// jobOut is the job shape of CONTRACTS v0.1 decision 8.
-func jobOut(m map[string]any) map[string]any {
+// jobOut is the job shape of CONTRACTS v0.1 decision 8, with the request that queued it and the job it replays
+// (contract 0131 §2). Errors are redacted again on the way out: rows written before redaction may hold a secret.
+func jobOut(m map[string]any, full bool) map[string]any {
 	ts := func(v any) any {
 		if t, ok := v.(time.Time); ok {
 			return t.UTC().Format(time.RFC3339)
@@ -272,45 +318,130 @@ func jobOut(m map[string]any) map[string]any {
 		return nil
 	}
 	var lastErr any
-	if l, ok := m["errors"].([]any); ok && len(l) > 0 {
-		if e, ok := l[len(l)-1].(map[string]any); ok {
-			lastErr = e["error"]
+	attempts := []any{}
+	if l, ok := m["errors"].([]any); ok {
+		for _, x := range l {
+			e, ok := x.(map[string]any)
+			if !ok {
+				continue
+			}
+			msg, _ := e["error"].(string)
+			msg = logx.RedactString(msg)
+			lastErr = msg
+			attempts = append(attempts, map[string]any{"at": e["at"], "attempt": e["attempt"], "error": msg})
 		}
 	}
-	return map[string]any{"id": m["id"], "kind": m["kind"], "queue": m["queue"], "state": m["state"], "attempt": m["attempt"],
+	args, _ := m["args"].(map[string]any)
+	out := map[string]any{"id": m["id"], "kind": m["kind"], "queue": m["queue"], "state": m["state"], "attempt": m["attempt"],
 		"max_attempts": m["max_attempts"], "created_at": ts(m["created_at"]), "scheduled_at": ts(m["scheduled_at"]),
-		"finished_at": ts(m["finalized_at"]), "error": lastErr, "args": m["args"], "org": m["org_id"], "result": m["result"]}
+		"attempted_at": ts(m["attempted_at"]), "finished_at": ts(m["finalized_at"]), "error": lastErr, "args": m["args"], "org": m["org_id"],
+		"result": m["result"], "request_id": m["request_id"], "replay_of": args["replay_of"]}
+	if full {
+		out["errors"] = attempts
+	}
+	return out
 }
 
-// List returns recent jobs of org (and installation-wide ones), optionally by state. A non-empty actor
-// keeps only jobs whose args.actor.id is that actor (members with a row scope see only what they queued).
-func (q *Queue) List(ctx context.Context, org, actor, state string, limit int) ([]map[string]any, error) {
-	if limit <= 0 {
-		limit = 50
+// States are the job states (River's).
+var States = []string{"available", "running", "retryable", "completed", "discarded", "cancelled"}
+
+// ListFilter narrows a job list (GET /api/v1/system/jobs, contract 0131 §2).
+type ListFilter struct {
+	State     string // one of States; "" = every state
+	Kind      string // exact job kind
+	Queue     string // exact queue
+	RequestID string // the request that queued the job
+	Query     string // a case-insensitive substring of the job id, kind or last error
+	Before    int64  // only jobs with a smaller id (the next page)
+	Since     time.Time
+	Limit     int // default 50, at most 500
+}
+
+// ErrBadFilter is a filter value the list does not know.
+var ErrBadFilter = errors.New("bad job filter")
+
+// List returns recent jobs of org (and installation-wide ones) matching f, newest first, and the id to pass as Before
+// for the next page (0 at the end). A non-empty actor keeps only jobs whose args.actor.id is that actor (members
+// with a row scope see only what they queued).
+func (q *Queue) List(ctx context.Context, org, actor string, f ListFilter) ([]map[string]any, int64, error) {
+	if f.State != "" && !slices.Contains(States, f.State) {
+		return nil, 0, ErrBadFilter
 	}
-	if limit > 500 {
-		limit = 500
+	if f.Limit <= 0 {
+		f.Limit = 50
+	}
+	if f.Limit > 500 {
+		f.Limit = 500
+	}
+	like := ""
+	if s := strings.TrimSpace(f.Query); s != "" {
+		if len(s) > 200 {
+			s = s[:200]
+		}
+		like = "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(strings.ToLower(s)) + "%"
+	}
+	var since any
+	if !f.Since.IsZero() {
+		since = f.Since
 	}
 	res, err := q.DB.Query(ctx, `select `+jobCols+` from rk_jobs where ($1 = '' or state = $1) and (org_id = $2 or org_id = '')
-		and ($4 = '' or args->'actor'->>'id' = $4) order by id desc limit $3`, state, org, limit, actor)
+		and ($4 = '' or args->'actor'->>'id' = $4) and ($5 = '' or kind = $5) and ($6 = '' or queue = $6)
+		and ($7 = '' or request_id = $7) and ($8 = 0 or id < $8) and ($9::timestamptz is null or created_at >= $9)
+		and ($10 = '' or id::text like $10 or lower(kind) like $10 or lower(coalesce(errors->-1->>'error', '')) like $10)
+		order by id desc limit $3`, f.State, org, f.Limit+1, actor, f.Kind, f.Queue, f.RequestID, f.Before, since, like)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	out := []map[string]any{}
-	for _, m := range res.Maps() {
-		out = append(out, jobOut(m))
+	var next int64
+	for i, m := range res.Maps() {
+		if i == f.Limit {
+			next = out[len(out)-1]["id"].(int64)
+			break
+		}
+		out = append(out, jobOut(m, false))
 	}
-	return out, nil
+	return out, next, nil
 }
 
-// Get returns one job when List(org, actor) would show it, else nil.
+// Facets are the counts per state and the kinds and queues of org's jobs (and installation-wide ones), for the job
+// monitor's filters; actor as in List.
+func (q *Queue) Facets(ctx context.Context, org, actor string) (counts map[string]int64, kinds, queues []string, err error) {
+	counts = map[string]int64{}
+	for _, s := range States {
+		counts[s] = 0
+	}
+	res, err := q.DB.Query(ctx, `select state, kind, queue, count(*) from rk_jobs where (org_id = $1 or org_id = '')
+		and ($2 = '' or args->'actor'->>'id' = $2) group by state, kind, queue`, org, actor)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	seenK, seenQ := map[string]bool{}, map[string]bool{}
+	kinds, queues = []string{}, []string{}
+	for _, r := range res.Rows {
+		counts[r[0].(string)] += r[3].(int64)
+		if k := r[1].(string); !seenK[k] {
+			seenK[k] = true
+			kinds = append(kinds, k)
+		}
+		if qn := r[2].(string); !seenQ[qn] {
+			seenQ[qn] = true
+			queues = append(queues, qn)
+		}
+	}
+	sort.Strings(kinds)
+	sort.Strings(queues)
+	return counts, kinds, queues, nil
+}
+
+// Get returns one job when List(org, actor) would show it, with every attempt's error, else nil.
 func (q *Queue) Get(ctx context.Context, org, actor string, id int64) (map[string]any, error) {
 	res, err := q.DB.Query(ctx, "select "+jobCols+` from rk_jobs where id = $1 and (org_id = $2 or org_id = '')
 		and ($3 = '' or args->'actor'->>'id' = $3)`, id, org, actor)
 	if err != nil || len(res.Rows) == 0 {
 		return nil, err
 	}
-	return jobOut(res.Maps()[0]), nil
+	return jobOut(res.Maps()[0], true), nil
 }
 
 // ErrNotDead is a replay of a job that is not in the dead-letter state (discarded).

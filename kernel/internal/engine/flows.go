@@ -19,6 +19,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
+	"github.com/rangka-os/rangka-os/kernel/internal/telemetry"
 )
 
 // Notification is what a notify step produced. Every step writes the audit entry notify.<channel> and a kernel log
@@ -238,7 +239,19 @@ func flowConnector(e *Engine, f *meta.Flow) string {
 
 // flowIn runs f's steps inside o's transaction, as o's actor, from top-level step start. res says whether the run
 // continues a waiting one (a start above 0 always does) and the deadline of the wait: {until, timeout} step at start.
+// A failure comes back as a *FlowError naming the flow (flowerrors.go), which the unit of work enters in the error log.
 func (e *Engine) flowIn(o *op, f *meta.Flow, event map[string]any, start int, vars map[string]any, fk map[string]any, res FlowResume, out *FlowResult) error {
+	_, span := e.Tel.StartSpan(o.ctx, "flow "+f.Name, telemetry.KindInternal, "")
+	span.Set("rangka.flow", f.Name)
+	err := e.flowRunIn(o, f, event, start, vars, fk, res, out)
+	if err != nil {
+		span.Fail("flow failed")
+	}
+	span.End()
+	return flowError(f.Name, o.eventRecord, err)
+}
+
+func (e *Engine) flowRunIn(o *op, f *meta.Flow, event map[string]any, start int, vars map[string]any, fk map[string]any, res FlowResume, out *FlowResult) error {
 	resumed := res.Resumed || start > 0
 	a := o.actor
 	if event == nil {

@@ -27,6 +27,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/changeset"
 	"github.com/rangka-os/rangka-os/kernel/internal/connectors"
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
+	"github.com/rangka-os/rangka-os/kernel/internal/errlog"
 	"github.com/rangka-os/rangka-os/kernel/internal/files"
 	"github.com/rangka-os/rangka-os/kernel/internal/imports"
 	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
@@ -43,6 +44,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/schema"
 	"github.com/rangka-os/rangka-os/kernel/internal/secrets"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
+	"github.com/rangka-os/rangka-os/kernel/internal/telemetry"
 )
 
 // Config of a kernel instance.
@@ -66,6 +68,9 @@ type Config struct {
 	// Logger is the structured logger (rangka serve --log-format=json, docs/logging.md). With Logf unset, each
 	// subsystem logs through it with its own component; nil keeps the plain log.Printf text.
 	Logger *slog.Logger
+	// LogLevel is Logger's level, which system.rk observability.log_level sets at start and at each reload
+	// (contract 0131 §5); nil leaves the level alone.
+	LogLevel *slog.LevelVar
 	// RequestOnly runs the kernel for platforms that freeze the process between requests (contract 0040 §1): no
 	// migrate or writes at start, no background loops; the scheduler and queue run on POST /_rangka/tick.
 	RequestOnly bool
@@ -119,6 +124,9 @@ type Server struct {
 	ridsFilled atomic.Bool
 	reload     sync.Mutex
 	wg         sync.WaitGroup
+	// Errors is the error log (contract 0131 §1); Tel the metrics and the OTLP exporter (§3, §4). Never nil after New.
+	Errors *errlog.Recorder
+	Tel    *telemetry.Telemetry
 }
 
 // sitePackages loads the units a site's rangka.lock names from this server's package cache, trusting that site's
@@ -449,6 +457,8 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.API = &api.Server{Version: cfg.Version, Started: time.Now(), Engine: e, DB: db, Auth: s.Auth, Hub: s.Hub, RealtimePoll: cfg.RequestOnly, Queue: s.Queue,
 		Sched: s.Sched, Changes: s.Changes, Imports: &imports.Service{DB: db, Engine: e}, WebDir: cfg.WebDir, BrandDir: cfg.BrandDir, TemplatesDir: cfg.TemplatesDir, Org: cfg.Org, Site: site, Log: apiLog(cfg.Logger, logFor), DeployTarget: cfg.DeployTarget,
 		MaxUploadMB: intCfg(reg, "files.max_upload_mb", 20), AI: cfg.AI, PackageWarnings: cfg.packageWarnings}
+	s.setupObservability(reg, cfg.Logf) // error log, metrics, OTLP (contract 0131)
+	s.applyLogLevel(reg)
 	if cfg.InternalToken != "" {
 		budget := time.Duration(intCfg(reg, "queue.tick_budget_s", 40)) * time.Second
 		s.API.Internal = &api.Internal{Token: cfg.InternalToken, Tick: func(ctx context.Context) (any, error) { return s.Tick(ctx, budget) }}
@@ -818,7 +828,8 @@ func upstreams(cfg any, lookup func(string) (string, bool)) ([]auth.Upstream, er
 
 // Start runs the realtime listener, queue workers and scheduler until ctx ends.
 func (s *Server) Start(ctx context.Context) {
-	s.API.Stop = ctx.Done() // file clean-ups after a purge run after the answer and end at shutdown (contract 0104 §6)
+	s.API.Stop = ctx.Done()   // file clean-ups after a purge run after the answer and end at shutdown (contract 0104 §6)
+	s.Tel.Exporter.Start(ctx) // OTLP export, when the environment turned it on (contract 0131 §4)
 	s.wg.Add(6)
 	go func() { defer s.wg.Done(); s.noticeChoresLoop(ctx) }()
 	go func() { defer s.wg.Done(); s.historyLoop(ctx) }()
@@ -1065,6 +1076,7 @@ func (s *Server) Reload(ctx context.Context) error {
 		s.Cfg.Logf("connectors: environments: %v", err)
 	}
 	s.Engine.SetRegistry(reg)
+	s.applyLogLevel(reg) // contract 0131 §5
 	// contract 0107 §8: records move to their mapped workflow states on the new registry, within the step's own budget;
 	// what is left moves on the next load or tick (the step is idempotent), so a failure does not fail the reload
 	if err := s.Engine.MigrateWorkflows(ctx); err != nil {
@@ -1243,9 +1255,10 @@ func callTarget(reg *meta.Registry, call string, input map[string]any) (string, 
 func (s *Server) Handler() http.Handler { return s.API.Handler() }
 
 // httpHandler is what ListenAndServe serves. logx.HTTP is outermost, so every response (the request-only 503 and
-// /_rangka/tick included) carries X-Request-Id and failed requests log with it (docs/logging.md).
+// /_rangka/tick included) carries X-Request-Id and failed requests log with it (docs/logging.md). Inside it the
+// telemetry layer counts and traces each request and enters a 5xx in the error log (contract 0131).
 func (s *Server) httpHandler() http.Handler {
-	return logx.HTTP(s.requestOnly(s.Handler()), s.Cfg.Logger)
+	return logx.HTTP(s.Tel.HTTP(s.requestOnly(s.Handler()), s.Errors), s.Cfg.Logger)
 }
 
 // ListenAndServe serves HTTP until ctx ends, then shuts down gracefully.
@@ -1273,8 +1286,11 @@ func apiLog(l *slog.Logger, logFor func(string) func(string, ...any)) func(strin
 	return logx.SkipFormats(logFor(logx.CompHTTP), "%s %s %d %s")
 }
 
-// Close releases the database.
-func (s *Server) Close() { s.DB.Close() }
+// Close flushes the OTLP exporter and releases the database.
+func (s *Server) Close() {
+	s.shutdownTelemetry()
+	s.DB.Close()
+}
 
 // FindDir returns the first existing directory among candidates ("" when none).
 func FindDir(candidates ...string) string {

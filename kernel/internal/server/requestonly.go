@@ -148,6 +148,7 @@ func (s *Server) Tick(ctx context.Context, budget time.Duration) (TickReport, er
 	if left, err := s.DB.Query(ctx, "select count(*) from rk_jobs where state in ('available', 'retryable') and scheduled_at <= now()"); err == nil && len(left.Rows) == 1 {
 		rep.Left, _ = left.Rows[0][0].(int64)
 	}
+	s.Tel.Exporter.Flush(ctx) // the job spans leave before the process is frozen (contract 0131 §4)
 	rep.MS = time.Since(start).Milliseconds()
 	return rep, nil
 }

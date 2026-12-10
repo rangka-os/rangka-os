@@ -33,7 +33,8 @@ func cmdServe(args []string) int {
 	logf := log.Printf
 	if format == logx.FormatJSON {
 		registerLogSecrets(cfg.DatabaseURL)
-		cfg.Logger = logx.NewJSON(os.Stdout, slog.LevelInfo)
+		cfg.LogLevel = new(slog.LevelVar) // system.rk observability.log_level sets it (contract 0131 §5)
+		cfg.Logger = logx.NewJSON(os.Stdout, cfg.LogLevel)
 		// log.Printf anywhere in the process now writes JSON lines through the same redacting handler
 		slog.SetDefault(cfg.Logger.With(slog.String("component", logx.CompKernel)))
 		logf = logx.Logf(cfg.Logger, logx.CompKernel)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
+	"github.com/rangka-os/rangka-os/kernel/internal/errlog"
 	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
 	"github.com/rangka-os/rangka-os/kernel/internal/mail"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
@@ -68,6 +69,7 @@ func (s *Server) Status(ctx context.Context, org string) map[string]any {
 		fc["ok"], fc["error"] = false, aerr.Error()
 	}
 	caps["files"] = fc
+	caps["observability"] = s.observabilityStatus(ctx, reg, org)
 	caps["search"] = map[string]any{"driver": sysStr(reg, "search.driver", "postgres"), "ok": err == nil}
 	notify := map[string]any{}
 	for _, ch := range []string{"email", "push", "whatsapp"} {
@@ -153,6 +155,24 @@ func (s *Server) Status(ctx context.Context, org string) map[string]any {
 		"packages": map[string]any{"unsigned": unsigned, "yanked": yanked}}
 }
 
+// observabilityStatus is capabilities.observability (contract 0131 §5): the log level in force, whether GET /metrics
+// answers, whether OTLP export is on (never its endpoint or headers), and the organisation's open error groups.
+func (s *Server) observabilityStatus(ctx context.Context, reg *meta.Registry, org string) map[string]any {
+	level := sysStr(reg, "observability.log_level", "info")
+	metricsOn := s.Telemetry != nil && s.MetricsToken != "" && reg.SystemConfig("observability.metrics") != false
+	otlp := map[string]any{"enabled": false, "traces": false, "metrics": false}
+	if s.Telemetry != nil && s.Telemetry.Exporter != nil {
+		otlp["enabled"], otlp["traces"], otlp["metrics"] = true, s.Telemetry.Tracer != nil, s.Telemetry.Exporter.MetricsOn()
+	}
+	out := map[string]any{"ok": true, "log_level": level, "metrics": metricsOn, "otlp": otlp}
+	if org != "" {
+		if n, err := errlog.OpenCount(ctx, s.DB, org); err == nil {
+			out["errors_open"] = n
+		}
+	}
+	return out
+}
+
 // connectorHealth counts connector activity in the last 24 hours from the audit log
 // (connector.event, connector.call, connector.error entries with target connector/<name>).
 func (s *Server) connectorHealth(ctx context.Context) []any {
@@ -177,17 +197,56 @@ func (s *Server) connectorHealth(ctx context.Context) []any {
 	return out
 }
 
+// listJobs is the job monitor's list (contract 0131 §2): GET /system/jobs with state, kind, queue, request_id, q
+// (a substring of the id, kind or last error), since (RFC 3339), before (the next page's cursor) and limit; facets=1
+// adds the counts per state and the kinds and queues for the filters.
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request, c *caller) {
 	if s.Queue == nil {
-		writeJSON(w, 200, map[string]any{"data": []any{}})
+		writeJSON(w, 200, map[string]any{"data": []any{}, "next": nil})
 		return
 	}
-	list, err := s.Queue.List(r.Context(), c.actor.Org, s.jobActor(c), r.URL.Query().Get("state"), intParam(r, "limit", 50))
+	q := r.URL.Query()
+	f := jobs.ListFilter{State: q.Get("state"), Kind: q.Get("kind"), Queue: q.Get("queue"), RequestID: q.Get("request_id"), Query: q.Get("q"),
+		Limit: intParam(r, "limit", 50)}
+	if v := q.Get("before"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 {
+			writeError(w, 400, "bad_filter", "before must be a job id")
+			return
+		}
+		f.Before = n
+	}
+	if v := q.Get("since"); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			writeError(w, 400, "bad_filter", "since must be an RFC 3339 time")
+			return
+		}
+		f.Since = t
+	}
+	actor := s.jobActor(c)
+	list, next, err := s.Queue.List(r.Context(), c.actor.Org, actor, f)
+	if errors.Is(err, jobs.ErrBadFilter) {
+		writeError(w, 400, "bad_filter", "state must be one of available, running, retryable, completed, discarded, cancelled")
+		return
+	}
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"data": list})
+	out := map[string]any{"data": list, "next": nil}
+	if next != 0 {
+		out["next"] = next
+	}
+	if q.Get("facets") == "1" {
+		counts, kinds, queues, err := s.Queue.Facets(r.Context(), c.actor.Org, actor)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		out["counts"], out["kinds"], out["queues"] = counts, kinds, queues
+	}
+	writeJSON(w, 200, out)
 }
 
 func (s *Server) getJob(w http.ResponseWriter, r *http.Request, c *caller) {

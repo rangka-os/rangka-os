@@ -15,6 +15,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/changeset"
 	"github.com/rangka-os/rangka-os/kernel/internal/connectors"
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
+	"github.com/rangka-os/rangka-os/kernel/internal/errlog"
 	"github.com/rangka-os/rangka-os/kernel/internal/files"
 	"github.com/rangka-os/rangka-os/kernel/internal/imports"
 	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
@@ -28,6 +29,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/sandbox"
 	"github.com/rangka-os/rangka-os/kernel/internal/secrets"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
+	"github.com/rangka-os/rangka-os/kernel/internal/telemetry"
 )
 
 // Server holds what the handlers need. The server package fills it.
@@ -102,6 +104,11 @@ type Server struct {
 
 	// MetadataHTTP fetches an owner's SAML metadata URL (contract 0096 §1.1); nil dials public addresses only.
 	MetadataHTTP *http.Client
+
+	// Telemetry is the process's metrics (GET /metrics) and OTLP state (contract 0131 §3, §4); nil = no metrics.
+	Telemetry *telemetry.Telemetry
+	// MetricsToken is RANGKA_METRICS_TOKEN, the scraper's bearer token; "" = GET /metrics answers 404.
+	MetricsToken string
 }
 
 type ctxKey struct{}
@@ -253,6 +260,7 @@ func (s *Server) authed(h func(w http.ResponseWriter, r *http.Request, c *caller
 			return
 		}
 		c := &caller{p: p, actor: Actor(p)}
+		errlog.SetCaller(r.Context(), c.actor.Org, c.actor.ID) // a 5xx of this request is entered in this org's error log (contract 0131 §1)
 		src := Source(p, "api")
 		src.IP = s.ClientIP(r) // the access log's address (contract 0123 §2)
 		r = r.WithContext(engine.WithSource(r.Context(), src))
@@ -427,6 +435,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/system/jobs", a(s.listJobs))
 	mux.HandleFunc("GET /api/v1/system/jobs/{id}", a(s.getJob))
 	mux.HandleFunc("POST /api/v1/system/jobs/{id}/replay", a(s.replayJob))
+	// error log and metrics (contract 0131)
+	mux.HandleFunc("GET /api/v1/system/errors", a(s.listErrors))
+	mux.HandleFunc("GET /api/v1/system/errors/{id}", a(s.getErrorGroup))
+	mux.HandleFunc("POST /api/v1/system/errors/{id}/resolve", a(s.resolveErrorGroup(true)))
+	mux.HandleFunc("POST /api/v1/system/errors/{id}/reopen", a(s.resolveErrorGroup(false)))
+	mux.HandleFunc("GET /metrics", s.serveMetrics)
 	mux.HandleFunc("GET /api/v1/system/audit", a(s.listAudit))
 	// the audit screen and its export, with the access log of sensitive models (contract 0123 §3): owner only
 	mux.HandleFunc("GET /api/v1/audit", a(s.listAuditLog))

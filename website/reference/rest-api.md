@@ -148,6 +148,24 @@ A delete moves the record, its child rows and its attachments into Sampah (contr
   older entries are purged hourly with their unused files, audited as `trash.expired`. Lowering the value is a high
   risk change set, audited as `trash.retention_changed`.
 
+
+## Personal data requests (UU PDP)
+
+The owner's register of a person's requests to get a copy of their data, correct it or erase it (contract 0128). A
+request's subject is a record of a model with `personal: true` fields; it reaches that record and every record that
+links it (invoices, orders), live and in Sampah. Owner only (403 `permission_denied`); the copy and completing also need
+a browser session (403 `human_required` for a token).
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/data-requests` | `?state=open\|done\|rejected&limit=&before=` → `{data: [request], next, counts: {open, due_soon, overdue}}`, newest first |
+| POST | `/data-requests` | `{kind: access\|correction\|erasure, model, record, requester, notes?, received_at?, corrections?}` → 201. `due_at` is `received_at` + 72 hours with `due_basis` `uu_pdp_32_2` (access), `uu_pdp_30_1` (correction) or `target` (erasure: the law sets no hour limit). 422 `not_personal` for a model without personal fields; `corrections` (correction only) name personal fields of the subject |
+| GET | `/data-requests/{id}` | The request plus `scope`: the subject, the linking records per model and field (`count`, `in_trash`, `names`), the personal fields, `too_large` |
+| GET | `/data-requests/{id}/export` | Access only: a ZIP with `permintaan.json`, `data/<model>/<name>.json`, `sampah/`, `riwayat/` (versions), `komentar/`, `audit.json`, `lampiran/` (up to 200 MiB), `ringkasan.html` and `ringkasan.pdf` when Chromium is there; audited as `data_request.exported` |
+| POST | `/data-requests/{id}/complete` | Access: after the export (409 `not_exported`). Correction: one update through the engine (save checks; a submitted document refuses). Erasure: personal fields replaced in place (text with `Dihapus-<hex>`, others emptied) on the subject and linked records, their history, Sampah entries, comments, files and other kept copies; 409 `request_too_large` past 5,000 records. Audited as `data_request.completed` |
+| POST | `/data-requests/{id}/reject` | `{reason}` (1–1000 characters) → `state: rejected` |
+| POST | `/data-requests/{id}/notified` | Marks that the person was told the result (UU PDP Pasal 30 ayat (2), Pasal 45); a closed request only (409 `still_open`) |
+
 ## Saved views
 
 A person's or a team's list settings for one model ([contract 0102](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0102-saved-views.md)):

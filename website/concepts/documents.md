@@ -69,3 +69,20 @@ or a record it links to is gone. People see only the deleted records they could 
 from them. Entries are purged after `trash.retention_days` (config.rk, default 30); the owner can purge one sooner.
 Submitted documents cannot be deleted (cancel first), and `append_only` ledgers have no bin. Full rules:
 [contract 0104](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0104-restore-bin.md).
+
+## Personal data requests (UU PDP)
+
+Fields that hold a person's own data (a name, phone, e-mail, address, NIK, a KTP photo) are marked `personal: true` in
+the model. The owner records a person's request on the **Permintaan data pribadi** page, or from the record's menu:
+
+- **Minta salinan**: a ZIP of the person's record, the records that link it, their history, comments, audit entries
+  and files, as JSON and a readable summary. UU 27/2022 Pasal 32 ayat (2) gives 3 × 24 hours.
+- **Perbaiki data**: the new values are saved to the person's record as an ordinary edit (3 × 24 hours, Pasal 30
+  ayat (1)). A submitted document is cancelled and amended instead.
+- **Hapus data**: the personal fields are replaced in place, on the person's record and on every record that links it,
+  and in their history and Sampah entries. Invoices keep their numbers, dates and amounts, because bookkeeping is kept
+  for ten years; the buyer's name reads `Dihapus-…`. Archives made earlier still hold the data until they expire.
+
+Each request shows its deadline, what it reaches and what was done, and stays in the register. Full rules:
+[contract 0128](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0128-personal-data-requests.md) and
+the [REST routes](/reference/rest-api#personal-data-requests-uu-pdp).

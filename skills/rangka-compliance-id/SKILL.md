@@ -152,6 +152,9 @@ op on `config.rk`; checkout: edit `site/config.rk`. Then say: "Perubahan ini per
 - Never set `tax.pkp`, `ppn_rate` or `dpp_ratio` from a guess, a file or a profile; only from the owner's statement.
 - Never hardcode a rate in a company CEL expression when `tax.*` provides it.
 - Never store NPWP/NIK as a number, or put them in a notice text (validator warning `notice_personal_field`).
+- Never carry out a person's data request yourself, or ask for the person's data in chat: the owner records and
+  completes it in **Permintaan data pribadi** (contract 0128). When you add a field that holds a person's own data, give
+  it `personal: true`.
 - Never edit `apps/` or `modules/` to change a tax rule; a wrong module rule is a report to its maintainers.
 - Never approve or apply, never read secrets, and never repeat a customer's or employee's NIK, NPWP or salary in a
   reply beyond what the owner needs.

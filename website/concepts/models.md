@@ -100,6 +100,10 @@ dashboards over it) in the owner's audit log, with who, when, how and from which
 ([contract 0123](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0123-access-log-and-audit-export.md)).
 Not on a child model. A company marks a module's model in its overlay (`custom/<model>.rk`: `sensitive: true`), and
 an overlay cannot turn it off. Dropping it is a high-risk change set.
+`personal: true` marks a field that holds a person's own data, which a
+[personal data request](/concepts/documents#personal-data-requests-uu-pdp) copies, corrects or replaces on erasure
+(text-like, date, select and file fields; a required one must be data, text, email, markdown or richtext; never part of
+the naming pattern).
 
 A client (REST, imports) cannot write a `read_only` field, on the document or on a child row: the value it sends
 is dropped and the default or the stored value stays. A table's `min_rows` is checked when a client saves the

@@ -408,3 +408,49 @@ func TestActionCallResumesOnce(t *testing.T) {
 		t.Fatal("no flow.call_answered")
 	}
 }
+
+// Contract 0139 §3 with 0025: the transaction of each part of a run loses a race once (SQLSTATE 40001 raised by a
+// trigger the first time, counted by a sequence, which a rollback does not undo): the press's part when it queues the
+// call, the resumed part when it writes the answer back. Each part runs again from scratch; the vendor is asked once,
+// one call job and one resuming flow job exist, the run resumes once, and the press answers as without the retries.
+func TestActionCallRetriedTransactions(t *testing.T) {
+	e, v := actionCallsEnv(t)
+	line := e.must(201, "POST", "/api/v1/r/payout_line", map[string]any{"batch": "B7", "bank_code": "bca", "account_number": "111"}).JSON["name"].(string)
+	e.sql(`create sequence lose_call_seq`)
+	e.sql(`create sequence lose_resume_seq`)
+	e.sql(`create function lose_once() returns trigger language plpgsql as $$
+		begin
+			if nextval(tg_argv[0]::regclass) = 1 then
+				raise exception 'lost the race (test)' using errcode = '40001';
+			end if;
+			return new;
+		end $$`)
+	e.sql(`create trigger lose_call before insert on rk_jobs for each row when (new.kind = 'call') execute function lose_once('lose_call_seq')`)
+	e.sql(`create trigger lose_resume before update on r_payout_line for each row when (new.bank_holder <> '') execute function lose_once('lose_resume_seq')`)
+	r := e.must(200, "POST", "/api/v1/r/payout_line/"+line+"/actions/cek_rekening", map[string]any{})
+	if r.JSON["message"] != "Nama di bank: PT KOPI SENJA" || get(r.JSON, "record", "bank_holder") != "PT KOPI SENJA" || r.JSON["waiting_call"] != nil {
+		t.Fatalf("press: %s", r.Body)
+	}
+	for _, seq := range []string{"lose_call_seq", "lose_resume_seq"} {
+		if n := e.scalar("select last_value from " + seq); n != int64(2) {
+			t.Fatalf("%s at %v: the part did not lose once and run again", seq, n)
+		}
+	}
+	if n := len(v.sentTo(inquiryPath)); n != 1 {
+		t.Fatalf("the vendor was asked %d times", n)
+	}
+	if n := e.scalar("select count(*) from rk_jobs where kind = 'call'"); n != int64(1) {
+		t.Fatalf("%v call jobs", n)
+	}
+	if n := e.scalar("select count(*) from rk_jobs where kind = 'flow' and args->>'flow' = 'payout_line_check'"); n != int64(1) {
+		t.Fatalf("%v resuming jobs", n)
+	}
+	for kind, want := range map[string]int{"connector.queued": 1, "connector.call": 1, "flow.call_answered": 1} {
+		if a := auditRows(e, kind); len(a) != want {
+			t.Fatalf("%s: %d rows, want %d: %v", kind, len(a), want, a)
+		}
+	}
+	if l := e.must(200, "GET", "/api/v1/r/payout_line/"+line, nil).JSON; l["bank_holder"] != "PT KOPI SENJA" || l["inquiry_status"] != "SUCCESS" || l["payable"] != true {
+		t.Fatalf("line: %v", l)
+	}
+}

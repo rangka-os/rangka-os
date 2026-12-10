@@ -351,6 +351,27 @@ func (s *Set) Validate(kind string, in *Inst) []Error {
 	return s.validate(root, u, in, nil)
 }
 
+// CheckIn validates v (plain JSON data, numbers as float64) against the schema at pointer ("/components/schemas/lead")
+// inside doc, a JSON document whose $refs are local ("#/..."). Tests use it to hold the kernel's answers to the schemas
+// of its generated OpenAPI document (contract 0133).
+func CheckIn(doc []byte, pointer string, v any) ([]Error, error) {
+	root, err := decodeOrdered(doc)
+	if err != nil {
+		return nil, err
+	}
+	m, ok := root.(*OMap)
+	if !ok {
+		return nil, fmt.Errorf("document is not an object")
+	}
+	const base = "urn:rangka:document"
+	s := &Set{res: map[string]*OMap{base: m}, re: map[string]*regexp.Regexp{}}
+	target, nb := s.resolve(base, "#"+pointer)
+	if target == nil {
+		return nil, fmt.Errorf("no schema at %s", pointer)
+	}
+	return s.validate(target, nb, FromData(v), nil), nil
+}
+
 func (s *Set) regex(p string) *regexp.Regexp {
 	s.mu.Lock()
 	defer s.mu.Unlock()

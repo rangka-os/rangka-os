@@ -188,3 +188,20 @@ func TestLoadDirLegacyFallback(t *testing.T) {
 		t.Errorf("legacy app with LoadDir: %+v", errs)
 	}
 }
+
+// CheckIn resolves local references of a document and reports what breaks the schema at a pointer (contract 0133).
+func TestCheckIn(t *testing.T) {
+	doc := []byte(`{"components":{"schemas":{"lead":{"type":"object","required":["name"],"properties":{"name":{"type":"string"},
+		"rows":{"type":"array","items":{"$ref":"#/components/schemas/row"}}}},"row":{"type":"object","properties":{"qty":{"type":"integer"}}}}}}`)
+	errs, err := CheckIn(doc, "/components/schemas/lead", map[string]any{"name": "L-1", "rows": []any{map[string]any{"qty": 2.0}}})
+	if err != nil || len(errs) != 0 {
+		t.Fatalf("valid: %v %v", errs, err)
+	}
+	errs, _ = CheckIn(doc, "/components/schemas/lead", map[string]any{"rows": []any{map[string]any{"qty": "dua"}}})
+	if len(errs) != 2 {
+		t.Fatalf("invalid: %v", errs)
+	}
+	if _, err := CheckIn(doc, "/components/schemas/nope", nil); err == nil {
+		t.Fatal("a missing pointer is no error")
+	}
+}

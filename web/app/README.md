@@ -5,7 +5,7 @@ attachments and CSV imports. It is plain React (UMD) plus the design system, wit
 a Rangka kernel over `/api/v1`. The kernel serves this folder at `/app/` (`/` redirects there). Routes are hash routes,
 so deep links survive a reload and the kernel needs no SPA fallback:
 
-`#/d/<dashboard>` · `#/r/<model>` · `#/r/<model>/new` · `#/r/<model>/<name>` · `#/approvals` · `#/import/<import>` · `#/proses` · `#/proses/<process>` · `#/w/<screen>` · `#/sampah` · `#/sampah/<model>/<uid>` · `#/permintaan-data` · `#/permintaan-data/baru[/<model>/<name>]` · `#/permintaan-data/<id>` · `#/pengaturan/katalog` · `#/pengaturan/tim` · `#/masuk/tautan?t=<token>`
+`#/d/<dashboard>` · `#/r/<model>` · `#/r/<model>/new` · `#/r/<model>/<name>` · `#/approvals` · `#/import/<import>` · `#/proses` · `#/proses/<process>` · `#/w/<screen>` · `#/sampah` · `#/sampah/<model>/<uid>` · `#/kiriman` · `#/permintaan-data` · `#/permintaan-data/baru[/<model>/<name>]` · `#/permintaan-data/<id>` · `#/pengaturan/katalog` · `#/pengaturan/tim` · `#/masuk/tautan?t=<token>`
 
 The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
 
@@ -54,6 +54,20 @@ The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
   answer writes once. A screen with `offline: queue` keeps unsent presses in IndexedDB ("N antre" in the header, sent
   on reconnect, every 15 s or with "Kirim sekarang"); a write the server refuses later stays on screen until dismissed.
   The screen is cached and shown with "data terakhir <jam>" offline.
+
+### Kiriman terjadwal (contract 0121)
+
+- **Jadwalkan kiriman.** The dashboard page, a report on Laporan (with the parameters it ran with) and a saved view (the
+  Tampilan picker, for the view that is picked) open the dialog: Nama, Kapan (Setiap hari, Setiap minggu with the day,
+  Setiap bulan with the date, and the hour; "Lainnya (cron)" takes a cron text whose minute is one number), Kirim lewat
+  (Email or WhatsApp), Bentuk (PDF, Excel or Ringkasan teks; WhatsApp offers only Ringkasan teks) and Penerima. Penerima
+  is the person; when `GET /api/v1/schedules` answers `can_send_to_others` (owner, head office) it is a member picker
+  (up to 20, from `GET /api/v1/orgs/<org>/members`). "Pratinjau ringkasan" shows `POST /api/v1/schedules/preview`. A
+  save that answers `warnings` keeps the dialog open with them and a "Tutup" button.
+- **`#/kiriman`** (account menu and the sidebar entry beside Laporan): the schedules the person sees, with what, when in
+  words and the time zone, how, to whom, the next and last run with its counts. Ubah, Jeda / Lanjutkan, Kirim sekarang,
+  Riwayat (the latest sends) and Hapus where `can_edit`; "Berhenti menerima" where `receiving`.
+- **Feature detection.** The entry, the buttons and the page are on when `GET /api/v1/schedules` exists.
 
 ### Install as an app (PWA)
 
@@ -146,6 +160,7 @@ The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
 | `history.js` | The form's Riwayat tab: who changed what, when and how, old → new per field and per child row (contract 0101) |
 | `trash.js` | Sampah (contract 0104): the deleted records the person may see, search and a model filter, days left before the purge; an entry read only with its rows and files, Pulihkan and, for the owner, Hapus permanen |
 | `comments.js` | Komentar on a record: the list, the safe markdown renderer, the composer and its @ picker (contract 0103) |
+| `kiriman.js` | Kiriman terjadwal (contract 0121): the "Jadwalkan kiriman" dialog and button, `#/kiriman`, and the cron builder and its words |
 | `assignments.js` | Tugas on a record (assign to people with a due date and note, done, cancel) and the Tugas saya inbox at `#/tugas` (contract 0113) |
 | `bulkedit.js` | Ubah langsung (inline cells of Daftar and Laporan, saved with the form's PATCH), the Ubah kolom bulk edit dialog with its progress and result, and `#/ubah-massal/<id>` (contract 0119) |
 | `readcache.js` | The device copy of the pages a person saw, for reading without a connection (per user and org, LRU) |

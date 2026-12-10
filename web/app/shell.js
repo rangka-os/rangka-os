@@ -69,6 +69,7 @@
     if (parts[0] === "masuk" && parts[1] === "tautan" && parts.length === 2) return { kind: "signinLink" };
     if (parts[0] === "sampah" && parts.length === 1) return { kind: "trash" }; // contract 0104 §10
     if (parts[0] === "tugas" && parts.length === 1) return { kind: "tasks" }; // Tugas saya (contract 0113 §8)
+    if (parts[0] === "kiriman" && parts.length === 1) return { kind: "schedules" }; // Kiriman terjadwal (contract 0121 §9)
     if (parts[0] === "ubah-massal" && parts.length === 2) return { kind: "bulkEdit", id: parts[1] }; // a bulk edit's result (contract 0119 §6)
     if (parts[0] === "sampah" && parts.length === 3) return { kind: "trash", model: parts[1], uid: parts[2] };
     // Permintaan data pribadi (contract 0128 §9): the register, a new request (for a record), one request
@@ -356,6 +357,7 @@
       }).sort(function (a, b) { return a.label < b.label ? -1 : a.label > b.label ? 1 : 0; }) };
     }
     if (Object.keys(meta.reports || {}).length) more.push({ id: "laporan", label: T("Laporan"), icon: "chart" }); // contract 0120 §10
+    if (features.schedules) more.push({ id: "kiriman", label: T("Kiriman terjadwal"), icon: "send" }); // contract 0121 §9
     if (features.trash) more.push({ id: "sampah", label: T("Sampah"), icon: "delete" }); // contract 0104 §10
     if (features.dataRequests) more.push({ id: "permintaan-data", label: T("Permintaan data pribadi"), icon: "shield", // contract 0128 §9
       count: features.dataRequestCount > 0 ? features.dataRequestCount : undefined });
@@ -564,6 +566,7 @@
       case "trash": return "sampah";
       case "dataRequests": return "permintaan-data";
       case "tasks": return "tugas";
+      case "schedules": return "kiriman";
       case "reports": return "laporan";
       case "catalogue": return "pengaturan/katalog";
       case "team": return "pengaturan/tim";
@@ -917,7 +920,7 @@
   }
 
   /* ---------------------------------------------------------------- views */
-  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", language: "LanguagePage", audit: "AuditPage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage", dataRequests: "DataRequestsPage", tasks: "TasksPage", bulkEdit: "BulkEditPage", reports: "ReportsPage" };
+  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", language: "LanguagePage", audit: "AuditPage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage", dataRequests: "DataRequestsPage", tasks: "TasksPage", schedules: "SchedulesPage", bulkEdit: "BulkEditPage", reports: "ReportsPage" };
 
   function Placeholder(p) {
     return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: p.title, actions: p.home ? h(R.Button, { onClick: function () { RA.navigate(p.home); } }, T("Ke beranda")) : null }, p.children));
@@ -934,7 +937,7 @@
     if (route.kind === "tasks") return !!(features && features.tasks);
     if (route.kind === "reports") return route.report ? !!(meta.reports || {})[route.report] : Object.keys(meta.reports || {}).length > 0;
     // the catalogue and Tim pages answer "no access" themselves
-    return route.kind === "approvals" || route.kind === "bulkEdit" || route.kind === "catalogue" || route.kind === "team" || route.kind === "appearance" || route.kind === "publicPages" || route.kind === "noticePrefs" || route.kind === "security" || route.kind === "language" || route.kind === "audit" || route.kind === "mulai";
+    return route.kind === "approvals" || route.kind === "schedules" || route.kind === "bulkEdit" || route.kind === "catalogue" || route.kind === "team" || route.kind === "appearance" || route.kind === "publicPages" || route.kind === "noticePrefs" || route.kind === "security" || route.kind === "language" || route.kind === "audit" || route.kind === "mulai";
   }
 
   function Page(p) {
@@ -1600,6 +1603,7 @@
       else if (k === "noticePrefs") { setNavOpen(false); setSwitchAt(null); RA.navigate("#/pengaturan/notifikasi"); }
       else if (k === "security") { setNavOpen(false); setSwitchAt(null); RA.navigate("#/pengaturan/keamanan"); }
       else if (k === "language") { setNavOpen(false); setSwitchAt(null); RA.navigate("#/pengaturan/bahasa"); }
+      else if (k === "schedules") { setNavOpen(false); setSwitchAt(null); RA.navigate("#/kiriman"); }
       else if (k === "tour") { setNavOpen(false); replayTour(); }
       else if (k === "logout" || k === "switch") logout();
       else if (k.indexOf("co:") === 0) { if (features.orgs) switchOrg(orgByLabel(orgs, k.slice(3))); }
@@ -1655,7 +1659,7 @@
         { key: "appearance", icon: "palette", label: T("Tema dan tampilan") },
         { key: "language", icon: "globe", label: T("Bahasa dan zona waktu") },
         { key: "noticePrefs", icon: "bell", label: T("Notifikasi") },
-        { key: "security", icon: "shield", label: T("Keamanan") }] }],
+        { key: "security", icon: "shield", label: T("Keamanan") }].concat(features.schedules ? [{ key: "schedules", icon: "send", label: T("Kiriman terjadwal") }] : []) }],
         RA.tour ? [{ heading: T("Bantuan"), items: [{ key: "tour", icon: "map", label: T("Ulangi tur") }] }] : []);
     }
 
@@ -1680,7 +1684,7 @@
       }), [{ label: T("Tema dan tampilan"), icon: "palette", onSelect: function () { account("appearance"); } },
         { label: T("Bahasa dan zona waktu"), icon: "globe", onSelect: function () { account("language"); } },
         { label: T("Notifikasi"), icon: "bell", onSelect: function () { account("noticePrefs"); } },
-        { label: T("Keamanan"), icon: "shield", onSelect: function () { account("security"); } }], ["-"], [].concat.apply([], accountExtra().map(function (g) {
+        { label: T("Keamanan"), icon: "shield", onSelect: function () { account("security"); } }].concat(features.schedules ? [{ label: T("Kiriman terjadwal"), icon: "send", onSelect: function () { account("schedules"); } }] : []), ["-"], [].concat.apply([], accountExtra().map(function (g) {
         return [{ heading: g.heading }].concat(g.items.map(function (it) {
           return { label: it.label, icon: it.icon, checked: it.on, onSelect: function () { account(it.key); } };
         }), ["-"]);

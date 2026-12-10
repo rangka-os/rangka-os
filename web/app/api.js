@@ -700,6 +700,22 @@
     /** GET /api/v1/assignments {state: open|closed, limit, offset} → {data, next, open, overdue}: the caller's own */
     api.myTasks = function (o) { o = o || {}; return json("GET", "/api/v1/assignments" + qs([["state", o.state], ["limit", o.limit], ["offset", o.offset]])); };
 
+    /* ----- scheduled delivery (contract 0121 §7) */
+    /** GET /api/v1/schedules → {data: [schedule], can_send_to_others}. */
+    api.schedules = function () { return call("GET", "/api/v1/schedules").then(function (r) { return r.body; }); };
+    api.createSchedule = function (body) { return json("POST", "/api/v1/schedules", body); };
+    api.updateSchedule = function (id, patch) { return json("PATCH", "/api/v1/schedules/" + enc(id), patch); };
+    api.deleteSchedule = function (id) { return json("DELETE", "/api/v1/schedules/" + enc(id)); };
+    /** POST …/run → 202 {job}: a run for the current minute. */
+    api.runSchedule = function (id) { return json("POST", "/api/v1/schedules/" + enc(id) + "/run", {}); };
+    api.unsubscribeSchedule = function (id) { return json("POST", "/api/v1/schedules/" + enc(id) + "/unsubscribe", {}); };
+    /** GET …/sends → {data: [{slot, recipient, state, reason, at}]}, newest first. */
+    api.scheduleSends = function (id) { return call("GET", "/api/v1/schedules/" + enc(id) + "/sends").then(function (r) { return r.body; }); };
+    /** POST /api/v1/schedules/preview {source, format?} → {subject, text}. */
+    api.schedulePreview = function (body) { return json("POST", "/api/v1/schedules/preview", body); };
+    /** GET /api/v1/orgs/{org}/members → {data: [{id, email, name, roles}]}: the members a view manager may send to. */
+    api.orgMembers = function (org) { return json("GET", "/api/v1/orgs/" + enc(org) + "/members"); };
+
     /* ----- imports */
     api.importUpload = function (name, file, o) {
       var fd = new FormData();
@@ -893,6 +909,7 @@
         processes: false,
         catalogue: false,
         tasks: false, // Tugas saya (contract 0113): on when GET /api/v1/assignments answers
+        schedules: false, // Kiriman terjadwal (contract 0121): on when GET /api/v1/schedules answers
         // Sampah (contract 0104 §10): a kernel that keeps a bin says so per model in /meta
         trash: Object.keys(meta.models || {}).some(function (k) { return (meta.models[k] || {}).trash === true; }),
         // Permintaan data pribadi (contract 0128 §9): the owner, when some model has a personal field
@@ -923,6 +940,10 @@
           f.dataRequests = true;
           f.dataRequestCount = ((r && r.counts && r.counts.due_soon) || 0) + ((r && r.counts && r.counts.overdue) || 0);
         }, function () { f.dataRequests = false; });
+      }).then(function () {
+        // Kiriman terjadwal (contract 0121): an older kernel answers 404 and its entry and buttons stay off
+        return Promise.resolve().then(function () { return api.schedules(); }).then(function () { f.schedules = true; },
+          function (e) { f.schedules = !isMissingRoute(e); });
       }).then(function () {
         f.attachments = attachmentsOK;
         return f;

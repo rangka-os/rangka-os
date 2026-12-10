@@ -1881,6 +1881,80 @@ def test_pivot_and_reports(page, ctx):
     page.locator("table.ap-pivot").wait_for(timeout=10000)
 
 
+def test_scheduled_delivery(page, ctx):
+    """Contract 0121 §9 at the person's width (run with --width 400 and 1280): the owner opens the home dashboard,
+    "Jadwalkan kiriman", picks Setiap minggu / Senin / 07:00 and WhatsApp (Bentuk then offers only Ringkasan teks),
+    sees "Pratinjau ringkasan" and saves; Kiriman terjadwal (from the sidebar) lists it as "Setiap Senin pukul 07.00";
+    Jeda turns into Lanjutkan, and Hapus removes it."""
+    h = Http(ctx.base).login(*ctx.owner)
+    hash_, _ = ctx.home()
+    assert hash_.startswith("#/d/"), "the seed has a dashboard home"
+    open_route(page, ctx, hash_)
+    btn = page.locator(".ap-main .rk-pagehead-extra").get_by_role("button", name="Jadwalkan kiriman", exact=True)
+    btn.wait_for(timeout=15000)
+    btn.click()
+    dlg = page.locator(".rk-dialog.ap-kr-dialog")
+    dlg.wait_for(timeout=5000)
+    name = "Ringkasan uji " + uuid.uuid4().hex[:6]
+    sid = None
+    try:
+        dlg.get_by_label("Nama").fill(name)
+        dlg.get_by_label("Kapan", exact=True).select_option("weekly")
+        dlg.get_by_label("Hari", exact=True).select_option(label="Senin")
+        dlg.get_by_label("Jam").fill("07:00")
+        dlg.get_by_label("WhatsApp", exact=True).check()
+        fmt = dlg.get_by_role("group", name="Bentuk")
+        assert fmt.get_by_role("radio").count() == 1, "WhatsApp offers only one format"
+        assert fmt.get_by_label("Ringkasan teks", exact=True).is_checked()
+        assert "Setiap Senin pukul 07.00" in dlg.inner_text(), dlg.inner_text()
+        dlg.get_by_role("button", name="Pratinjau ringkasan", exact=True).click()
+        pre = dlg.locator("pre.ap-kr-pre")
+        pre.wait_for(timeout=15000)
+        assert pre.inner_text().strip(), "the preview shows the summary text"
+        box = dlg.bounding_box()
+        assert box and box["x"] >= 0 and box["x"] + box["width"] <= ctx.args.width + 1, f"the dialog fits the screen: {box}"
+        shot(page, ctx, "kiriman-dialog")
+        dlg.locator(".rk-dialog-foot").get_by_role("button", name="Jadwalkan", exact=True).click()
+        # saved: the dialog closes, or stays with the warnings (e.g. the owner's member record has no phone) and Tutup
+        page.wait_for_function("() => !document.querySelector('.ap-kr-dialog') || !!document.querySelector('.ap-kr-warn')", timeout=10000)
+        if page.locator(".ap-kr-warn").count():
+            shot(page, ctx, "kiriman-warnings")
+            dlg.locator(".rk-dialog-foot").get_by_role("button", name="Tutup", exact=True).click()
+        dlg.wait_for(state="detached", timeout=5000)
+        st, got = h.call("GET", "/api/v1/schedules")
+        assert st == 200, (st, got)
+        s = next(x for x in got["data"] if x["name"] == name)
+        sid = s["id"]
+        assert s["cron"] == "0 7 * * 1" and s["channel"] == "whatsapp" and s["format"] == "text", s
+        assert s["source"]["kind"] == "dashboard" and s["source"]["name"] == hash_[len("#/d/"):], s
+        assert [r["email"] for r in s["recipients"]] == [ctx.owner[0]], s["recipients"]
+
+        # Kiriman terjadwal from the sidebar (the drawer on a phone)
+        open_nav(page)
+        page.locator(".rk-side").get_by_role("link", name="Kiriman terjadwal", exact=True).click()
+        page.wait_for_function("() => location.hash === '#/kiriman'", timeout=5000)
+        item = page.locator(".ap-kr-item", has_text=name)
+        item.wait_for(timeout=10000)
+        assert "Setiap Senin pukul 07.00" in item.inner_text(), item.inner_text()
+        assert "WhatsApp" in item.inner_text() and "Ringkasan teks" in item.inner_text(), item.inner_text()
+        assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1"), "no horizontal page scroll"
+        shot(page, ctx, "kiriman-list")
+        item.get_by_role("button", name="Jeda " + name, exact=True).click()
+        item.get_by_role("button", name="Lanjutkan " + name, exact=True).wait_for(timeout=10000)
+        assert "Dijeda" in item.inner_text()
+        _, one = h.call("GET", "/api/v1/schedules/" + sid)
+        assert one["enabled"] is False and one["next_run_at"] is None, one
+        item.get_by_role("button", name="Hapus " + name, exact=True).click()
+        page.locator(".rk-dialog-confirm").get_by_role("button", name="Ya, hapus", exact=True).click()
+        item.wait_for(state="detached", timeout=10000)
+        st, _ = h.call("GET", "/api/v1/schedules/" + sid)
+        assert st == 404, f"the schedule is gone, got {st}"
+        sid = None
+    finally:
+        if sid:
+            h.call("DELETE", "/api/v1/schedules/" + sid)
+
+
 def test_forbidden_list(page, ctx):
     ctx.allow_http(403, r"/api/v1/r/deal")
     page.route(re.compile(r".*/api/v1/r/deal(\?.*)?$"), lambda route: _json(route, 403, {"error": {"code": "permission_denied", "message": "Peran kamu tidak boleh membaca peluang"}}))
@@ -4864,7 +4938,7 @@ def test_settings_single(page, ctx):
 
 # ---------------------------------------------------------------------------------------------- runner
 CTX = None
-PROBE_404 = re.compile(r"/api/v1/(approvals|processes|catalogue|r/[^/]+/[^/]+/attachments)(\?|$)")
+PROBE_404 = re.compile(r"/api/v1/(approvals|processes|catalogue|schedules|r/[^/]+/[^/]+/attachments)(\?|$)")
 # api.features probes the catalogue (contract 0036): members who may not propose changes get 403, which hides the entry
 PROBE_403 = re.compile(r"^/api/v1/catalogue$")
 

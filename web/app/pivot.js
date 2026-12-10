@@ -437,7 +437,7 @@
         h(QueryTable, { result: res, label: info.label }));
     }
     return h(React.Fragment, null,
-      h(R.PageHeader, { title: info.label, breadcrumbs: [{ label: T("Laporan"), onClick: function () { ctx.navigate("#/laporan"); } }], onBack: function () { ctx.navigate("#/laporan"); }, actions: res ? dl : null }),
+      h(R.PageHeader, { title: info.label, breadcrumbs: [{ label: T("Laporan"), onClick: function () { ctx.navigate("#/laporan"); } }], onBack: function () { ctx.navigate("#/laporan"); }, actions: res ? h(React.Fragment, null, dl, RA.ScheduleButton ? h(RA.ScheduleButton, { source: isQuery ? { kind: "report", name: info.name, params: RA.kiriman.sourceParams(o.params) } : { kind: "report", name: info.name }, defaultName: info.label }) : null) : null }),
       h("div", { className: "rk-shell-content ap-report-page" }, info.description ? h("p", { className: "ap-report-desc" }, info.description) : null, form, body));
   }
 

@@ -79,6 +79,7 @@
     "timeline.js",
     "comments.js",
     "assignments.js",
+    "kiriman.js",
     "bulkedit.js",
     "import.js",
     "../canvas/canvas.js",

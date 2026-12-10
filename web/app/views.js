@@ -263,6 +263,8 @@
       out.push({ label: T("Semua data"), checked: !picked, onSelect: function () { p.onPick(null); } });
       if (ro || !list) return out;
       out.push("-", { label: T("Simpan tampilan…"), icon: "add", onSelect: function () { setDlg({ kind: "new" }); } });
+      // Jadwalkan kiriman (contract 0121 §9): the picked view, sent as each recipient sees it
+      if (picked && !viewReason(picked) && RA.ScheduleDialog && ctx.features && ctx.features.schedules) out.push({ label: T("Jadwalkan kiriman…"), icon: "send", onSelect: function () { setDlg({ kind: "schedule" }); } });
       if (picked && picked.can_edit) {
         out.push({ label: T("Simpan perubahan"), icon: "check", disabled: !p.dirty, onSelect: function () { saveChanges(); } },
           { label: canShare ? T("Ganti nama dan bagikan…") : T("Ganti nama…"), icon: "edit", onSelect: function () { setDlg({ kind: "rename" }); } });
@@ -296,6 +298,8 @@
     } else if (dlg && dlg.kind === "default" && picked) {
       dialog = h(DefaultDialog, { ctx: ctx, model: p.model, view: picked, roles: roles, onClose: function () { setDlg(null); },
         onDone: function () { setDlg(null); ctx.toast("ok", T("Tampilan bawaan disimpan")); p.onRefresh(); } });
+    } else if (dlg && dlg.kind === "schedule" && picked) {
+      dialog = h(RA.ScheduleDialog, { source: { kind: "view", model: p.model, view: picked.id }, defaultName: picked.name, onClose: function () { setDlg(null); } });
     } else if (dlg && dlg.kind === "delete" && picked) {
       dialog = h(R.Dialog, { variant: "danger", icon: "warning", title: "Hapus tampilan “" + picked.name + "”?", confirmLabel: T("Ya, hapus"), cancelLabel: T("Kembali"),
         onClose: function () { setDlg(null); },

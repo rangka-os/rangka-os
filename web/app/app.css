@@ -425,6 +425,8 @@ a.ap-lc-link:focus-visible { outline: 2px solid var(--focus); outline-offset: -2
   :root:not([data-theme="light"]) .ap-ubah-preview > .rk-icon { color: #f5cd47; }
 }
 .ap-ubah-card { border-color: var(--line-strong); border-radius: 12px; }
+.ap-ubah-flags { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 8px; }
+.ap-ubah-flags > legend { padding: 0; margin-bottom: 4px; font: 500 13px/1.4 var(--font-sans); color: var(--ink, inherit); }
 
 /* ---- Zafdoz: the ⌘J ask bar and the chat drawer as the pen's Studio chat (I5s1gq): a white composer card with a soft
    drop shadow, the context as an outlined chip, an Ink send key; your messages in a warm bubble, Zafdoz's as plain text ---- */

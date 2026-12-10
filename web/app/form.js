@@ -1144,6 +1144,7 @@
     if (u.on) {
       var ubahActs = [
         h(R.Button, { key: "uf", icon: "add", disabled: u.busy, onClick: function () { setUbahDialog("field"); } }, T("Tambah kolom isian")),
+        h(R.Button, { key: "up", icon: "edit", disabled: u.busy, onClick: function () { setUbahDialog("overrides"); } }, T("Atur kolom")), // contract 0126
         sub ? h(R.Button, { key: "ua", icon: "check", disabled: u.busy, onClick: function () { setUbahDialog("approval"); } }, T("Tambah persetujuan")) : null,
         h(R.Button, { key: "uo", icon: "spark", disabled: u.busy, onClick: function () { setUbahDialog("automation"); } }, T("Tambah otomasi")),
         (ctx.meta.messages || []).some(function (x) { return x.model === m; }) // contract 0116 §8
@@ -1153,6 +1154,7 @@
         h(R.PageHeader, { breadcrumbs: crumbs, onBack: back, title: title, status: pills, actions: ubahActs }),
         h("div", { className: "rk-shell-content" }, h(UbahFormLayout, { ctx: ctx, model: m, u: u })),
         ubahDialog === "field" ? h(RA.AddFieldDialog, dlgProps) : null,
+        ubahDialog === "overrides" ? h(RA.FieldOverridesDialog, Object.assign({ api: ctx.api }, dlgProps)) : null,
         ubahDialog === "approval" ? h(RA.AddApprovalDialog, dlgProps) : null,
         ubahDialog === "automation" ? h(RA.AddAutomationDialog, dlgProps) : null,
         ubahDialog === "message" ? h(RA.MessageDialog, Object.assign({ api: ctx.api, record: routeName || "" }, dlgProps)) : null);

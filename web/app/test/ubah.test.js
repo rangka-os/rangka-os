@@ -20,6 +20,12 @@ function apply(doc, patch) {
       cur = cur[segs[i]];
     }
     const k = segs[segs.length - 1];
+    if (p.op === "remove") {
+      assert.ok(k in cur, "remove of absent " + p.path);
+      if (Array.isArray(cur)) cur.splice(+k, 1);
+      else delete cur[k];
+      continue;
+    }
     if (Array.isArray(cur)) {
       if (k === "-") cur.push(p.value);
       else if (p.op === "add") cur.splice(+k, 0, p.value);
@@ -553,4 +559,74 @@ test("opsMessageText: an existing overlay is patched, a site message edits its o
   assert.strictEqual(t.ops[0].path, "messages/site_note.rk");
   assert.deepStrictEqual(result(t.ops, sx.parsed), { name: "site_note", model: "customer", channel: "push", subject: "Halo", body: { id: "Isi baru", en: "Body" } });
   assert.throws(() => RA.opsMessageText(site, "Halo", "x", null), /tidak ditemukan/);
+});
+
+/* ---------------------------------------------------------------- contract 0126: overrides */
+
+test("fieldLocked mirrors the kernel's LockReason", () => {
+  const fields = [{ name: "price", type: "money", currency_field: "cur" }, { name: "cur", type: "data" }, { name: "rate", type: "float" },
+    { name: "fee", type: "money", currency_field: "cur", rate_field: "fx" }, { name: "fx", type: "float" }];
+  const L = (f) => RA.fieldLocked(f, fields);
+  assert.strictEqual(L({ name: "a", type: "data" }), false);
+  assert.strictEqual(L({ name: "a", type: "data", locked: true }), true);
+  assert.strictEqual(L({ name: "a", type: "currency" }), true);
+  assert.strictEqual(L({ name: "a", type: "currency", money: false }), false);
+  assert.strictEqual(L({ name: "a", type: "int", money: true }), true);
+  assert.strictEqual(L({ name: "a", type: "float", stock: true }), true);
+  assert.strictEqual(L({ name: "cur", type: "data" }), true);
+  assert.strictEqual(L({ name: "rate", type: "float" }), true);
+  assert.strictEqual(L({ name: "fx", type: "float" }), true);
+});
+
+test("overrideOptions keeps a locked field from loosening, unless the overlay set the value itself", () => {
+  const amount = { name: "amount", type: "currency", required: true, read_only: false };
+  let o = RA.overrideOptions(amount, [amount]);
+  assert.strictEqual(o.locked, true);
+  assert.strictEqual(o.flags.required, false, "the app's required may not be turned off");
+  assert.strictEqual(o.flags.read_only, true, "read_only may be turned on");
+  assert.strictEqual(o.text["default"], false);
+  o = RA.overrideOptions(amount, [amount], { required: true });
+  assert.strictEqual(o.flags.required, true, "the overlay's own required can go again");
+  o = RA.overrideOptions({ name: "h", type: "heading" }, []);
+  assert.deepStrictEqual(o.flags, { required: false, hidden: true, read_only: false, in_list: false });
+  assert.strictEqual(o.text["default"], false);
+  assert.strictEqual(RA.overrideOptions({ name: "p", type: "password" }, []).flags.in_list, false);
+  assert.strictEqual(RA.overrideOptions({ name: "t", type: "int", compute: "1" }, []).text["default"], false);
+  assert.strictEqual(RA.overrideOptions({ name: "n", type: "data" }, []).text["default"], true);
+});
+
+test("opsFieldOverrides writes only what changes, in a new overlay", () => {
+  const cur = { name: "phone", type: "data", label: { id: "Telepon" }, required: false, in_list: true };
+  const r = RA.opsFieldOverrides("customer", "phone", { label: "Nomor HP", help: "Diawali 08", required: true, hidden: false, read_only: false, in_list: true, default: "" }, null, { current: cur, modelLabel: "Pelanggan" });
+  assert.strictEqual(r.title, "Atur kolom Nomor HP di Pelanggan");
+  assert.strictEqual(r.ops[0].op, "create");
+  assert.strictEqual(r.ops[0].content, HDR("overlay") + "model: 'customer'\n");
+  assert.deepStrictEqual(result(r.ops, { model: "customer" }).overrides,
+    { phone: { label: { id: "Nomor HP" }, required: true, help: { id: "Diawali 08" } } });
+});
+
+test("opsFieldOverrides: turning back the overlay's own value removes it; labels keeps the word where it has it", () => {
+  const existing = file("custom/customer.rk", "overlay", { model: "customer", labels: { phone: { id: "HP", en: "Phone" } },
+    overrides: { phone: { required: true, default: "'08'" }, email: { hidden: true } } });
+  const cur = { name: "phone", type: "data", label: { id: "HP", en: "Phone" }, required: true, default: "'08'" };
+  const r = RA.opsFieldOverrides("customer", "phone", { label: "Nomor HP", required: false, default: "", hidden: false, read_only: false, in_list: false }, existing, { current: cur });
+  assert.strictEqual(r.ops.length, 1);
+  const out = result(r.ops, existing.parsed);
+  assert.deepStrictEqual(out.labels, { phone: { id: "Nomor HP", en: "Phone" } });
+  assert.deepStrictEqual(out.overrides, { email: { hidden: true } }, "an emptied field leaves overrides");
+  const again = RA.opsFieldOverrides("customer", "email", { hidden: false }, file("custom/customer.rk", "overlay", { model: "customer", overrides: { email: { hidden: true } } }), { current: { name: "email", hidden: true } });
+  assert.ok(!("overrides" in result(again.ops, { model: "customer", overrides: { email: { hidden: true } } })), "an empty overrides goes too");
+  assert.throws(() => RA.opsFieldOverrides("customer", "phone", { label: "HP", required: true }, existing, { current: cur }), /Belum ada yang diubah/);
+});
+
+test("riskReasonText says the overrides' reasons in Bahasa Indonesia", () => {
+  assert.strictEqual(RA.riskReasonText("changes how field phone of customer is shown (in_list, label)"), "Mengubah tampilan kolom phone di customer (tampil di daftar, nama)");
+  assert.strictEqual(RA.riskReasonText("overrides locked field grand_total of sales_invoice (required) [a money field]"),
+    "Mengubah kolom terkunci grand_total di sales_invoice (wajib diisi); kolom ini hanya boleh dibuat lebih ketat");
+  assert.strictEqual(RA.riskReasonText("overrides field tax_id of customer, which some roles may not change or see (hidden)"),
+    "Mengubah kolom tax_id di customer yang dibatasi untuk sebagian peran (disembunyikan)");
+  assert.strictEqual(RA.riskReasonText("overrides field notes of a submittable model sales_invoice (default)"), "Mengubah kolom notes di model yang bisa diajukan sales_invoice (nilai awal)");
+  assert.strictEqual(RA.riskReasonText("overrides field phone of customer (required, read_only)"), "Mengubah kolom phone di customer (wajib diisi, hanya dibaca)");
+  assert.strictEqual(RA.riskReasonText("field phone of custom/customer.rk copies customer.secret (hidden from some roles) through its default override"),
+    "Nilai awal kolom phone di custom/customer.rk menyalin customer.secret, yang disembunyikan dari sebagian peran");
 });

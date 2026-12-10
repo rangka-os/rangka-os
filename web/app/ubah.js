@@ -87,6 +87,13 @@
           cur = cur[k];
         }
       },
+      /** Remove the key at segs when present (JSON Patch remove). */
+      del: function (segs) {
+        var parent = walk(segs.slice(0, -1)), k = segs[segs.length - 1];
+        if (!has(parent, k)) return;
+        ops.push({ op: "remove", path: ptr(segs) });
+        delete parent[k];
+      },
       /** Append item to the list at segs (add on <list>/-), creating the list when missing. */
       append: function (segs, item) {
         var list = walk(segs);
@@ -254,6 +261,78 @@
       ed.append(["views", "list", "add"], { field: name });
     });
     return { title: "Tambah kolom isian " + spec.label + " di " + modelLabel(model, spec.modelLabel), fieldName: name, ops: ops };
+  };
+
+  /* Contract 0126: the company's overrides of an app field's properties (overlay `overrides.<field>`). */
+  var OVERRIDE_FLAGS = ["required", "hidden", "read_only", "in_list"];
+  var OVERRIDE_TEXTS = ["help", "default"];
+
+  /** Whether field f (merged meta) is locked against loosening overrides (meta.LockReason): locked: true, a money or
+   * stock field, or the currency or rate field of a money field among fields. */
+  RA.fieldLocked = function (f, fields) {
+    if (!f) return false;
+    if (f.locked === true || f.stock === true) return true;
+    if (typeof f.money === "boolean") { if (f.money) return true; } else if (f.type === "currency" || f.type === "money") return true;
+    return (fields || []).some(function (m) {
+      return m && m.type === "money" && (m.currency_field === f.name || (m.rate_field || "rate") === f.name);
+    });
+  };
+
+  /** What the form may offer for field f: {flags: {key: allowed}, default: allowed}. A locked field may only get
+   * stricter (no flag turned off where it is on, no default) unless the overlay itself set that flag (its own value
+   * can go); a heading takes only label, help and hidden; a password no default or in_list; a computed field no default. */
+  RA.overrideOptions = function (f, fields, own) {
+    own = own || {};
+    var locked = RA.fieldLocked(f, fields), out = { flags: {}, text: {}, locked: locked };
+    OVERRIDE_FLAGS.forEach(function (k) {
+      var ok = !(locked && f[k] === true && !has(own, k));
+      if (f.type === "heading" && k !== "hidden") ok = false;
+      if (f.type === "password" && k === "in_list") ok = false;
+      out.flags[k] = ok;
+    });
+    out.text.help = true;
+    out.text["default"] = !locked && !f.compute && f.type !== "heading" && f.type !== "password";
+    return out;
+  };
+
+  /** Ops for the overrides of field `field` of `model`. want: {label, help, default: text; required, hidden, read_only,
+   * in_list: booleans}; ctx.current is the field as the app shows it now (merged meta). A key is written only when it
+   * changes what the app shows; turning back a value the overlay set removes that override (the app's value returns). The
+   * label goes to labels.<field> when the overlay words the field there already. Throws when nothing changes. */
+  RA.opsFieldOverrides = function (model, field, want, existing, ctx) {
+    ctx = ctx || {};
+    var cur = ctx.current || {};
+    var label = String(want.label == null ? "" : want.label).trim();
+    var ops = overlayOps(model, existing, function (ed) {
+      var at = ["overrides", field];
+      function own(k) { return ed.get(at.concat([k])); }
+      function setKey(k, v, now) {
+        var o = own(k);
+        if (o !== undefined) {
+          if (JSON.stringify(o) !== JSON.stringify(v)) ed.del(at.concat([k]));
+          return;
+        }
+        if (JSON.stringify(now) !== JSON.stringify(v)) ed.put(at.concat([k]), v);
+      }
+      if (label && label !== (L(cur.label) || "")) {
+        if (ed.get(["labels", field]) !== undefined) ed.put(["labels", field], putText(ed.get(["labels", field]), label));
+        else ed.put(at.concat(["label"]), putText(own("label") || cur.label, label));
+      }
+      OVERRIDE_FLAGS.forEach(function (k) { if (has(want, k)) setKey(k, !!want[k], !!cur[k]); });
+      OVERRIDE_TEXTS.forEach(function (k) {
+        if (!has(want, k)) return;
+        var v = String(want[k] == null ? "" : want[k]).trim(), now = k === "help" ? (L(cur.help) || "") : (cur[k] == null ? "" : String(cur[k]));
+        if (v === now) return;
+        if (!v) { ed.del(at.concat([k])); return; }
+        ed.put(at.concat([k]), k === "help" ? putText(own(k) || cur.help, v) : v);
+      });
+      var left = ed.get(at);
+      if (isObj(left) && !Object.keys(left).length) ed.del(at);
+      var all = ed.get(["overrides"]);
+      if (isObj(all) && !Object.keys(all).length) ed.del(["overrides"]);
+    });
+    if (!ops.some(function (o) { return o.op === "patch"; })) throw new Error("Belum ada yang diubah");
+    return { title: "Atur kolom " + (label || L(cur.label) || field) + " di " + modelLabel(model, ctx.modelLabel), ops: ops };
   };
 
   /** One more option on a select field (overlay `options.<field>`). ctx (optional): {baseOptions: the model's options of that
@@ -425,12 +504,23 @@
     [/^changes select options of a submittable model \((.+)\)$/, "Mengubah pilihan di model yang bisa diajukan ($1)"],
     [/^changes select options of (.+)$/, "Mengubah pilihan $1"],
     [/^changes views of (.+)$/, "Mengubah tampilan $1"],
+    // the company's overrides of an app field (contract 0126); the keys in brackets are said in words too
+    [/^changes how field (\S+) of (\S+) is shown \((.+)\)$/, function (_, f, m, k) { return "Mengubah tampilan kolom " + f + " di " + m + " (" + overrideWords(k) + ")"; }],
+    [/^overrides locked field (\S+) of (\S+) \((.+)\) \[(.+)\]$/, function (_, f, m, k) { return "Mengubah kolom terkunci " + f + " di " + m + " (" + overrideWords(k) + "); kolom ini hanya boleh dibuat lebih ketat"; }],
+    [/^overrides field (\S+) of (\S+), which some roles may not change or see \((.+)\)$/, function (_, f, m, k) { return "Mengubah kolom " + f + " di " + m + " yang dibatasi untuk sebagian peran (" + overrideWords(k) + ")"; }],
+    [/^overrides field (\S+) of a submittable model (\S+) \((.+)\)$/, function (_, f, m, k) { return "Mengubah kolom " + f + " di model yang bisa diajukan " + m + " (" + overrideWords(k) + ")"; }],
+    [/^overrides field (\S+) of (\S+) \((.+)\)$/, function (_, f, m, k) { return "Mengubah kolom " + f + " di " + m + " (" + overrideWords(k) + ")"; }],
+    [/^field (\S+) of (\S+) copies (\S+) \(hidden from some roles\) through its default override$/, "Nilai awal kolom $1 di $2 menyalin $3, yang disembunyikan dari sebagian peran"],
     // the company's words (contract 0049): a field or a table renamed, an app's menu groups renamed
     [/^relabels (\S+) of (\S+): "(.*)" -> "(.*)"$/, 'Mengganti nama kolom $1 di $2: "$3" menjadi "$4"'],
     [/^relabels (\S+): "(.*)" -> "(.*)"$/, 'Mengganti nama tabel $1: "$2" menjadi "$3"'],
     [/^changes menu labels of (.+)$/, "Mengganti nama grup menu di $1"],
     [/^changes (.+)$/, "Mengubah $1"]
   ];
+  var OVERRIDE_WORDS = { required: "wajib diisi", hidden: "disembunyikan", read_only: "hanya dibaca", "default": "nilai awal", label: "nama", help: "keterangan", in_list: "tampil di daftar" };
+  function overrideWords(keys) {
+    return String(keys).split(/,\s*/).map(function (k) { return OVERRIDE_WORDS[k] || k; }).join(", ");
+  }
   RA.riskReasonText = function (r) {
     for (var i = 0; i < REASON_ID.length; i++) if (REASON_ID[i][0].test(r)) return r.replace(REASON_ID[i][0], REASON_ID[i][1]);
     return r;
@@ -812,6 +902,64 @@
       h(R.Field, { id: "ap-ubah-f-label", label: "Nama kolom", value: label, autoFocus: true, onChange: val(setLabel) }),
       h(R.NativeSelect, { id: "ap-ubah-f-type", label: "Jenis", value: type, options: TYPES_UI, onChange: val(setType) }),
       type === "Pilihan" ? h(R.Textarea, { id: "ap-ubah-f-opts", label: "Pilihan", hint: "Satu per baris", rows: 4, value: opts, onChange: val(setOpts) }) : null);
+  };
+
+  /** "Atur kolom" (contract 0126): the company's overrides of a field of p.model: its name, note, required, hidden,
+   *  read-only, list column and starting value. A locked field (money, stock, locked: true) only gets stricter: the
+   *  controls that would loosen it are off. p.model, p.meta, p.api (to read the overlay), p.u, p.onClose. */
+  RA.FieldOverridesDialog = function (p) {
+    var mm = p.meta.models[p.model] || {};
+    var fields = (mm.fields || []).filter(function (f) { return f && f.name && !f.money_of; });
+    var fs = useState(fields.length ? fields[0].name : ""), name = fs[0], setName = fs[1];
+    var os = useState(null), overlay = os[0], setOverlay = os[1]; // the overlay's own overrides, once read
+    var f = fields.filter(function (x) { return x.name === name; })[0] || {};
+    function initial(x) {
+      return { label: L(x.label), help: L(x.help), "default": x["default"] == null ? "" : String(x["default"]),
+        required: !!x.required, hidden: !!x.hidden, read_only: !!x.read_only, in_list: !!x.in_list };
+    }
+    var vs = useState(initial(f)), v = vs[0], setV = vs[1];
+    useEffect(function () { setV(initial(f)); }, [name]);
+    useEffect(function () {
+      if (!p.api || !p.api.file) return undefined;
+      var dead = false;
+      Promise.resolve(p.api.file("custom/" + p.model + ".rk")).then(function (r) {
+        if (!dead) setOverlay(((r && r.parsed) || {}).overrides || {});
+      }, function () { if (!dead) setOverlay({}); });
+      return function () { dead = true; };
+    }, [p.model]);
+    if (!fields.length) {
+      return h(R.Dialog, { title: "Atur kolom", onClose: p.onClose, footer: [h(R.Button, { key: "c", onClick: p.onClose }, "Tutup")] },
+        h("p", { className: "ap-muted" }, "Tabel ini belum punya kolom."));
+    }
+    var opt = RA.overrideOptions(f, fields, (overlay || {})[name]);
+    function set(k, x) { var n = Object.assign({}, v); n[k] = x; setV(n); }
+    function check(k, label, hint) {
+      var off = !opt.flags[k];
+      return h(R.Checkbox, { key: k, id: "ap-ubah-o-" + k, label: label, checked: !!v[k], disabled: off,
+        hint: off ? (opt.locked && f[k] ? "Kolom terkunci: tidak bisa dilonggarkan" : "Tidak berlaku untuk kolom ini") : hint,
+        onChange: function (e) { set(k, !!(e && e.target ? e.target.checked : e)); } });
+    }
+    var flagLabel = { required: "Wajib diisi", hidden: "Sembunyikan di formulir", read_only: "Hanya bisa dibaca", in_list: "Tampil di daftar" };
+    return h(EditDialog, { title: "Atur kolom", confirmLabel: "Simpan", onClose: p.onClose, onSubmit: function () {
+      var want = { label: v.label, help: v.help, required: v.required, hidden: v.hidden, read_only: v.read_only, in_list: v.in_list };
+      if (opt.text["default"]) want["default"] = v["default"];
+      Object.keys(opt.flags).forEach(function (k) { if (!opt.flags[k]) delete want[k]; });
+      if (f.type === "heading") delete want.in_list;
+      return p.u.edit("custom/" + p.model + ".rk", function (ex) {
+        return RA.opsFieldOverrides(p.model, name, want, ex, { current: f, modelLabel: L(mm.label) || p.model });
+      });
+    } },
+      h(R.NativeSelect, { id: "ap-ubah-o-field", label: "Kolom", value: name, onChange: val(setName),
+        options: fields.map(function (x) { return { value: x.name, label: (L(x.label) || x.name) + (RA.fieldLocked(x, fields) ? " (terkunci)" : "") }; }) }),
+      opt.locked ? h(R.Alert, { tone: "info", title: "Kolom ini dikunci app" }, "Kolom uang, stok, atau yang ditandai terkunci hanya bisa dibuat lebih ketat: boleh diwajibkan, disembunyikan, atau dibuat hanya-baca, tapi tidak sebaliknya.") : null,
+      h(R.Field, { id: "ap-ubah-o-label", label: "Nama kolom", value: v.label, onChange: function (e) { set("label", e.target.value); } }),
+      h(R.Field, { id: "ap-ubah-o-help", label: "Keterangan", hint: "Tampil di bawah kolom pada formulir. Kosongkan untuk memakai keterangan app.", value: v.help, onChange: function (e) { set("help", e.target.value); } }),
+      h("fieldset", { className: "ap-ubah-flags" }, h("legend", null, "Sifat kolom"),
+        f.type === "heading" ? check("hidden", flagLabel.hidden) : ["required", "hidden", "read_only", "in_list"].map(function (k) {
+          return check(k, flagLabel[k], k === "hidden" ? "Kolom wajib tanpa nilai awal tetap tampil" : k === "read_only" ? "Otomasi tetap bisa mengisinya" : undefined);
+        })),
+      opt.text["default"] ? h(R.Field, { id: "ap-ubah-o-default", label: "Nilai awal (opsional)", value: v["default"], onChange: function (e) { set("default", e.target.value); },
+        hint: "Rumus saat data dibuat, misalnya 'Jakarta' (dengan tanda kutip) atau today(). Kosongkan untuk memakai nilai awal app." }) : null);
   };
 
   /** "Tambah persetujuan": saat Kirim/Batal, syarat (CEL, optional), penyetuju (a role). */

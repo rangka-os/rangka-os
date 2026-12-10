@@ -6151,6 +6151,40 @@ def test_ubah_edit_message(page, ctx):
     ctx.live.add("ubah")
 
 
+def test_ubah_field_overrides(page, ctx):
+    """Atur kolom (contract 0126): a money field shows as locked, with no starting value and nothing that loosens it;
+    a note and a list column on a plain field are a low-risk change set custom/deal.rk that applies at once."""
+    ctx.allow_http(404, r"/api/v1/files/custom/deal\.rk")  # no company overlay of deal yet
+    owner = Http(ctx.base).login(*ctx.owner)
+    open_route(page, ctx, "#/r/deal/DEAL-00012")
+    page.get_by_role("heading", name=re.compile(".")).first.wait_for(timeout=15000)
+    ubah_on(page)
+    page.get_by_role("button", name="Atur kolom").click()
+    dlg = page.get_by_role("dialog", name="Atur kolom")
+    dlg.wait_for(timeout=5000)
+    dlg.get_by_label("Kolom", exact=True).select_option("value")
+    dlg.get_by_text("Kolom ini dikunci app").wait_for(timeout=5000)
+    assert dlg.get_by_label("Nilai awal (opsional)", exact=True).count() == 0, "a locked field takes no starting value"
+    assert dlg.get_by_role("checkbox", name=re.compile("^Wajib diisi")).is_enabled(), "a locked field may still be made required"
+    dlg.get_by_label("Kolom", exact=True).select_option("source")
+    assert dlg.get_by_text("Kolom ini dikunci app").count() == 0
+    assert dlg.get_by_label("Nama kolom", exact=True).input_value() == "Sumber"
+    dlg.get_by_label("Keterangan", exact=True).fill("Dari mana peluang ini datang")
+    dlg.get_by_role("checkbox", name=re.compile("^Tampil di daftar")).check()
+    if ctx.args.shots:
+        page.screenshot(path=os.path.join(ctx.args.shots, f"ubah-atur-kolom-{ctx.args.width}.png"))
+    dlg.get_by_role("button", name="Simpan").click()
+    page.get_by_text("Perubahan diterapkan", exact=True).wait_for(timeout=20000)
+    _, meta = owner.call("GET", "/api/v1/meta")
+    src = next(f for f in meta["models"]["deal"]["fields"] if f["name"] == "source")
+    assert src.get("help", {}).get("id") == "Dari mana peluang ini datang" and src.get("in_list") is True, src
+    done = ubah_changesets(ctx, "applied", "Atur kolom Sumber")
+    assert done and done[0]["risk"] == "low", done
+    st, out = owner.call("POST", f"/api/v1/changesets/{done[0]['id']}/revert")  # leave the catalogue's fields
+    assert st == 200, f"revert {done[0]['id']}: {st} {out}"
+    ctx.live.add("ubah")
+
+
 def test_ubah_embedded_posts_changeset(page, ctx):
     """Framed, the app posts rangka:changeset to its parent for created, applied and reverted (contract 0015 §5)."""
     ctx.allow_http(404, r"/api/v1/files/dashboards/")

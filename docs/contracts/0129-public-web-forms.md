@@ -153,6 +153,8 @@ customer accounts; when they come, a page adds `verify` to `visitor` (0109 §2) 
 - "Simpan" proposes one change set (`portal/<name>.rk`, created or patched). A low-risk change applies at once for
   a member who may approve (0015 §3); otherwise the toast says it waits for approval and links Persetujuan › Sistem.
 - After it applies, the row appears with its switch off, as any open page (0109 §7: the owner switches it on).
+- `GET /api/v1/portal` items carry `site: true` for a site form, so the app offers Ubah formulir on those rows only.
+- Halaman publik is in the menu for a member who may share an open page (0109 §7) or may propose change sets.
 
 ## Validation
 
@@ -197,6 +199,17 @@ Both validators report the same codes (output byte-identical, `make compare-pyth
 - 5 files per form, 10 MB per file, 1 hour to submit after uploading; uploads per link per day `daily_max ×
   max_files`; consent text 400 characters; 10 notify roles.
 - Files count toward the plan's `files_mb` like any attachment (0057 §1).
+
+## As built (10 Dec 2026)
+
+- The record and its files are two transactions: the create (with its Idempotency-Key) commits first, then the
+  uploads are claimed and become attachments. A crash between them leaves the record without its files, and the
+  uploads are swept within the hour; the audit entry's `files` says how many were attached.
+- The notice and the record's timeline entry run without the create's Idempotency-Key: the key belongs to the create,
+  and a second write under it was refused as "taken over" (found by the phone-width e2e, which sends a key as the page
+  does).
+- The page checks a chosen file's type and size before uploading (the kernel still sniffs the bytes), uploads files
+  one at a time, and holds the submit until every upload has finished.
 
 ## Consequences
 

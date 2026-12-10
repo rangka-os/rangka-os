@@ -248,6 +248,9 @@ type op struct {
 	expect map[string]any
 	// draftOnly is UpdateDraft's: the update it guards refuses a record that is not a draft (contract 0119 §3)
 	draftOnly bool
+	// stamp is an import update's: the record's modified_at as previewed; a different stored value is 409
+	// import_stale (contract 0132 §5)
+	stamp string
 	// counters are the v0 counters this attempt took a name from (nextName): if a write then finds that name
 	// taken, run moves them past the existing names and starts again (staleCounter)
 	counters []counterRef

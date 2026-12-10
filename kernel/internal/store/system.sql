@@ -217,6 +217,10 @@ create table if not exists rk_imports (
   errors jsonb not null default '[]', preview jsonb not null default '[]', plan jsonb not null default '[]',
   records jsonb not null default '[]', created_by text not null default '', created_at timestamptz not null default now(),
   committed_at timestamptz);
+-- contract 0132: what a preview found per record (mode, counts, changes, link targets to create, unresolved values, the
+-- person's value mapping) and the link targets the commit creates
+alter table rk_imports add column if not exists review jsonb not null default '{}';
+alter table rk_imports add column if not exists targets jsonb not null default '[]';
 create index if not exists rk_imports_org on rk_imports (org_id, import, created_at desc);
 create unique index if not exists rk_imports_committed_file on rk_imports (org_id, import, scope, file_sha) where status = 'committed';
 create table if not exists rk_import_keys (

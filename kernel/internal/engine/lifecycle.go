@@ -771,6 +771,10 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 	if err != nil {
 		return nil, err
 	}
+	curStamp := ""
+	if o.stamp != "" { // the stored record as loaded, before anything below reads it (contract 0132 §5)
+		curStamp = RecordStamp(cur)
+	}
 	// contract 0107 §2: the workflow field as sent, read before keepHidden restores a hidden field
 	wfSent := workflowSent(m, patch)
 	if guard { // contract 0027: a client save keeps the stored values of fields hidden from it, rows included
@@ -784,6 +788,14 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 	if guard {
 		if err := o.e.guardIn(o.registry(), o.ctx, o.actor, m.Name, cur, "update"); err != nil {
 			return nil, err
+		}
+	}
+	// an import updates the record it previewed (contract 0132 §5), told after the grant and the row scope
+	if o.stamp != "" {
+		stamp := o.stamp
+		o.stamp = "" // flows the update starts write without it
+		if curStamp != stamp {
+			return nil, conflict("import_stale", "Data ini berubah sejak pratinjau; unggah ulang file")
 		}
 	}
 	// a bulk edit changes drafts only (contract 0119 §3), told after the grant and the row scope like the state below

@@ -23,7 +23,7 @@
 ../modules/pipeline/messages/bad_fields.rk:6:7  error  message_unknown_field  body  record.deal_nam: "deal_nam" is not a field of deal; did you mean "deal_name"?
 ../modules/pipeline/messages/bad_long.rk:5:10  error  message_too_long  subject  the subject is 108 characters; push messages take a subject of at most 80
 ../modules/pipeline/messages/bad_long.rk:6:7  error  message_too_long  body  the body is 319 characters; push messages take a body of at most 300
-../modules/pipeline/messages/bad_model.rk:4:10  error  schema  channel  'sms' is not one of ['email', 'whatsapp', 'push', 'in_app']
+../modules/pipeline/messages/bad_model.rk:4:10  error  schema  channel  'telegram' is not one of ['email', 'whatsapp', 'sms', 'push', 'in_app']
 ../modules/pipeline/messages/bad_model.rk:2:7  error  name_mismatch  name  message name "wrong_name" must match the file name "bad_model"
 ../modules/pipeline/messages/bad_model.rk:3:8  error  unknown_model  model  "dael" is not a model; did you mean "deal"?
 ../modules/pipeline/messages/bad_print.rk:6:17  error  unknown_print  attach/print  "deal_quot" is not a print format; did you mean "deal_quote"?

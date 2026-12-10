@@ -589,6 +589,9 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.Queue.Handlers[engine.DeliveryJob] = s.runDeliveryJob // contract 0121 §6
 	s.mailControl = egress.Control()
 	s.Push = newPush(cfg, reg, egress) // contract 0098
+	if c := meta.AsMap(reg.SystemConfig("notify.sms")); (c["driver"] != nil && c["driver"] != "log") || c["api_key"] != nil {
+		cfg.Logf("sms: system.rk notify.sms driver and api_key are never read; SMS goes through the connector action notify.sms.call names (contract 0136 §4)")
+	}
 	s.API.Push = s.Push
 	e.Notices.Push = s.Push.Configured()
 	e.Notices.PushKinds, e.Notices.PushKey = s.Push.Kinds(), s.Push.KeyID()

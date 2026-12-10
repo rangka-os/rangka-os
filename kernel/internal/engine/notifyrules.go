@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,13 +12,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/cel"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
 // Notification rules (contract 0116): on: <model>.changed (§1), before in CEL (§2), on: <model>.date (§3), link-path
-// recipients (§4) and WhatsApp through a connector action (§10).
+// recipients (§4) and WhatsApp through a connector action (§10); SMS the same way (contract 0136 §4).
 
 // changedOn are the record events after which a <model>.changed flow may run: writes to a stored record.
 var changedOn = map[string]bool{"updated": true, "submitted": true, "cancelled": true, "transitioned": true}
@@ -336,7 +339,7 @@ func (r *flowRun) recipients(target string) []string {
 	return out
 }
 
-// phoneDigits is the phone number a WhatsApp recipient value holds (digits with an optional leading +), "" when the
+// phoneDigits is the phone number a WhatsApp or SMS recipient value holds (digits with an optional leading +), "" when the
 // value is not one: at least 8 digits, with spaces, dots, dashes and brackets allowed (§10).
 func phoneDigits(v string) string {
 	v = strings.TrimSpace(v)
@@ -360,21 +363,41 @@ func phoneDigits(v string) string {
 	return b.String()
 }
 
-// notifyWhatsApp queues one call job per phone number of a whatsapp step when system.rk notify.whatsapp names a
-// connector action (§10): input {<to>: number, <text>: text}, as a call: step would. Without it, or without the queue,
-// n stays on the log driver.
-func (r *flowRun) notifyWhatsApp(n *Notification) error {
-	cfg := meta.AsMap(r.registry().SystemConfig("notify.whatsapp"))
+// notifyConnector queues one call job per phone number of a whatsapp or sms step when system.rk notify.<channel>
+// names a connector action (contract 0116 §10, 0136 §4): input {<to>: number, <text>: text}, plus {<ref>: id} when
+// ref names the action's input for a message id, as a call: step would. Without call, or without the queue, n stays
+// on the log driver.
+func (r *flowRun) notifyConnector(n *Notification, st map[string]any, index string) error {
+	ch := n.Channel
+	cfg := meta.AsMap(r.registry().SystemConfig("notify." + ch))
 	call := str(cfg["call"])
 	if call == "" || cfg["enabled"] == false || r.e.Queue == nil || r.e.CallTarget == nil {
 		return nil
 	}
-	toKey, textKey := str(cfg["to"]), str(cfg["text"])
+	toKey, textKey, refKey := str(cfg["to"]), str(cfg["text"]), str(cfg["ref"])
 	if toKey == "" {
 		toKey = "to"
 	}
 	if textKey == "" {
 		textKey = "text"
+	}
+	// the message id a ref input carries: from the step's id: when it has one (a rerun with the same id is the same
+	// message, so an action whose idempotency reads the ref sends it once), else from this run and step
+	base := ""
+	if refKey != "" {
+		if src := str(st["id"]); src != "" {
+			v, err := cel.Eval(src, r.env())
+			if err != nil {
+				return fmt.Errorf("id: %w", err)
+			}
+			base = "id:" + fmt.Sprint(cel.Unwrap(v))
+		} else {
+			if r.refSeen == nil {
+				r.refSeen = map[string]int{}
+			}
+			r.refSeen[index]++
+			base = "run:" + r.runID + ":" + index + ":" + itoa(int64(r.refSeen[index]))
+		}
 	}
 	o, a := r.o, r.a
 	n.Driver = "connector"
@@ -390,9 +413,12 @@ func (r *flowRun) notifyWhatsApp(n *Notification) error {
 		}
 		seen[num] = true
 		input := map[string]any{toKey: num, textKey: n.Text}
+		if refKey != "" {
+			input[refKey] = messageRef(a.Org, r.f.Name, ch, base, num)
+		}
 		c, act, opts, err := r.e.CallTarget(r.registry(), call, input)
 		if err != nil {
-			return fmt.Errorf("notify.whatsapp %s: %w", call, err)
+			return fmt.Errorf("notify.%s %s: %w", ch, call, err)
 		}
 		if opts.UniqueKey != "" {
 			opts.UniqueKey = "call:" + a.Org + ":" + c + "." + act + ":" + opts.UniqueKey
@@ -409,9 +435,17 @@ func (r *flowRun) notifyWhatsApp(n *Notification) error {
 		}
 		id, err := r.e.Queue.Enqueue(o.ctx, o.tx, "call", a.Org, args, opts)
 		if err != nil {
-			return fmt.Errorf("notify.whatsapp: queue call: %w", err)
+			return fmt.Errorf("notify.%s: queue call: %w", ch, err)
 		}
 		n.Jobs = append(n.Jobs, id)
 	}
 	return nil
+}
+
+// messageRef is the message id a notify step gives a connector's ref input (contract 0136 §4): 32 hex characters
+// derived from the organisation, the flow, the channel, the step's id (or run and step) and the number, so the same
+// message to the same number always has the same id and another message never does.
+func messageRef(org, flow, ch, base, num string) string {
+	h := sha256.Sum256([]byte(org + "\x00" + flow + "\x00" + ch + "\x00" + base + "\x00" + num))
+	return hex.EncodeToString(h[:16])
 }

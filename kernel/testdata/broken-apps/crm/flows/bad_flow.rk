@@ -12,6 +12,6 @@ steps:
       - {find_all: leadz, where: "status == 'new'", as: fresh}
       - {call: whatsapp_business.send_textt, with: {to: "'+62'"}}
     else:
-      - {notify: owner, channel: sms}
+      - {notify: owner, channel: telegram}
   - {wait: 10m}
   - {update: won, set: {stage: "'won'"}, where: "(x"}

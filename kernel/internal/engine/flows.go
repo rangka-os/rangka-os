@@ -34,7 +34,7 @@ type Notification struct {
 	// Message is the message file the step sent (contract 0116 §6), Subject its rendered subject
 	Message string  `json:"message,omitempty"`
 	Subject string  `json:"subject,omitempty"`
-	Driver  string  `json:"driver"`            // log, smtp, push or connector (whatsapp, contract 0116 §10)
+	Driver  string  `json:"driver"`            // log, smtp, push or connector (whatsapp, contract 0116 §10; sms, contract 0136 §4)
 	Jobs    []int64 `json:"jobs,omitempty"`    // smtp: the queued notify_email jobs, one per address; push: notice_push jobs, one per member; connector: call jobs, one per number
 	Dropped int     `json:"dropped,omitempty"` // smtp: targets that matched no member of the organisation; connector: values that are no phone number
 	// PushSkipped counts recipients past the per-notice push cap (contract 0098 §3): they still have the inbox
@@ -589,6 +589,9 @@ type flowRun struct {
 	returned any
 	// msgSubject is the rendered subject of the message the notify step being run sends (contract 0116 §6)
 	msgSubject string
+	// refSeen counts the connector notify steps of each step index, so a step under for_each gives each item its own
+	// message id (contract 0136 §4)
+	refSeen map[string]int
 }
 
 // registry is the run's pinned registry (the engine's current one for a run built without it, as tests do).
@@ -857,7 +860,7 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 				ch = "email"
 			}
 			// the step's subject and text in a locale (contract 0125 §3): members read their language and zone; the
-			// business's version is what WhatsApp, the audit and the log carry
+			// business's version is what WhatsApp, SMS, the audit and the log carry
 			texts := &localTexts{fn: func(l locale.Locale) (string, string) {
 				if msg != nil {
 					rm := e.RenderMessageIn(r.registry(), l, a, msg, r.messageRecord(st), nil, nil)
@@ -887,8 +890,8 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 					return fmt.Errorf("step %s notify: %w", i, err)
 				}
 			}
-			if ch == "whatsapp" { // contract 0116 §10
-				if err := r.notifyWhatsApp(&n); err != nil {
+			if ch == "whatsapp" || ch == "sms" { // contract 0116 §10, 0136 §4
+				if err := r.notifyConnector(&n, st, i); err != nil {
 					return fmt.Errorf("step %s notify: %w", i, err)
 				}
 			}
@@ -908,7 +911,7 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			}
 			r.out.Notifications = append(r.out.Notifications, n)
 			var data any = n
-			if n.Driver == "connector" { // sent to phone numbers, not members (contract 0116 §10): what is dropped is a value that is no number
+			if n.Driver == "connector" { // sent to phone numbers, not members (contract 0116 §10, 0136 §4): what is dropped is a value that is no number
 				dropped = n.Dropped
 			}
 			if dropped > 0 { // values that name no member of the organisation (§1.3)

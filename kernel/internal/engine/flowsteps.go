@@ -175,8 +175,11 @@ func (r *flowRun) runFlowStep(st map[string]any, i, as string) error {
 	if r.noticeSeen == nil {
 		r.noticeSeen = map[string]int{}
 	}
+	if r.refSeen == nil {
+		r.refSeen = map[string]int{}
+	}
 	sr := &flowRun{o: o, e: r.e, a: r.a, f: sub, vars: map[string]any{"event": with}, out: r.out, reg: r.registry(),
-		runID: r.runID, noticeSeen: r.noticeSeen, depth: r.depth + 1}
+		runID: r.runID, noticeSeen: r.noticeSeen, refSeen: r.refSeen, depth: r.depth + 1}
 	if sub.If != "" {
 		v, err := cel.Eval(sub.If, sr.env())
 		if err != nil || !cel.Truthy(v) {

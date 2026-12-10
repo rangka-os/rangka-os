@@ -51,7 +51,7 @@
     "cache": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Read cache for views, dashboards, permission checks.",
+      "description": "Read cache for views, dashboards, permission checks. In memory unless the operator sets RANGKA_CACHE_DRIVER=valkey (contract 0136 §1); driver: valkey here only states the site expects it.",
       "properties": {
         "enabled": {
           "type": "boolean",
@@ -66,7 +66,7 @@
         "url": {
           "type": "string",
           "pattern": "^(\\$\\{[A-Z][A-Z0-9_]*\\}|[^$].*)$",
-          "description": "A literal or ${ENV_VAR}. Secrets must use ${…}; the validator refuses literal passwords and keys."
+          "description": "Never read (contract 0136 §1): the Valkey URL is the operator's RANGKA_VALKEY_URL, and Valkey is used when RANGKA_CACHE_DRIVER is valkey."
         },
         "fallback": {
           "enum": [
@@ -147,7 +147,7 @@
     "realtime": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Live updates to open screens. Postgres LISTEN/NOTIFY for one node, Valkey pub/sub for many.",
+      "description": "Live updates to open screens. Postgres LISTEN/NOTIFY on every instance, or Valkey pub/sub fed by one relay when the operator sets RANGKA_REALTIME_DRIVER=valkey (contract 0136 §1, §3); driver: valkey here only states the site expects it.",
       "properties": {
         "enabled": {
           "type": "boolean",
@@ -317,23 +317,48 @@
         "sms": {
           "type": "object",
           "additionalProperties": false,
-          "description": "",
+          "description": "SMS for notify steps (contract 0136 §4). With call, each phone number among an sms step's recipients is sent through that connector action; without it the step stays on the log driver.",
           "properties": {
             "enabled": {
               "type": "boolean",
               "default": true
+            },
+            "connector": {
+              "type": "string",
+              "description": "Uses an installed connector, e.g. zenziva"
+            },
+            "call": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$",
+              "description": "<connector>.<action> an sms notify step sends through (contract 0136 §4)"
+            },
+            "to": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "description": "The action input that takes the phone number; default to"
+            },
+            "text": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "description": "The action input that takes the text; default text"
+            },
+            "ref": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "description": "The action input that takes a message id (the kernel fills one per message and number; an action whose idempotency reads it sends a message once). Optional."
             },
             "driver": {
               "enum": [
                 "log",
                 "twilio",
                 "zenziva"
-              ]
+              ],
+              "description": "Never read (contract 0136 §4): SMS goes through a connector action named by call."
             },
             "api_key": {
               "type": "string",
               "pattern": "^(\\$\\{[A-Z][A-Z0-9_]*\\}|[^$].*)$",
-              "description": "A literal or ${ENV_VAR}. Secrets must use ${…}; the validator refuses literal passwords and keys."
+              "description": "Never read (contract 0136 §4): the connector holds the provider's credentials."
             }
           }
         },
@@ -363,6 +388,11 @@
               "type": "string",
               "pattern": "^[a-z][a-z0-9_]*$",
               "description": "The action input that takes the text; default text"
+            },
+            "ref": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "description": "The action input that takes a message id (the kernel fills one per message and number; an action whose idempotency reads it sends a message once). Optional (contract 0136 §4)."
             }
           }
         }

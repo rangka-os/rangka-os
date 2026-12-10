@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
@@ -85,7 +86,7 @@ func (s *Server) Status(ctx context.Context, org string) map[string]any {
 	caps["observability"] = s.observabilityStatus(ctx, reg, org)
 	caps["search"] = map[string]any{"driver": sysStr(reg, "search.driver", "postgres"), "ok": err == nil}
 	notify := map[string]any{}
-	for _, ch := range []string{"email", "push", "whatsapp"} {
+	for _, ch := range []string{"email", "push", "sms", "whatsapp"} {
 		cfg := meta.AsMap(reg.SystemConfig("notify." + ch))
 		n := map[string]any{"driver": cfg["driver"]}
 		if ch == "email" {
@@ -101,6 +102,17 @@ func (s *Server) Status(ctx context.Context, org string) map[string]any {
 					from rk_audit where org_id = $1 and kind in ('notify.email.sent', 'notify.email.failed') and at > now() - interval '24 hours'`, org); err == nil && len(res.Rows) > 0 {
 					n["sent_24h"], n["failed_24h"] = res.Rows[0][0], res.Rows[0][1] // the Console warns on failed_24h
 				}
+			}
+		} else if ch == "sms" || ch == "whatsapp" {
+			// a connector action sends (contract 0116 §10, 0136 §4) when call names one; otherwise the log driver.
+			// sms driver and api_key (twilio, zenziva) are never read.
+			if call := meta.Str(cfg, "call"); call != "" {
+				n["driver"], n["call"] = "connector", call
+				if c, _, _ := strings.Cut(call, "."); c != "" {
+					n["connector"] = c
+				}
+			} else {
+				n["driver"] = "log"
 			}
 		} else if n["driver"] == nil {
 			if c, ok := cfg["connector"]; ok {

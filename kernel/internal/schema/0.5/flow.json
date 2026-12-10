@@ -221,6 +221,7 @@
                 "email",
                 "push",
                 "whatsapp",
+                "sms",
                 "in_app"
               ]
             },

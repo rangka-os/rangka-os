@@ -299,8 +299,12 @@ func InstalledConnectors(reg *meta.Registry) []string {
 	for c := range connectorUsers(reg) {
 		used[c] = true
 	}
-	for _, ch := range []string{"email", "push", "whatsapp"} {
-		if c := meta.Str(meta.AsMap(reg.SystemConfig("notify."+ch)), "connector"); c != "" {
+	for _, ch := range []string{"email", "push", "sms", "whatsapp"} {
+		cfg := meta.AsMap(reg.SystemConfig("notify." + ch))
+		if c := meta.Str(cfg, "connector"); c != "" {
+			used[c] = true
+		}
+		if c, _, ok := strings.Cut(meta.Str(cfg, "call"), "."); ok && c != "" { // contract 0116 §10, 0136 §4
 			used[c] = true
 		}
 	}

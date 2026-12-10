@@ -32,6 +32,7 @@
       "enum": [
         "email",
         "whatsapp",
+        "sms",
         "push",
         "in_app"
       ]

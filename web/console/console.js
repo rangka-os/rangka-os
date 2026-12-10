@@ -1816,7 +1816,7 @@
     if (orgs.error) return h("div", { className: "rk-shell-content" }, h(ErrorBox, { error: orgs.error, onRetry: orgs.reload }));
     var list = orgs.data || [], org = list.filter(function (o) { return o.id === sel; })[0];
     var plan = org && effectivePlan(features, org.plan), installed = ctx.meta.installed || cfg.apps || (ctx.meta.apps || []).map(function (a) { return a.name; });
-    var allCaps = ["realtime", "queue", "scheduler", "files", "search", "search_vectors", "notify_email", "notify_push", "notify_whatsapp", "sso", "api", "mcp", "ai"];
+    var allCaps = ["realtime", "queue", "scheduler", "files", "search", "search_vectors", "notify_email", "notify_push", "notify_sms", "notify_whatsapp", "sso", "api", "mcp", "ai"];
     var isSite = org && org.id === (ctx.meta.org || (ctx.me || {}).org);
     return h(React.Fragment, null,
       h(R.PageHeader, { title: "Organisasi & member", breadcrumb: ["Rangka Console", "Lapis 4", "Organisasi & member"], onNavigate: function () {}, subtitle: "Organisasi dan member ada di database; paket dari features.rk, bawaan dari config.rk",

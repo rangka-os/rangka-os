@@ -1028,7 +1028,7 @@
       valueInput("ap-ubah-o-to", "Dengan nilai", fd(target), to, setTo));
   };
 
-  var CHANNEL_UI = { email: "Email", whatsapp: "WhatsApp", push: "Notifikasi ponsel", in_app: "Kotak masuk aplikasi" };
+  var CHANNEL_UI = { email: "Email", whatsapp: "WhatsApp", sms: "SMS", push: "Notifikasi ponsel", in_app: "Kotak masuk aplikasi" };
 
   /** "Ubah pesan" (contract 0116 §8): the messages of p.model, their subject and body, and a preview rendered by the
    *  kernel with p.record (the open record) or a sample. Saving proposes the change set (custom/message.<name>.rk for a
@@ -1040,7 +1040,7 @@
     var ss = useState(L(msg.subject)), subject = ss[0], setSubject = ss[1];
     var bs = useState(L(msg.body)), body = bs[0], setBody = bs[1];
     var ps = useState(null), prev = ps[0], setPrev = ps[1]; // the kernel's preview, or {error}
-    var hasSubject = msg.channel !== "whatsapp";
+    var hasSubject = msg.channel !== "whatsapp" && msg.channel !== "sms"; // a text message has no subject
     useEffect(function () { setSubject(L(msg.subject)); setBody(L(msg.body)); setPrev(null); }, [name]);
     useEffect(function () {
       if (!msg.name || !p.api || !p.api.messagePreview) return undefined;

@@ -4789,7 +4789,7 @@ def allmodels_of(apps):
 
 
 PERSONAL_TYPES = {"data", "text", "phone", "npwp", "email", "url", "date", "datetime", "daterange", "select", "multiselect",
-                  "attach", "image", "signature", "geo", "json", "richtext", "markdown", "barcode"}
+                  "attach", "image", "signature", "geo", "json", "richtext", "markdown", "barcode", "password"}
 PERSONAL_REQUIRED_TYPES = {"data", "text", "email", "markdown", "richtext"}
 
 

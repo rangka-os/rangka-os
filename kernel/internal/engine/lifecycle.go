@@ -1202,6 +1202,9 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 		if err := store.RenameFlowKeyDocs(o.ctx, o.tx, a.Org, m.Name, name, newName); err != nil {
 			return nil, err
 		}
+		if err := store.RenameDataRequests(o.ctx, o.tx, a.Org, m.Name, name, newName, "", false); err != nil { // contract 0128
+			return nil, err
+		}
 		if err := o.restampReferrers(held); err != nil { // a corrected name does not void a request
 			return nil, err
 		}

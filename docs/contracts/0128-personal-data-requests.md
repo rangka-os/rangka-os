@@ -45,7 +45,7 @@ particular case is a question for a lawyer, and the web app says so.
   through with the field.
 - It may be set on fields of these types only: `data`, `text`, `phone`, `npwp`, `email`, `url`, `date`, `datetime`,
   `daterange`, `select`, `multiselect`, `attach`, `image`, `signature`, `geo`, `json`, `richtext`, `markdown`,
-  `barcode`. Anything else is error **`personal_type`**: numbers and money are the business's records, a link points at
+  `barcode`, `password` (0111: an erasure clears its hash, and a copy never holds it). Anything else is error **`personal_type`**: numbers and money are the business's records, a link points at
   another record (which is a subject of its own), a table's rows are marked on the child model's fields, a heading
   has no value.
 - A `required` personal field must be `data`, `text`, `email`, `markdown` or `richtext` (error
@@ -57,7 +57,10 @@ particular case is a question for a lawyer, and the web app says so.
   subject of a request. **Linked records** of a subject are the records of every other installed document model that
   link it (`LinkRefs`, 0106: a link field, a multilink, or a link field of a child row), one level deep, whatever their
   docstatus: the invoices, orders and bookings the person is a party to. Records of the subject's own model that link it
-  (a customer referred by another) are left out: they are other people.
+  (a customer referred by another) are left out: they are other people. A multilink (0115) links through its join
+  table, so a project whose members list holds the person is a linked record. In a tree model (0112) the children of a
+  subject link it through the parent field of the same model and are therefore other records, not reached; the tree's
+  paths do not change. A single model (0112 §5) is a subject too: its one record, named after the model.
 
 ### 2. Storage: `rk_data_requests`
 
@@ -214,13 +217,18 @@ Then, in the same transaction:
    longest first) that the personal fields held before anything was replaced, on the subject, the linked records and
    their Sampah entries; they are gathered first, so every record is cleaned of every value. Every occurrence of one is
    replaced by `[dihapus]` in the `title` and `text` of notices linking one of the records, in the `args` of approval
-   requests on one of them, and in the `preview`, `errors` and `records` of the org's import runs. Stored answers of
+   requests on one of them, in the `preview`, `errors` and `records` of the org's import runs, in the `value` and
+   `errors` of bulk edit runs (0119) over one of the live records, and in the `data` of access entries (0123,
+   `access.*`) about the reached models (a search or filter typed over their lists): the entries keep their kind,
+   target, summary and counts. Date-flow claims (`rk_flow_date_runs`, 0116) hold a record name and a day only and
+   stay. A richtext field's words count as a value too (its text without tags), and in a richtext field a value is
+   also matched as stored, HTML-escaped. Stored answers of
    writes sent with an `Idempotency-Key` whose target is one of the records are deleted (they are a replay cache).
 6. **The register.** `requester` and `notes` become `Dihapus`; `state` `done`; `outcome` holds the counts.
 7. **Audit.** `data_request.completed` with `{kind, model, record, uid, records, fields, versions, comments,
    attachments, trash, notices}`: counts and names, never values. Earlier audit entries stay: they hold record names
    and kinds of event, not field values (0103 already keeps comment bodies out of the audit), and they are how the
-   business shows what happened (Pasal 47).
+   business shows what happened (Pasal 47); only access entries' data is cleaned (step 5).
 
 The realtime event `record` with op `anonymised` goes out for each changed live record, and the dashboards' caches of
 the touched models are dropped, as after any write.
@@ -237,20 +245,22 @@ the touched models are dropped, as after any write.
 
 #### 6.4 Outcome
 
-`{records, fields, versions, comments, attachments, trash, notices}` for an erasure (live records changed, field values
+`{records, fields, versions, comments, attachments, trash, notices, access_log}` for an erasure (live records changed, field values
 replaced or cleaned, versions rewritten, comments deleted or cleaned, attachment rows removed, Sampah entries purged or changed,
-notices cleaned); `{fields}` for a correction; `{files, records}` for an access.
+notices cleaned, access entries cleaned); `{fields}` for a correction; `{files, records}` for an access.
 
 ### 7. The copy (export)
 
 `GET /data-requests/{id}/export` answers a ZIP (`data-pribadi-<model>-<name>-<yyyymmdd>.zip`, `Cache-Control:
-no-store`), audited as `data_request.exported`:
+no-store`), audited as `data_request.exported`, and for each sensitive model (0123) among its records and Sampah
+entries as `access.export` (`what: data_request`, `format: zip`, `rows`, `data_request`, `subject`), written before
+the file is sent:
 
 | Path | Content |
 | --- | --- |
 | `permintaan.json` | The request (id, kind, received, due), the business, when the copy was made, what it holds, the files left out |
 | `data/<model>/<name>.json` | Each record (subject and linked, live), as the API answers it to the owner: every field, child rows, system fields; never a password hash |
-| `sampah/<model>/<name>.json` | The subject's and linked records' Sampah entries, as stored |
+| `sampah/<model>/<name>.json` | The subject's and linked records' Sampah entries, as stored, without password fields |
 | `riwayat/<model>/<name>.json` | The versions of each record's incarnation (who, when, how, what changed), at most the newest 2,000 per record: the record of processing of Pasal 32 ayat (1) |
 | `komentar/<model>/<name>.json` | The comments on the subject record (not on linked records: they are about the business's documents and may name other people, Pasal 33 huruf b) |
 | `audit.json` | The audit entries whose target is one of the records, newest first, at most 5,000 |
@@ -325,8 +335,8 @@ made before it still hold the data, and after a restore of such an archive the o
   500 erased values per erasure; 50 corrections per request; bodies 64 KiB.
 - What an erasure does not reach: archives made before it (§8); copies in people's mail (notices sent by e-mail),
   in WhatsApp, on paper; a paired device's or browser's offline copy until it syncs; the server's logs; values typed
-  into records that are not linked (a note on another customer naming this one); bulk edit runs (`rk_bulk_edits`,
-  pruned 90 days after they end); files that are not in a personal field of a linked record.
+  into records that are not linked (a note on another customer naming this one); bulk edit runs over records the
+  erasure does not reach (pruned 90 days after they end); files that are not in a personal field of a linked record.
 
 ## As built (10 Dec 2026)
 
@@ -337,6 +347,15 @@ made before it still hold the data, and after a restore of such an archive the o
 - Records of the subject's own model are not linked records (§1).
 - The deadline badge counts open requests due within 24 hours or overdue; there is no notice or mail when a deadline
   nears: the register and its badge are the tracking.
+
+### Integrated with waves 1-5 (10 Dec 2026)
+
+- **Rename and merge (0124).** An open request follows its subject: a rename (or the name a submit gives a draft)
+  points it at the new name, its uid unchanged; a merge points it at the target and the target's uid, so the request
+  reaches the record that now holds the person's data. Done and rejected requests keep the name they were handled
+  under: the register records what was.
+- **Locale (0125).** The page's words go through the web app's catalogue (`T()`, English in `web/app/i18n/en.js`);
+  the kernel's refusals stay in the business's language, as every API message.
 
 ## Consequences
 

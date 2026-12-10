@@ -102,7 +102,7 @@ Not on a child model. A company marks a module's model in its overlay (`custom/<
 an overlay cannot turn it off. Dropping it is a high-risk change set.
 `personal: true` marks a field that holds a person's own data, which a
 [personal data request](/concepts/documents#personal-data-requests-uu-pdp) copies, corrects or replaces on erasure
-(text-like, date, select and file fields; a required one must be data, text, email, markdown or richtext; never part of
+(text-like, date, select, file and password fields; a required one must be data, text, email, markdown or richtext; never part of
 the naming pattern).
 
 A client (REST, imports) cannot write a `read_only` field, on the document or on a child row: the value it sends

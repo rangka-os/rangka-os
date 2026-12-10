@@ -868,7 +868,7 @@
         "personal": {
           "type": "boolean",
           "default": false,
-          "description": "The field holds data about a person (a name, phone, e-mail, address, NIK, a KTP photo): a personal data request copies it, corrects it or replaces it on erasure (UU PDP, contract 0128). On data, text, phone, npwp, email, url, date, datetime, daterange, select, multiselect, attach, image, signature, geo, json, richtext, markdown and barcode fields; a required one must be data, text, email, markdown or richtext; never a naming token."
+          "description": "The field holds data about a person (a name, phone, e-mail, address, NIK, a KTP photo): a personal data request copies it, corrects it or replaces it on erasure (UU PDP, contract 0128). On data, text, phone, npwp, email, url, date, datetime, daterange, select, multiselect, attach, image, signature, geo, json, richtext, markdown, barcode and password fields (a password is cleared); a required one must be data, text, email, markdown or richtext; never a naming token."
         },
         "money": {
           "type": "boolean",

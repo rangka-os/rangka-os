@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -756,7 +758,7 @@ type eraser struct {
 // replaced, so that every record the erasure reaches is cleaned of every value.
 func (er *eraser) collect(reg *meta.Registry, m *meta.Model, rec map[string]any) {
 	for _, f := range PersonalFields(m) {
-		er.keep(rec[f.Name])
+		er.keepField(f, rec[f.Name])
 	}
 	for _, t := range m.Fields {
 		if t.Type != "table" {
@@ -787,6 +789,36 @@ func (er *eraser) finish() {
 	}
 }
 
+// keepField keeps the value of personal field f: a password's hash is no text anyone typed (contract 0111), and a
+// richtext's words are kept as text too, so a plain note that repeats them is cleaned (contract 0128 x 0111).
+func (er *eraser) keepField(f *meta.Field, v any) {
+	if f.IsPassword() {
+		return
+	}
+	er.keep(v)
+	if s, ok := v.(string); ok && f.Type == "richtext" {
+		er.keep(richTextWords(s))
+	}
+}
+
+var htmlTag = regexp.MustCompile(`<[^>]*>`)
+
+// richTextWords is the text of a richtext value: tags dropped, entities read, spaces collapsed.
+func richTextWords(s string) string {
+	return strings.Join(strings.Fields(html.UnescapeString(htmlTag.ReplaceAllString(s, " "))), " ")
+}
+
+// htmlEscaped adds each value as a richtext field stores it (& < > " ' escaped) when that differs.
+func htmlEscaped(values []string) []string {
+	out := append([]string{}, values...)
+	for _, v := range values {
+		if e := html.EscapeString(v); e != v {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 func (er *eraser) keep(v any) {
 	s, ok := v.(string)
 	if !ok || utf8.RuneCountInString(strings.TrimSpace(s)) < dataRequestMinValue || strings.HasPrefix(s, "Dihapus-") || strings.HasPrefix(s, "dihapus-") {
@@ -805,7 +837,7 @@ func (er *eraser) fieldsOf(m *meta.Model, rec map[string]any, model, name, row s
 		if isEmpty(cur) || next != nil && str(cur) == str(next) {
 			continue // nothing personal to replace: an empty field stays empty
 		}
-		er.keep(cur)
+		er.keepField(f, cur)
 		if fileTypes[f.Type] {
 			if s := strings.TrimSpace(str(cur)); s != "" {
 				er.files = append(er.files, s)
@@ -825,7 +857,11 @@ func (er *eraser) fieldsOf(m *meta.Model, rec map[string]any, model, name, row s
 			continue
 		}
 		if cur, ok := rec[f.Name].(string); ok {
-			if next, changed := store.ScrubValues(cur, er.list, DataRequestScrub); changed {
+			values := er.list
+			if f.Type == "richtext" { // its text is stored HTML-escaped (contract 0111)
+				values = htmlEscaped(er.list)
+			}
+			if next, changed := store.ScrubValues(cur, values, DataRequestScrub); changed {
 				out[f.Name], rec[f.Name] = next, next
 				er.fields++
 			}
@@ -1094,7 +1130,7 @@ func (o *op) erase(d *store.DataRequest) (map[string]any, []store.Attachment, er
 	}
 	er := &eraser{req: d.ID, values: map[string]bool{}}
 	var atts []store.Attachment
-	var versions, comments, trash, notices int64
+	var versions, comments, trash, notices, accessLog int64
 	records := 0
 	byModel := map[string][]string{} // live records the erasure reaches: comments, approvals
 	var links, targets, rids []string
@@ -1244,12 +1280,24 @@ func (o *op) erase(d *store.DataRequest) (map[string]any, []store.Attachment, er
 		if _, err := store.ScrubImports(o.ctx, o.tx, org, values, DataRequestScrub); err != nil {
 			return nil, nil, err
 		}
+		// a bulk edit that ran over one of the records (0119) and the access log's searches and filters (0123)
+		if _, err := store.ScrubBulkEdits(o.ctx, o.tx, org, approvals, values, DataRequestScrub); err != nil {
+			return nil, nil, err
+		}
+		models := make([]string, 0, len(approvals))
+		for mn := range approvals {
+			models = append(models, mn)
+		}
+		sort.Strings(models)
+		if accessLog, err = store.ScrubAccessLog(o.ctx, o.tx, org, models, values, DataRequestScrub); err != nil {
+			return nil, nil, err
+		}
 	}
 	if _, err := store.DeleteIdempotencyFor(o.ctx, o.tx, org, targets); err != nil {
 		return nil, nil, err
 	}
 	return map[string]any{"records": records, "fields": er.fields, "versions": versions, "comments": comments,
-		"attachments": len(atts), "trash": trash, "notices": notices}, atts, nil
+		"attachments": len(atts), "trash": trash, "notices": notices, "access_log": accessLog}, atts, nil
 }
 
 func copyNames(m map[string][]string) map[string][]string {
@@ -1274,6 +1322,35 @@ type ExportRecord struct {
 }
 
 // ExportBin is one Sampah entry in a copy.
+// withoutPasswords is a stored Sampah record with its password fields (contract 0111) and its child rows' left out: a
+// copy never holds a password hash (contract 0128 §7).
+func withoutPasswords(reg *meta.Registry, m *meta.Model, raw json.RawMessage) json.RawMessage {
+	if !holdsPassword(reg, m) {
+		return raw
+	}
+	rec := decodeRecord(raw)
+	dropPasswords(reg, m, rec)
+	out, err := json.Marshal(rec)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+func holdsPassword(reg *meta.Registry, m *meta.Model) bool {
+	for _, f := range m.Fields {
+		if f.IsPassword() {
+			return true
+		}
+		if f.Type == "table" {
+			if cm := reg.Model(f.Of); cm != nil && holdsPassword(reg, cm) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 type ExportBin struct {
 	Model     string          `json:"model"`
 	Name      string          `json:"name"`
@@ -1417,7 +1494,8 @@ func (e *Engine) DataRequestExport(ctx context.Context, a Actor, id string) (*Da
 		bins = append([]reachBin{{m: r.subject, entry: *r.subjectBin}}, bins...)
 	}
 	for _, b := range bins {
-		x.Bins = append(x.Bins, ExportBin{Model: b.m.Name, Name: b.entry.Name, UID: b.entry.RID, DeletedAt: iso(b.entry.DeletedAt), DeletedBy: b.entry.DeletedBy, Record: b.entry.Record})
+		x.Bins = append(x.Bins, ExportBin{Model: b.m.Name, Name: b.entry.Name, UID: b.entry.RID, DeletedAt: iso(b.entry.DeletedAt), DeletedBy: b.entry.DeletedBy,
+			Record: withoutPasswords(reg, b.m, b.entry.Record)})
 		targets = append(targets, b.m.Name+"/"+b.entry.Name)
 		if err := addHistory(b.m, b.entry.Name, b.entry.RID); err != nil {
 			return nil, err

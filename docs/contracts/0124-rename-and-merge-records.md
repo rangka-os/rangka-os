@@ -116,6 +116,7 @@ corrects a name, it changes nothing anyone approved), exactly as a submit's draf
 | Bulk edits still to run (0119, `rk_bulk_edits` queued or running) | the record names they will still edit (in place) and the value they set when it links the record (a link, a multilink entry) | the same; a multilink value holding both keeps the target once. Ended jobs are not rewritten |
 | Gantt `depends_on` (0118) | a multilink's join table or a link, as above | the same |
 | Saved views (0102), pivot views (0120) and dashboard drills (0122) whose filter names the record | not rewritten: a filter is CEL text; `customer == 'OLD'` then matches nothing, and the owner edits the view | the same |
+| Personal data requests (0128, `rk_data_requests`) | the open ones follow (record and uid kept) | the open ones move to the target, with its uid; done and rejected ones keep the name they were handled under |
 | Message files (0116) | nothing to rewrite: they name fields, never records; a send reads the record under its name then | the same |
 | Saved views, audit rows, versions of other records, webhook deliveries already sent or pending | not rewritten: they record what was | the same |
 

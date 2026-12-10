@@ -23,7 +23,7 @@ Summary for design, **not legal advice**; as of 2026, verify with a lawyer for a
 
 | Principle | Design in Rangka |
 | --- | --- |
-| Mark it | Every field that holds a person's own data gets `personal: true` (contract 0128): name, phone, e-mail, address, NIK or NPWP of a person, KTP photo, birth date. Only on text-like, date, select and file fields (`personal_type`); a required one must be data, text, email, markdown or richtext (`personal_required`); never a naming token |
+| Mark it | Every field that holds a person's own data gets `personal: true` (contract 0128): name, phone, e-mail, address, NIK or NPWP of a person, KTP photo, birth date. Only on text-like, date, select, file and password fields (`personal_type`; a password is cleared); a required one must be data, text, email, markdown or richtext (`personal_required`); never a naming token |
 | Purpose | Every personal field has a `help` saying why it is kept ("Untuk faktur pajak pembeli orang pribadi") |
 | Minimise | Prefer a check field ("KTP sudah dicek") over storing a KTP photo; store NIK only when a document needs it (e-Faktur for a buyer without NPWP) |
 | Access by role | `hidden_for` on every role that does not need the field (contract 0027); row conditions (`permissions` with `if:`) so staff see only their own records, as `staff_attendance` does |

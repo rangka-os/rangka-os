@@ -498,6 +498,76 @@ func ScrubImports(ctx context.Context, q pg.Querier, org string, values []string
 	return n, nil
 }
 
+// RenameDataRequests points the open personal data requests (contract 0128) about model/from at to: a renamed subject
+// keeps its requests (its uid stays), and a merge (rid = the target's uid) hands them to the record that now holds the
+// person's data (contract 0128 x 0124). Done and rejected requests keep the name they were handled under: the register
+// records what was.
+func RenameDataRequests(ctx context.Context, q pg.Querier, org, model, from, to, rid string, merge bool) error {
+	if merge && rid != "" {
+		_, err := q.Exec(ctx, "update rk_data_requests set record = $4, rid = $5::uuid where org_id = $1 and model = $2 and record = $3 and state = 'open'",
+			org, model, from, to, rid)
+		return err
+	}
+	_, err := q.Exec(ctx, "update rk_data_requests set record = $4 where org_id = $1 and model = $2 and record = $3 and state = 'open'", org, model, from, to)
+	return err
+}
+
+// ScrubBulkEdits replaces values in the value and errors of org's bulk edits (contract 0119, rk_bulk_edits) that ran over
+// one of records (model → names): a run that set a person's field holds the value until it is pruned (contract 0128 x
+// 0119). It reports how many runs changed.
+func ScrubBulkEdits(ctx context.Context, q pg.Querier, org string, records map[string][]string, values []string, with string) (int64, error) {
+	var n int64
+	esc := pg.Array(escapedAll(values))
+	for model, names := range records {
+		if len(names) == 0 {
+			continue
+		}
+		res, err := q.Query(ctx, "select id, coalesce(value, 'null'::jsonb)::text, errors::text from rk_bulk_edits where org_id = $1 and model = $2 and names ?| $3 and ("+
+			anyValue("coalesce(value, 'null'::jsonb)::text", 4)+" or "+anyValue("errors::text", 4)+")", org, model, pg.Array(names), esc)
+		if err != nil {
+			return n, err
+		}
+		for _, r := range res.Rows {
+			v, a := scrubJSON(str(r[1]), values, with)
+			e, b := scrubJSON(str(r[2]), values, with)
+			if !a && !b {
+				continue
+			}
+			if _, err := q.Exec(ctx, "update rk_bulk_edits set value = $3::jsonb, errors = $4::jsonb where org_id = $1 and id = $2", org, str(r[0]), v, e); err != nil {
+				return n, err
+			}
+			n++
+		}
+	}
+	return n, nil
+}
+
+// ScrubAccessLog replaces values in the data of org's access entries (contract 0123: access.*) about one of models,
+// by target or by a dashboard's or report's data.models: a search or filter typed over a list keeps the text in the
+// entry (contract 0128 x 0123). Counts, kinds, targets and summaries stay. It reports how many entries changed.
+func ScrubAccessLog(ctx context.Context, q pg.Querier, org string, models []string, values []string, with string) (int64, error) {
+	if len(models) == 0 || len(values) == 0 {
+		return 0, nil
+	}
+	res, err := q.Query(ctx, "select id, data::text from rk_audit where org_id = $1 and kind like 'access.%' and (split_part(target, '/', 1) = any($2) or coalesce(data->'models', '[]'::jsonb) ?| $2) and "+
+		anyValue("data::text", 3), org, pg.Array(models), pg.Array(escapedAll(values)))
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	for _, r := range res.Rows {
+		d, ok := scrubJSON(str(r[1]), values, with)
+		if !ok {
+			continue
+		}
+		if _, err := q.Exec(ctx, "update rk_audit set data = $3::jsonb where org_id = $1 and id = $2", org, r[0], d); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}
+
 // DeleteIdempotencyFor deletes org's stored answers of writes whose target is one of targets (<model>/<name>).
 func DeleteIdempotencyFor(ctx context.Context, q pg.Querier, org string, targets []string) (int64, error) {
 	if len(targets) == 0 {

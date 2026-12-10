@@ -97,3 +97,27 @@ test("the sidebar entry sits under Lainnya with the due count as its badge", () 
   const none = [].concat(...A.navGroups({ models: {} }, {}, {}).map((g) => g.items));
   assert.ok(!none.some((x) => x.id === "permintaan-data"));
 });
+
+test("pdrSingleRecord: a settings model's one record is named after the model (contract 0128 x 0112)", () => {
+  const meta = { models: { profil_usaha: { single: true, label: { id: "Profil usaha" }, fields: [{ name: "pemilik", type: "data", personal: true }] },
+    customer: { fields: [{ name: "phone", type: "phone", personal: true }] } } };
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(global.RangkaApp.pdrSingleRecord(meta, "profil_usaha"))), { value: "profil_usaha", label: "Profil usaha" });
+  assert.strictEqual(global.RangkaApp.pdrSingleRecord(meta, "customer"), null);
+  assert.strictEqual(global.RangkaApp.dataRequestSubject(meta, "profil_usaha"), true);
+});
+
+test("the personal data words follow the person's language (contract 0128 x 0125)", () => {
+  const fs = require("fs"), path = require("path"), vm = require("vm");
+  const w = {};
+  const ctx = { window: w, Date, Intl };
+  for (const f of ["i18n.js", "i18n/en.js"]) vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", f), "utf8"), ctx, { filename: f });
+  w.RangkaI18n.set({ language: "en" });
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "datarequests.js"), "utf8"), ctx, { filename: "datarequests.js" });
+  const RA = w.RangkaApp;
+  assert.strictEqual(RA.pdrKindLabel("erasure"), "Erase data");
+  assert.strictEqual(RA.pdrStateLabel("open"), "Open");
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(RA.pdrDeadline({ state: "open", due_in_hours: 41, due_basis: "target" }))), { text: "41 hours left (target)", tone: "default" });
+  assert.strictEqual(RA.pdrDeadline({ state: "open", due_in_hours: -5, overdue: true }).text, "5 hours overdue");
+  assert.ok(RA.pdrBasisText("uu_pdp_32_2").startsWith("UU PDP Article 32(2) limit"));
+  assert.strictEqual(RA.pdrError({ status: 0 }), "Couldn't connect to the server. Try again.");
+});

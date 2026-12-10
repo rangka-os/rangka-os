@@ -175,12 +175,44 @@ func (s *Server) exportDataRequest(w http.ResponseWriter, r *http.Request, c *ca
 		fail(w, err)
 		return
 	}
+	// the copy leaves the kernel: each sensitive model in it is an export in the access log (contract 0128 x 0123)
+	for _, a := range dataExportAccess(x) {
+		if !s.access(w, r, c, a) {
+			return
+		}
+	}
 	name := fmt.Sprintf("data-pribadi-%s-%s-%s.zip", safeName(x.Request.Model), safeName(x.Request.Record), x.Made.Format("20060102"))
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	w.Write(body)
+}
+
+// dataExportAccess is an access.export per model of the copy's records and Sampah entries (RecordAccess leaves out
+// the models that are not sensitive), with how many of each it holds.
+func dataExportAccess(x *engine.DataExport) []engine.Access {
+	rows := map[string]int{}
+	var order []string
+	add := func(model string) {
+		if _, ok := rows[model]; !ok {
+			order = append(order, model)
+		}
+		rows[model]++
+	}
+	for _, rec := range x.Records {
+		add(rec.Model)
+	}
+	for _, b := range x.Bins {
+		add(b.Model)
+	}
+	sort.Strings(order)
+	out := make([]engine.Access, 0, len(order))
+	for _, m := range order {
+		out = append(out, engine.Access{Action: "export", Model: m, What: "data_request",
+			Data: map[string]any{"format": "zip", "rows": rows[m], "data_request": x.Request.ID, "subject": x.Request.Model + "/" + x.Request.Record}})
+	}
+	return out
 }
 
 var unsafeChars = regexp.MustCompile(`[^A-Za-z0-9._-]+`)

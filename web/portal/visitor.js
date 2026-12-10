@@ -54,7 +54,15 @@
     return null;
   }
 
-  // spec: {name: {required}, …} from /data; saved: {name, phone, email}; onInput(key, value).
+  // the mark beside a field that holds personal data (contract 0129 §3)
+  function personalTag() {
+    var t = document.createElement("span");
+    t.className = "tag info personal";
+    t.textContent = "Data pribadi";
+    return t;
+  }
+
+  // spec: {name: {required, personal}, …} from /data; saved: {name, phone, email}; onInput(key, value).
   // The element answers values() (what to post as `visitor`), problems() (shows and returns the first bad key or ""),
   // setError(key, msg) and clearErrors().
   function block(spec, saved, onInput) {
@@ -74,6 +82,7 @@
       label.htmlFor = id;
       label.textContent = LABEL[key] + (required ? "" : " (boleh kosong)");
       if (required) { var star = document.createElement("span"); star.className = "req"; star.textContent = " *"; star.setAttribute("aria-hidden", "true"); label.appendChild(star); }
+      if (spec[key].personal) label.appendChild(personalTag()); // contract 0129 §3
       var inp = document.createElement("input");
       inp.id = id;
       inp.name = key;
@@ -143,5 +152,5 @@
     return wrap;
   }
 
-  root.RKVisitor = { phone: phone, name: name, email: email, storeKey: storeKey, load: load, save: save, errorOf: errorOf, block: block };
+  root.RKVisitor = { phone: phone, name: name, email: email, storeKey: storeKey, load: load, save: save, errorOf: errorOf, block: block, personalTag: personalTag };
 })(typeof window !== "undefined" ? window : globalThis);

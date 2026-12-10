@@ -108,3 +108,20 @@ test("refusal words order_in_progress with its wait and 429 with the brief's cop
   assert.match(O.refusal({ status: 409, retryAfter: 3, json: { error: { code: "order_in_progress" } } }), /Tunggu 3 detik/);
   assert.strictEqual(O.refusal({ status: 429, retryAfter: 7, json: { error: { code: "rate_limited" } } }), "Terlalu banyak permintaan. Coba lagi dalam 7 detik.");
 });
+test("upload sends the form token, the honeypot and the file, and refreshes a stale token once (contract 0129)", async () => {
+  const answers = [res(200, { form: "f1" }), stale(), res(200, { form: "f2" }), res(201, { upload: "pu_1" })];
+  const calls = [], clock = { t: 5000 };
+  const fetch = (url, init) => {
+    const parts = init && init.body && typeof init.body.entries === "function" ? Array.from(init.body.entries()).map(([k, v]) => [k, typeof v === "string" ? v : "<file>"]) : null;
+    calls.push({ url, init, parts });
+    return Promise.resolve(answers.shift());
+  };
+  const file = new Blob(["x"], { type: "image/png" });
+  const out = await O.upload("/p/u", file, { fetch, now: () => clock.t, sleep: (ms) => { clock.t += ms; return Promise.resolve(); }, honeypot: { value: "" } });
+  assert.strictEqual(out.status, 201);
+  assert.deepStrictEqual(calls.map((c) => c.url), ["/p/u/data", "/p/u/upload", "/p/u/data", "/p/u/upload"]);
+  assert.deepStrictEqual(calls[1].parts, [["form", "f1"], ["website", ""], ["file", "<file>"]]);
+  assert.deepStrictEqual(calls[3].parts.map((p) => p[0] + "=" + p[1]), ["form=f2", "website=", "file=<file>"]);
+  assert.strictEqual(calls[3].init.credentials, "omit");
+  assert.strictEqual(calls[3].init.headers, undefined, "the browser sets the multipart boundary");
+});

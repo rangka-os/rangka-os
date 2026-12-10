@@ -62,6 +62,30 @@
       });
     });
   }
+  // one file to an intake page's {base}/upload (contract 0129 §2): the form token and the honeypot go first, the file
+  // last, as the kernel reads them. A stale token is refreshed once, like post(). Resolves {status, json, retryAfter}.
+  function upload(base, file, opts) {
+    var o = defaults(opts);
+    function once() {
+      var cur = latest[base];
+      var wait = cur ? Math.max(0, MIN_AGE_MS - (o.now() - cur.at)) : 0;
+      return (wait > 0 ? o.sleep(wait) : Promise.resolve()).then(function () {
+        var fd = new FormData();
+        fd.append("form", latest[base] ? latest[base].form : "");
+        var hp = o.honeypot || lastHoneypot;
+        fd.append("website", hp && typeof hp.value === "string" ? hp.value : "");
+        fd.append("file", file, file && file.name ? file.name : "file");
+        return o.fetch(base + "/upload", { method: "POST", credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer", body: fd })
+          .then(json, function () { return { status: 0, json: {} }; });
+      });
+    }
+    var ready = latest[base] ? Promise.resolve() : getData(base, o);
+    return ready.then(once).then(function (r) {
+      if (r.status !== 400 || !r.json || !r.json.error || r.json.error.code !== "portal_form_stale") return r;
+      return getData(base, o).then(function (d) { return d && latest[base] ? once() : r; });
+    });
+  }
+
   // the hidden field bots fill: a real visitor never reaches it (inert, off screen, no autofill, no password-manager prompt).
   // post() sends its value as `website`, so a filled one makes the kernel drop the create.
   function honeypot() {
@@ -111,5 +135,5 @@
     return s === 409 && (c === "order_in_progress" || c === "order_unknown");
   }
 
-  root.RKOpen = { pick: pick, keepKey: keepKey, post: post, use: use, honeypot: honeypot, newKey: newKey, refusal: refusal, MIN_AGE_MS: MIN_AGE_MS };
+  root.RKOpen = { pick: pick, keepKey: keepKey, post: post, upload: upload, use: use, honeypot: honeypot, newKey: newKey, refusal: refusal, MIN_AGE_MS: MIN_AGE_MS };
 })(typeof window !== "undefined" ? window : globalThis);

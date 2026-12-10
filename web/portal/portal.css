@@ -188,3 +188,18 @@ button.button.primary { background: var(--primary); color: var(--primary-ink); }
 button.button.danger { background: var(--bad-solid); color: var(--on-bad); }
 .receipt .facts { margin-top: 12px; }
 .thanks { text-align: left; }
+/* intake attachments and consent (contract 0129 §2, §3) */
+.field-label .tag.personal, legend .tag.personal, .choice-row .tag.personal { margin: 0 0 0 6px; vertical-align: middle; }
+.files .hint { margin: 0 0 8px; }
+.file-input { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); border: 0; }
+label.button.file-pick { display: flex; align-items: center; justify-content: center; min-height: var(--touch); border-radius: var(--r-btn);
+  background: var(--neutral); color: var(--ink); font: 600 15px/22px var(--font-sans); cursor: pointer; }
+label.button.file-pick:hover { background: var(--neutral-hover); }
+.file-input:focus-visible + label.file-pick { box-shadow: var(--focus-ring); }
+.file-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.file-row { display: flex; align-items: center; gap: 8px; min-height: var(--touch); border-bottom: 1px solid var(--line); font-size: 14px; }
+.file-row .file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.file-row .tag { margin-top: 0; }
+.file-row .link.small { min-height: var(--touch); padding: 0 4px; }
+.consent .choice-row { align-items: flex-start; border-bottom: 0; padding-top: 10px; line-height: 21px; }
+.consent .choice-row input { margin-top: 1px; }

@@ -50,3 +50,6 @@ test("storeKey and errorOf", () => {
   assert.strictEqual(V.errorOf({ error: { code: "rate_limited" } }), null);
   assert.strictEqual(V.errorOf({ error: { code: "visitor_required", key: "x" } }), null);
 });
+test("personalTag is exported for the intake page's marks (contract 0129 §3)", () => {
+  assert.strictEqual(typeof global.RKVisitor.personalTag, "function");
+});

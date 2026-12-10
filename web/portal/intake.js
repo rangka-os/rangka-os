@@ -1,6 +1,7 @@
 // Intake pages of contract 0109 §4: a contact form whose fields the page declares. Select fields are choices, text fields
 // are text areas, e-mail, web address and time fields get their own inputs (contract 0111 §10), a query string may
-// prefill the names the page lists. Text only goes through textContent.
+// prefill the names the page lists. Contract 0129 adds files (uploaded one by one before the submit, sent as ids), a
+// consent checkbox and the "Data pribadi" mark. Text only goes through textContent.
 (function (root) {
   "use strict";
   var NUMERIC = { currency: 1, int: 1, float: 1, percent: 1, rating: 1, duration: 1 }; // a duration is typed as a number
@@ -45,8 +46,9 @@
     return isFinite(n) ? n : null;
   }
 
-  // values: {name: string | boolean}; empties are left out; numbers go as numbers when they read as one
-  function body(fields, values, visitor) {
+  // values: {name: string | boolean}; empties are left out; numbers go as numbers when they read as one. extra may
+  // carry uploads (ids of finished uploads) and consent (true when the box is ticked) for a page that asks for them.
+  function body(fields, values, visitor, extra) {
     var out = {};
     (fields || []).forEach(function (f) {
       var v = values ? values[f.name] : undefined;
@@ -61,7 +63,34 @@
         out[f.name] = isNaN(t.getTime()) ? v : t.toISOString();
       } else out[f.name] = v;
     });
-    return { visitor: visitor || {}, fields: out };
+    var b = { visitor: visitor || {}, fields: out };
+    if (extra && extra.uploads) b.uploads = extra.uploads.slice();
+    if (extra && extra.consent !== undefined) b.consent = extra.consent === true;
+    return b;
+  }
+  // the page's own look at a chosen file before it is sent (the kernel sniffs the bytes and has the last word):
+  // "" when it may go, else the words to show
+  function fileProblem(file, spec) {
+    spec = spec || {};
+    var accept = spec.accept || [];
+    var type = String((file && file.type) || "").toLowerCase();
+    if (type && accept.length && accept.indexOf(type) < 0) return acceptText(accept);
+    var mb = spec.max_mb || 5;
+    if (file && file.size > mb * 1024 * 1024) return "Ukuran file paling besar " + mb + " MB.";
+    if (file && file.size === 0) return "File kosong. Pilih file lain.";
+    return "";
+  }
+  function acceptText(accept) {
+    var img = (accept || []).some(function (t) { return /^image\//.test(t); }), pdf = (accept || []).indexOf("application/pdf") >= 0;
+    if (img && !pdf) return "Hanya foto (JPG, PNG, WebP).";
+    if (pdf && !img) return "Hanya PDF.";
+    return "Hanya foto (JPG, PNG, WebP) atau PDF.";
+  }
+  // the line under the file picker: how many files, how big, which kinds
+  function filesHint(spec) {
+    spec = spec || {};
+    var kinds = acceptText(spec.accept).replace(/^Hanya /, "").replace(/\.$/, "");
+    return "Paling banyak " + (spec.max_files || 3) + " file, masing-masing sampai " + (spec.max_mb || 5) + " MB. " + kinds.charAt(0).toUpperCase() + kinds.slice(1) + ".";
   }
   // the input of a text-like field: tag, type, keyboard, autocomplete and length cap (contract 0109 §4, 0111 §10:
   // e-mail, web address and time get their own input; text types are capped at the page's text limit)
@@ -84,6 +113,8 @@
     var e = (json && json.error) || {};
     var idx = byName(fields);
     if (/^(portal_(required|field_value|text)|pattern|min_length|max_length|min|max|bad_value)$/.test(e.code || "") && e.key && idx[e.key]) return { where: "field", key: e.key, message: e.message || "" };
+    if (e.code === "portal_consent") return { where: "consent", message: e.message || "Centang persetujuan dulu ya." };
+    if ((e.code === "portal_upload" || e.code === "portal_required") && e.key === "attachments") return { where: "attachments", message: e.message || "" };
     return { where: "general", message: e.message || "" };
   }
   // client-side look at required fields, same words as the kernel's portal_required
@@ -96,7 +127,8 @@
     return null;
   }
 
-  root.RKIntake = { number: number, prefill: prefill, body: body, errorTarget: errorTarget, missing: missing, inputSpec: inputSpec };
+  root.RKIntake = { number: number, prefill: prefill, body: body, errorTarget: errorTarget, missing: missing, inputSpec: inputSpec,
+    fileProblem: fileProblem, filesHint: filesHint };
 
   if (typeof document === "undefined") return;
 
@@ -148,9 +180,10 @@
       var errEl = el("p", "error"); errEl.id = id + "-err"; errEl.hidden = true;
       var label = f.label + (f.required ? "" : " (boleh kosong)");
       var wrap, ctl;
+      function mark(n) { if (f.personal) n.appendChild(RKVisitor.personalTag()); return n; } // contract 0129 §3
       if (f.type === "select") {
         wrap = el("fieldset", "choice");
-        wrap.appendChild(el("legend", "field-label", label));
+        wrap.appendChild(mark(el("legend", "field-label", label)));
         var first = null, group = id;
         (f.options || []).forEach(function (op) {
           var row = el("label", "choice-row");
@@ -168,12 +201,12 @@
         var row2 = el("label", "choice-row");
         var cb = el("input"); cb.type = "checkbox"; cb.id = id; cb.checked = pre[f.name] === true;
         cb.addEventListener("change", clearErr);
-        add(row2, cb, el("span", null, f.label));
+        add(row2, cb, mark(el("span", null, f.label)));
         add(wrap, row2, errEl);
         ctl = { get: function () { return cb.checked; }, focus: function () { cb.focus(); }, mark: cb };
       } else {
         wrap = el("div", "field");
-        var lab = el("label", "field-label", label); lab.htmlFor = id;
+        var lab = mark(el("label", "field-label", label)); lab.htmlFor = id;
         var spec = inputSpec(f, lim), inp = el(spec.tag);
         if (spec.tag === "textarea") inp.rows = 4;
         else inp.type = spec.type;
@@ -196,8 +229,95 @@
       card.appendChild(wrap);
     });
 
+    var files = d.attachments ? fileBlock(d.attachments) : null;
+    if (files) card.appendChild(files.el);
+    var consent = d.consent ? consentBlock(d.consent) : null;
+    if (consent) card.appendChild(consent.el);
+
     var hp = RKOpen.honeypot();
     card.appendChild(hp);
+
+    // the file picker: each chosen file is uploaded at once; the list shows its state and a way to remove it
+    function fileBlock(spec) {
+      var id = uid();
+      var box = el("fieldset", "choice files");
+      var leg = el("legend", "field-label", (spec.label || "Lampiran") + (spec.required ? "" : " (boleh kosong)"));
+      var hint = el("p", "hint", filesHint(spec)); hint.id = id + "-hint";
+      var list = el("ul", "file-list"); list.setAttribute("aria-live", "polite");
+      var err = el("p", "error"); err.id = id + "-err"; err.hidden = true;
+      var pick = el("input"); pick.type = "file"; pick.id = id; pick.className = "file-input";
+      pick.accept = (spec.accept || []).join(",");
+      pick.multiple = (spec.max_files || 1) > 1;
+      pick.setAttribute("aria-describedby", hint.id + " " + err.id);
+      var btn = el("label", "button soft file-pick", "Tambah file"); btn.htmlFor = id;
+      add(box, leg, hint, pick, btn, list, err);
+      var items = []; // {file, row, state: "sending"|"done"|"bad", upload}
+      function show(msg) { err.textContent = msg || ""; err.hidden = !msg; }
+      function refresh() {
+        var n = items.filter(function (it) { return it.state !== "bad"; }).length;
+        btn.hidden = pick.disabled = n >= (spec.max_files || 1);
+      }
+      function addFile(file) {
+        var it = { file: file, state: "sending", upload: "" };
+        var row = el("li", "file-row");
+        var name = el("span", "file-name", file.name || "file");
+        var state = el("span", "tag", "Mengunggah…");
+        var rm = el("button", "link small", "Hapus"); rm.type = "button";
+        rm.setAttribute("aria-label", "Hapus " + (file.name || "file"));
+        rm.addEventListener("click", function () {
+          items = items.filter(function (x) { return x !== it; });
+          list.removeChild(row); refresh(); show(""); pick.focus();
+        });
+        add(row, name, state, rm);
+        list.appendChild(row);
+        it.row = row;
+        items.push(it);
+        refresh();
+        var bad = fileProblem(file, spec);
+        function fail(msg) { it.state = "bad"; state.className = "tag bad"; state.textContent = "Gagal"; show(msg); refresh(); }
+        if (bad) { fail(bad); return Promise.resolve(); }
+        return RKOpen.upload(base, file, { honeypot: hp.querySelector("input") }).then(function (r) {
+          if (items.indexOf(it) < 0) return;
+          if (r.status === 201 && r.json && r.json.upload) {
+            it.state = "done"; it.upload = r.json.upload; state.className = "tag ok"; state.textContent = "Siap";
+            return;
+          }
+          fail(RKOpen.refusal(r));
+        });
+      }
+      var queue = Promise.resolve();
+      pick.addEventListener("change", function () {
+        show("");
+        var room = (spec.max_files || 1) - items.filter(function (it) { return it.state !== "bad"; }).length;
+        var chosen = Array.prototype.slice.call(pick.files || []);
+        if (chosen.length > room) show("Paling banyak " + (spec.max_files || 1) + " file.");
+        chosen.slice(0, Math.max(0, room)).forEach(function (f) { queue = queue.then(function () { return addFile(f); }); });
+        pick.value = "";
+      });
+      return {
+        el: box,
+        busy: function () { return items.some(function (it) { return it.state === "sending"; }); },
+        ids: function () { return items.filter(function (it) { return it.state === "done"; }).map(function (it) { return it.upload; }); },
+        show: show,
+        focus: function () { if (!pick.disabled) pick.focus(); else btn.focus(); },
+        clear: function () { items = []; list.textContent = ""; refresh(); },
+        spec: spec
+      };
+    }
+    // the consent the page asks for (contract 0129 §3): one box the visitor ticks
+    function consentBlock(text) {
+      var id = uid();
+      var wrap = el("div", "field consent");
+      var row = el("label", "choice-row");
+      var cb = el("input"); cb.type = "checkbox"; cb.id = id; cb.setAttribute("aria-required", "true");
+      var err = el("p", "error"); err.id = id + "-err"; err.hidden = true;
+      cb.setAttribute("aria-describedby", err.id);
+      cb.addEventListener("change", function () { show(""); });
+      add(row, cb, el("span", null, text));
+      add(wrap, row, err);
+      function show(msg) { err.textContent = msg || ""; err.hidden = !msg; if (msg) cb.setAttribute("aria-invalid", "true"); else cb.removeAttribute("aria-invalid"); }
+      return { el: wrap, get: function () { return cb.checked; }, show: show, focus: function () { cb.focus(); } };
+    }
     var general = el("p", "error"); general.hidden = true;
     card.appendChild(general);
     var send = el("button", "button primary", "Kirim");
@@ -217,12 +337,20 @@
       if (sending) return;
       say(""); vb.clearErrors();
       fields.forEach(function (f) { inputs[f.name].show(""); });
+      if (files) files.show("");
+      if (consent) consent.show("");
       var bad = vb.problems();
       if (bad) return;
       var vals = values();
       var miss = missing(fields, vals);
       if (miss) { inputs[miss.key].show(miss.message); inputs[miss.key].focus(); return; }
-      var b = body(fields, vals, vb.values());
+      if (files && files.busy()) { files.show("Tunggu sampai file selesai diunggah."); return; }
+      if (files && files.spec.required && !files.ids().length) { files.show("Tambahkan lampiran dulu ya."); files.focus(); return; }
+      if (consent && !consent.get()) { consent.show("Centang persetujuan dulu ya."); consent.focus(); return; }
+      var extra = {};
+      if (files) extra.uploads = files.ids();
+      if (consent) extra.consent = consent.get();
+      var b = body(fields, vals, vb.values(), extra);
       var s = JSON.stringify(b);
       if (s !== sig || !key) { sig = s; key = RKOpen.newKey("in-"); }
       sending = true; send.disabled = true; send.textContent = "Mengirim…";
@@ -241,6 +369,11 @@
         if (vb.apply(r.json)) return;
         var t = errorTarget(r.json, fields);
         if (t.where === "field" && t.message) { inputs[t.key].show(t.message); inputs[t.key].focus(); return; }
+        if (t.where === "consent" && consent) { consent.show(t.message); consent.focus(); return; }
+        if (t.where === "attachments" && files) {
+          if (r.json && r.json.error && r.json.error.code === "portal_upload") files.clear(); // expired or claimed: pick again
+          files.show(t.message); files.focus(); return;
+        }
         say(RKOpen.refusal(r));
       });
     });

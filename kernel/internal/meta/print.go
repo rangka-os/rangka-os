@@ -39,6 +39,9 @@ type Print struct {
 	Related                 map[string]Related
 	Raw                     map[string]any
 	Doc                     *rk.Doc
+	// Source is the template text kept in memory for a registry whose files are gone (a change set's preview,
+	// contract 0135 §5); nil means the template is read from Template.
+	Source []byte
 }
 
 func parsePrint(app, root, stem string, doc *rk.Doc) *Print {

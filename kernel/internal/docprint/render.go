@@ -28,6 +28,9 @@ type Input struct {
 	Tax              map[string]any         // Registry.TaxSettings(org); missing keys take taxDefaults
 	Printed          time.Time              // already in the org time zone
 	Children         map[string]*meta.Model // child models of table fields, by model name
+	// Source, when not nil, is the template text to render instead of Format.Template's file (the designer's preview,
+	// contract 0135 §5); Format.Template and Format.Root are then not read.
+	Source []byte
 }
 
 // Render executes the format's template inside the page shell (contract 0008 §3) and returns the HTML page.
@@ -43,12 +46,18 @@ func Render(in Input) ([]byte, error) {
 	if !ok {
 		return nil, fmt.Errorf("print %s: unknown paper %q", f.Name, f.Paper)
 	}
-	if !filepath.IsAbs(f.Template) || !filepath.IsAbs(f.Root) || !meta.Inside(filepath.Clean(f.Root), filepath.Clean(f.Template)) {
-		return nil, fmt.Errorf("print %s: template is outside %s", f.Name, f.Root)
+	src := in.Source
+	if src == nil {
+		src = f.Source
 	}
-	src, err := os.ReadFile(f.Template)
-	if err != nil {
-		return nil, fmt.Errorf("print %s: %w", f.Name, err)
+	if src == nil {
+		if !filepath.IsAbs(f.Template) || !filepath.IsAbs(f.Root) || !meta.Inside(filepath.Clean(f.Root), filepath.Clean(f.Template)) {
+			return nil, fmt.Errorf("print %s: template is outside %s", f.Name, f.Root)
+		}
+		var err error
+		if src, err = os.ReadFile(f.Template); err != nil {
+			return nil, fmt.Errorf("print %s: %w", f.Name, err)
+		}
 	}
 	letterhead, err := withLogo(in.Letterhead)
 	if err != nil {
@@ -66,6 +75,9 @@ func Render(in Input) ([]byte, error) {
 		return nil, err
 	}
 	if _, err := t.New(bodyName).Parse(string(src)); err != nil {
+		return nil, fmt.Errorf("print %s: %w", f.Name, err)
+	}
+	if err := meta.RangeOverNumber(t); err != nil { // contract 0135 §3: a loop that cannot be stopped
 		return nil, fmt.Errorf("print %s: %w", f.Name, err)
 	}
 
@@ -195,3 +207,19 @@ func optionLabel(m *meta.Model, field string, v any) string {
 	}
 	return s
 }
+
+// Check parses a format's template with the helpers, as Render would, and refuses a range over a number (contract
+// 0135 §3). It runs nothing.
+func Check(src string) error {
+	funcs := baseFuncs(time.Time{})
+	funcs["label"] = func(string) string { return "" }
+	funcs["option"] = func(string, any) string { return "" }
+	t, err := template.New(bodyName).Funcs(funcs).Parse(src)
+	if err != nil {
+		return err
+	}
+	return meta.RangeOverNumber(t)
+}
+
+// Papers are the paper sizes a format may name, in the order the designer offers them.
+var Papers = []string{"A4", "A5", "80mm", "58mm"}

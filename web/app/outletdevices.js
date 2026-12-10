@@ -100,6 +100,9 @@
     var ds = useState(function () { return updateDraft(g.update); }), d = ds[0], setD = ds[1];
     var bs = useState(false), busy = bs[0], setBusy = bs[1];
     var ms = useState(null), msg = ms[0], setMsg = ms[1];
+    // the setting as the kernel answers it after a save or a reload; the form stays mounted, so the saved message stays
+    var stamp = g.update ? g.update.updated_at : "";
+    useEffect(function () { setD(updateDraft(g.update)); }, [stamp]);
     function set(k, v) { var n = Object.assign({}, d); n[k] = v; setD(n); setMsg(null); }
     function save(e) {
       e.preventDefault();
@@ -154,7 +157,7 @@
           h("h2", { id: "ap-odev-o-" + g.outlet }, T("Outlet {outlet}", { outlet: g.outlet || "-" })),
           g.devices.length ? h("ul", { className: "ap-odev-cards", "aria-label": T("Perangkat outlet {outlet}", { outlet: g.outlet }) }, g.devices.map(function (d) { return h(DeviceCard, { key: d.id, device: d }); }))
             : h("p", { className: "ap-muted" }, T("Belum ada perangkat terpasang di outlet ini.")),
-          h(UpdateForm, { key: g.outlet + ":" + (g.update ? g.update.updated_at : ""), ctx: ctx, group: g, readOnly: readOnly, onSaved: load }));
+          h(UpdateForm, { key: g.outlet, ctx: ctx, group: g, readOnly: readOnly, onSaved: load }));
       }) : h(R.EmptyState, { title: T("Belum ada perangkat outlet") }, T("Pasangkan perangkat kasir atau rangka-edge dulu dengan kode pemasangan."));
     }
     return h(React.Fragment, null,

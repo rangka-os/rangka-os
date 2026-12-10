@@ -463,7 +463,10 @@ sends a dashboard, a report or a saved view on a cron (in `system.rk` `scheduler
 organisation, by e-mail (`notify.email`) or WhatsApp (`notify.whatsapp.call`), as a PDF, an XLSX or a summary text.
 Every recipient's copy is computed **as that recipient when it is sent**: their read grants, the source's `roles`, row
 scope and hidden fields. A recipient who cannot open the source then, or (for a file) holds no `export` grant without
-`if:`, is skipped with a reason; WhatsApp goes to the phone of the recipient's member record.
+`if:`, is skipped with a reason; WhatsApp goes to the phone of the recipient's member record. Each copy is in the
+recipient's language and time zone, and a copy of a sensitive source is an `access.export` of theirs. A dashboard
+source may carry the dashboard's filters: `outlet`, and `range` (`yesterday`, `this_week`, `last_week`, `this_month`,
+`last_month`, relative to each send) instead of `period`.
 
 | Method | Path | Does |
 | --- | --- | --- |

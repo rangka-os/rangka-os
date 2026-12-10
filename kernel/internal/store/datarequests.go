@@ -58,14 +58,6 @@ func drTime(v any) *time.Time {
 	return nil
 }
 
-func jsonMap(v any) map[string]any {
-	out := map[string]any{}
-	if s, ok := v.(string); ok && s != "" {
-		_ = json.Unmarshal([]byte(s), &out)
-	}
-	return out
-}
-
 func scanDataRequest(r []any) DataRequest {
 	d := DataRequest{ID: str(r[0]), Org: str(r[1]), Kind: str(r[2]), State: str(r[3]), Model: str(r[4]), Record: str(r[5]), RID: str(r[6]),
 		Requester: str(r[7]), Notes: str(r[8]), Corrections: jsonMap(r[9]), DueBasis: str(r[12]), CreatedBy: str(r[13]),

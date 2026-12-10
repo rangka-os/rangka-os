@@ -176,3 +176,13 @@ test("scheduleError uses the kernel's words", () => {
   assert.strictEqual(K.scheduleError({ status: 500, message: "boom" }), "boom");
   assert.strictEqual(K.scheduleError(null), "");
 });
+
+test("a dashboard schedule's range relative to each send replaces its period (contract 0121 x 0122)", () => {
+  const src = { kind: "dashboard", name: "sales_overview", period: 30, outlet: "OUT-01" };
+  assert.deepStrictEqual(plain(K.withRange(src, "last_month")), { kind: "dashboard", name: "sales_overview", outlet: "OUT-01", range: "last_month" });
+  assert.strictEqual(K.withRange(src, ""), src, "no range keeps the period");
+  const rep = { kind: "report", name: "umur_piutang" };
+  assert.strictEqual(K.withRange(rep, "last_week"), rep, "only a dashboard takes a range");
+  assert.deepStrictEqual(plain(K.rangeOptions(30).map((o) => o.value)), ["", "yesterday", "this_week", "last_week", "this_month", "last_month"]);
+  assert.strictEqual(K.rangeOptions(30)[0].label, "30 hari terakhir");
+});

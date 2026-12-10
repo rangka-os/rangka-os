@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/locale"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
@@ -56,6 +57,43 @@ type ScheduleSource struct {
 	View   string            `json:"view,omitempty"`   // a view id
 	Params map[string]string `json:"params,omitempty"` // a query report's parameters
 	Period int               `json:"period,omitempty"` // a dashboard's period in days
+	// a dashboard's declared filters (contract 0122 x 0121): the outlet, and a date range relative to each send
+	// (DashRanges), resolved in the business's calendar when the copy is made
+	Outlet string `json:"outlet,omitempty"`
+	Range  string `json:"range,omitempty"`
+}
+
+// DashRanges are the date ranges a dashboard schedule may name, each relative to the day of the send: yesterday, the
+// week (Monday to Sunday) or the month so far, or the whole previous week or month.
+var DashRanges = []string{"yesterday", "this_week", "last_week", "this_month", "last_month"}
+
+// ScheduleFilter is the dashboard filter a send of src applies on day today (YYYY-MM-DD, the business's day): its
+// outlet, and its range as from and to, else its period (contract 0122 §4).
+func ScheduleFilter(src ScheduleSource, today string) DashFilter {
+	f := DashFilter{Period: src.Period, Outlet: src.Outlet}
+	t, err := time.Parse("2006-01-02", today)
+	if err != nil || src.Range == "" {
+		return f
+	}
+	day := func(x time.Time) string { return x.Format("2006-01-02") }
+	monday := t.AddDate(0, 0, -((int(t.Weekday()) + 6) % 7))
+	first := time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
+	switch src.Range {
+	case "yesterday":
+		f.From, f.To = day(t.AddDate(0, 0, -1)), day(t.AddDate(0, 0, -1))
+	case "this_week":
+		f.From, f.To = day(monday), today
+	case "last_week":
+		f.From, f.To = day(monday.AddDate(0, 0, -7)), day(monday.AddDate(0, 0, -1))
+	case "this_month":
+		f.From, f.To = day(first), today
+	case "last_month":
+		f.From, f.To = day(first.AddDate(0, -1, 0)), day(first.AddDate(0, 0, -1))
+	}
+	if f.From != "" {
+		f.Period = 0
+	}
+	return f
 }
 
 // ScheduleInput is the body of a create (every key but enabled required) or an update (only the keys sent change).
@@ -133,6 +171,8 @@ func SourceOf(s store.Schedule) ScheduleSource {
 		if p, ok := s.Params["period"]; ok {
 			src.Period, _ = strconv.Atoi(fmt.Sprint(p)) // a JSON number as stored
 		}
+		src.Outlet, _ = s.Params["outlet"].(string)
+		src.Range, _ = s.Params["range"].(string)
 	}
 	if s.Kind == "report" && len(s.Params) > 0 {
 		src.Params = map[string]string{}
@@ -224,6 +264,20 @@ func (e *Engine) MemberActor(ctx context.Context, org, email string) (Actor, boo
 		return Actor{}, false, nil
 	}
 	return m.actor(org), true, nil
+}
+
+// MemberLocale is the language and time zone a member reads in (contract 0125): their saved choice over the
+// business's; the business's for someone who is no member.
+func (e *Engine) MemberLocale(ctx context.Context, org, email string) locale.Locale {
+	ms, err := e.deliveryMembers(ctx, org)
+	if err != nil {
+		return e.BusinessLocale()
+	}
+	m, ok := ms[strings.ToLower(strings.TrimSpace(email))]
+	if !ok {
+		return e.BusinessLocale()
+	}
+	return e.PersonLocale(pg.WithOrg(ctx, org), e.DB, m.user)
 }
 
 // MemberPhone is the WhatsApp number of a member: the phone of their member record (`user.phone`, contract 0056 §2),
@@ -482,12 +536,39 @@ func (e *Engine) applyScheduleInput(ctx context.Context, a Actor, s *store.Sched
 			if src.Period < 0 || src.Period > 366 {
 				return scheduleInvalid("bad_source", "Periode dashboard 1 sampai 366 hari.")
 			}
+			// the dashboard's own filters (contract 0122): only those it declares, an outlet of bounded length
+			d := e.Reg().Dashboard(src.Name)
+			if src.Outlet != "" {
+				if d != nil && !contains(d.Filters, "outlet") {
+					return scheduleInvalid("bad_source", "Dasbor ini tidak punya saringan outlet.")
+				}
+				if utf8.RuneCountInString(src.Outlet) > DashMaxOutlet {
+					return scheduleInvalid("bad_source", fmt.Sprintf("Outlet paling panjang %d karakter.", DashMaxOutlet))
+				}
+			}
+			if src.Range != "" {
+				if !oneOf(src.Range, DashRanges) {
+					return scheduleInvalid("bad_source", "Rentang dasbor: yesterday, this_week, last_week, this_month atau last_month.")
+				}
+				if d != nil && !contains(d.Filters, "date_range") {
+					return scheduleInvalid("bad_source", "Dasbor ini tidak punya saringan rentang tanggal.")
+				}
+				if src.Period != 0 {
+					return scheduleInvalid("bad_source", "Dashboard: isi period atau range, tidak keduanya.")
+				}
+			}
 			s.Source = src.Name
 			if src.Period > 0 {
 				s.Params["period"] = src.Period
 			}
+			if src.Outlet != "" {
+				s.Params["outlet"] = src.Outlet
+			}
+			if src.Range != "" {
+				s.Params["range"] = src.Range
+			}
 		case "report":
-			if src.Name == "" || src.Model != "" || src.View != "" || src.Period != 0 {
+			if src.Name == "" || src.Model != "" || src.View != "" || src.Period != 0 || src.Outlet != "" || src.Range != "" {
 				return scheduleInvalid("bad_source", "Laporan: isi name, dan params bila perlu.")
 			}
 			s.Source = src.Name
@@ -498,7 +579,7 @@ func (e *Engine) applyScheduleInput(ctx context.Context, a Actor, s *store.Sched
 				s.Params[k] = v
 			}
 		case "view":
-			if src.Model == "" || src.View == "" || src.Name != "" || len(src.Params) > 0 || src.Period != 0 {
+			if src.Model == "" || src.View == "" || src.Name != "" || len(src.Params) > 0 || src.Period != 0 || src.Outlet != "" || src.Range != "" {
 				return scheduleInvalid("bad_source", "Tampilan: isi model dan view.")
 			}
 			s.Model, s.Source = src.Model, src.View

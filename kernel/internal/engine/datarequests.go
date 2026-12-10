@@ -1130,7 +1130,7 @@ func (o *op) erase(d *store.DataRequest) (map[string]any, []store.Attachment, er
 	}
 	er := &eraser{req: d.ID, values: map[string]bool{}}
 	var atts []store.Attachment
-	var versions, comments, trash, notices, accessLog, errorLog int64
+	var versions, comments, trash, notices, accessLog, errorLog, schedules int64
 	records := 0
 	byModel := map[string][]string{} // live records the erasure reaches: comments, approvals
 	var links, targets, rids []string
@@ -1297,11 +1297,19 @@ func (o *op) erase(d *store.DataRequest) (map[string]any, []store.Attachment, er
 			return nil, nil, err
 		}
 	}
+	// an erased member record (0056): the member leaves every delivery recipient list, their sends go (0121)
+	if mr := memberRecord(reg); mr != nil && mr.Name == r.subject.Name {
+		n, err := store.RemoveMembersFromSchedules(o.ctx, o.tx, org, d.Record)
+		if err != nil {
+			return nil, nil, err
+		}
+		schedules = n
+	}
 	if _, err := store.DeleteIdempotencyFor(o.ctx, o.tx, org, targets); err != nil {
 		return nil, nil, err
 	}
 	return map[string]any{"records": records, "fields": er.fields, "versions": versions, "comments": comments,
-		"attachments": len(atts), "trash": trash, "notices": notices, "access_log": accessLog, "error_log": errorLog}, atts, nil
+		"attachments": len(atts), "trash": trash, "notices": notices, "access_log": accessLog, "error_log": errorLog, "schedules": schedules}, atts, nil
 }
 
 func copyNames(m map[string][]string) map[string][]string {

@@ -249,9 +249,9 @@ the touched models are dropped, as after any write.
 
 #### 6.4 Outcome
 
-`{records, fields, versions, comments, attachments, trash, notices, access_log, error_log}` for an erasure (live records changed, field values
+`{records, fields, versions, comments, attachments, trash, notices, access_log, error_log, schedules}` for an erasure (live records changed, field values
 replaced or cleaned, versions rewritten, comments deleted or cleaned, attachment rows removed, Sampah entries purged or changed,
-notices cleaned, access entries cleaned, error log rows cleaned); `{fields}` for a correction; `{files, records}` for an access.
+notices cleaned, access entries cleaned, error log rows cleaned, delivery schedules the erased member left (0121)); `{fields}` for a correction; `{files, records}` for an access.
 
 ### 7. The copy (export)
 

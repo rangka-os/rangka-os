@@ -321,3 +321,30 @@ func DeleteMemberSchedules(ctx context.Context, q pg.Querier, org string, userID
 		where org_id = $1 and `+email+` = any(recipients)`, org, userID)
 	return err
 }
+
+// RemoveMembersFromSchedules takes the members of org whose member record is record (contract 0056) out of every
+// recipient list and deletes their sends (contract 0128 x 0121: an erased member's address and phone are personal
+// data); a schedule left with nobody is disabled. The schedules they own stay theirs: the owner is the account, not
+// the member record. It reports how many schedules changed.
+func RemoveMembersFromSchedules(ctx context.Context, q pg.Querier, org, record string) (int64, error) {
+	er, err := q.Query(ctx, `select lower(u.email) from rk_members m join rk_users u on u.id = m.user_id where m.org_id = $1 and m.record = $2`, org, record)
+	if err != nil || len(er.Rows) == 0 {
+		return 0, err
+	}
+	emails := make([]string, 0, len(er.Rows))
+	for _, r := range er.Rows {
+		emails = append(emails, str(r[0]))
+	}
+	if _, err := q.Exec(ctx, `delete from rk_delivery_sends where org_id = $1 and lower(recipient) = any($2::text[])`, org, pg.Array(emails)); err != nil {
+		return 0, err
+	}
+	res, err := q.Query(ctx, `update rk_delivery_schedules s set
+			recipients = coalesce((select array_agg(x order by x) from unnest(s.recipients) x where not (x = any($2::text[]))), '{}'),
+			enabled = s.enabled and exists (select 1 from unnest(s.recipients) x where not (x = any($2::text[]))),
+			next_run_at = case when exists (select 1 from unnest(s.recipients) x where not (x = any($2::text[]))) then s.next_run_at end
+		where s.org_id = $1 and s.recipients && $2::text[] returning s.id`, org, pg.Array(emails))
+	if err != nil {
+		return 0, err
+	}
+	return int64(len(res.Rows)), nil
+}

@@ -18,6 +18,7 @@ import (
 
 	"github.com/rangka-os/rangka-os/kernel/internal/docprint"
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
+	"github.com/rangka-os/rangka-os/kernel/internal/locale"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
@@ -73,6 +74,22 @@ type deliveryDoc struct {
 	title, sub string
 	sections   []section
 	base       string // file name without extension
+	lang       string // the reader's language (contract 0125); "" = Indonesian. KPI labels stay their Indonesian source
+	// access is the read of a sensitive source this copy is (contract 0123): written for its reader before it leaves
+	access *engine.Access
+}
+
+// dt is a delivery's own words in the reader's language (contract 0125 §3, the kernel catalogue).
+func dt(lang, src string, args map[string]string) string { return locale.T(lang, src, args) }
+
+var enDays = []string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
+
+// dayIn is idDate in lang: "Senin, 14 Des 2026" or "Monday, 14 Dec 2026".
+func dayIn(lang string, t time.Time) string {
+	if lang == locale.EN {
+		return enDays[t.Weekday()] + ", " + locale.Date(lang, t, false)
+	}
+	return idDate(t)
 }
 
 var idDays = []string{"Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"}
@@ -86,15 +103,37 @@ func idDate(t time.Time) string {
 // RenderDelivery renders src for a (a delivery recipient, or the caller of a preview) in format: the subject (name
 // and the date), the summary text with the link to the source, and the file for pdf and xlsx. The caller checked
 // that a may open src (engine.SourceSkip); a refusal from the engine is returned as is.
-func (s *Server) RenderDelivery(ctx context.Context, a engine.Actor, name string, src engine.ScheduleSource, format string, at time.Time) (*DeliveryContent, error) {
-	doc, err := s.deliveryDoc(ctx, a, src, format != "text")
+//
+// l is the reader's language and zone (contract 0125): the day in the subject is the reader's, the summary's and the
+// file's own words and the source's labels are in their language; numbers and dates of the data stay as the export
+// writes them. via is added to the copy's access entry (the schedule and channel of a send, delivery: preview for a
+// preview): a copy of a sensitive source is
+// an access.export of its reader (contract 0123), written before it leaves; when it cannot be written the copy is
+// refused (engine.ErrAuditFailed).
+func (s *Server) RenderDelivery(ctx context.Context, a engine.Actor, l locale.Locale, name string, src engine.ScheduleSource, format string, at time.Time, via map[string]any) (*DeliveryContent, error) {
+	lang := l.Language()
+	doc, err := s.deliveryDoc(ctx, a, lang, src, format != "text")
 	if err != nil {
 		return nil, err
+	}
+	if doc.access != nil {
+		x := *doc.access
+		data := map[string]any{"format": format}
+		for k, v := range x.Data {
+			data[k] = v
+		}
+		for k, v := range via {
+			data[k] = v
+		}
+		x.Data = data
+		if err := s.Engine.RecordAccess(ctx, a, x); err != nil {
+			return nil, err
+		}
 	}
 	if name == "" {
 		name = doc.title
 	}
-	day := idDate(at)
+	day := dayIn(lang, at.In(l.Zone()))
 	out := &DeliveryContent{Subject: name + " · " + day}
 	out.Text = deliveryText(name, day, doc, s.Engine.Notices.BaseURL+engine.SourceLink(src))
 	switch format {
@@ -118,36 +157,39 @@ func (s *Server) RenderDelivery(ctx context.Context, a engine.Actor, name string
 	}
 	if out.File != nil && len(out.File.Data) > DeliveryMaxFile {
 		out.File, out.Note = nil, "file_too_large"
-		out.Text += "\n\nFile terlalu besar untuk dilampirkan (lebih dari 10 MB). Buka atau unduh dari aplikasi."
+		out.Text += "\n\n" + dt(lang, "File terlalu besar untuk dilampirkan (lebih dari 10 MB). Buka atau unduh dari aplikasi.", nil)
 	}
 	return out, nil
 }
 
 // deliveryDoc renders src for a: a dashboard, a report or a saved view.
-func (s *Server) deliveryDoc(ctx context.Context, a engine.Actor, src engine.ScheduleSource, file bool) (*deliveryDoc, error) {
+func (s *Server) deliveryDoc(ctx context.Context, a engine.Actor, lang string, src engine.ScheduleSource, file bool) (*deliveryDoc, error) {
 	today := s.Engine.Today()
+	reg := s.Engine.Reg()
 	switch src.Kind {
 	case "dashboard":
-		return s.deliveryDashboard(ctx, a, src, file)
+		return s.deliveryDashboard(ctx, a, lang, src, file)
 	case "report":
 		rep, err := s.Engine.Report(a, src.Name)
 		if err != nil {
 			return nil, err
 		}
-		title := rep.Label.Text()
+		title := reg.In(lang, rep.Label)
 		if title == "" {
 			title = rep.Name
 		}
-		doc := &deliveryDoc{title: title, base: exportFile(rep.Name, today)}
+		doc := &deliveryDoc{title: title, base: exportFile(rep.Name, today), lang: lang,
+			access: &engine.Access{Action: "export", Report: rep.Name, Models: engine.SensitiveModels(reg, rep.ReadModels())}}
 		if rep.Type == "pivot" {
 			res, err := s.Engine.RunPivotReport(ctx, a, rep, engine.ListOpts{})
 			if err != nil {
 				return nil, err
 			}
 			t := pivotTable(title, s.Engine.Reg().Model(rep.Model), res)
-			doc.sub = "Per " + today
+			t.lang = lang
+			doc.sub = dt(lang, "Per {day}", map[string]string{"day": today})
 			if res.Truncated {
-				doc.sub += " · sebagian baris atau kolom tidak ditampilkan"
+				doc.sub += " · " + dt(lang, "sebagian baris atau kolom tidak ditampilkan", nil)
 			}
 			doc.sections = []section{{t: &t}}
 			return doc, nil
@@ -159,7 +201,7 @@ func (s *Server) deliveryDoc(ctx context.Context, a engine.Actor, src engine.Sch
 		var parts []string
 		for _, p := range rep.Params {
 			if v := res.Params[p.Name]; v != nil {
-				label := p.Label.Text()
+				label := reg.In(lang, p.Label)
 				if label == "" {
 					label = p.Name
 				}
@@ -167,20 +209,21 @@ func (s *Server) deliveryDoc(ctx context.Context, a engine.Actor, src engine.Sch
 			}
 		}
 		if res.Truncated {
-			parts = append(parts, fmt.Sprintf("hanya %d baris pertama", engine.ReportMaxRows))
+			parts = append(parts, dt(lang, "hanya {n} baris pertama", map[string]string{"n": strconv.Itoa(engine.ReportMaxRows)}))
 		}
 		doc.sub = strings.Join(parts, " · ")
 		t := queryTable(title, res)
+		t.lang = lang
 		doc.sections = []section{{t: &t}}
 		return doc, nil
 	case "view":
-		return s.deliveryView(ctx, a, src, file)
+		return s.deliveryView(ctx, a, lang, src, file)
 	}
 	return nil, fmt.Errorf("delivery: unknown source kind %q", src.Kind)
 }
 
 // deliveryView renders a saved view as a sees it: a pivot view's pivot, else the view's records with its columns.
-func (s *Server) deliveryView(ctx context.Context, a engine.Actor, src engine.ScheduleSource, file bool) (*deliveryDoc, error) {
+func (s *Server) deliveryView(ctx context.Context, a engine.Actor, lang string, src engine.ScheduleSource, file bool) (*deliveryDoc, error) {
 	opts, view, err := s.Engine.ApplyView(ctx, a, src.Model, src.View, engine.ListOpts{}, true)
 	if err != nil {
 		return nil, err
@@ -188,19 +231,22 @@ func (s *Server) deliveryView(ctx context.Context, a engine.Actor, src engine.Sc
 	m := s.Engine.Reg().Model(src.Model)
 	label := src.Model
 	if m != nil && m.Label.Text() != "" {
-		label = m.Label.Text()
+		label = s.Engine.Reg().In(lang, m.Label)
 	}
 	today := s.Engine.Today()
-	doc := &deliveryDoc{title: label + " · " + view.Name, sub: "Per " + today, base: exportFile(src.Model+"-"+view.Name, today)}
+	doc := &deliveryDoc{title: label + " · " + view.Name, sub: dt(lang, "Per {day}", map[string]string{"day": today}), base: exportFile(src.Model+"-"+view.Name, today), lang: lang,
+		access: &engine.Access{Action: "export", Model: src.Model, Data: map[string]any{"view": src.View}}}
 	if view.ViewType == "pivot" {
 		res, err := s.Engine.Pivot(ctx, a, src.Model, opts, view.Pivot)
 		if err != nil {
 			return nil, err
 		}
 		if res.Truncated {
-			doc.sub += " · sebagian baris atau kolom tidak ditampilkan"
+			doc.sub += " · " + dt(lang, "sebagian baris atau kolom tidak ditampilkan", nil)
 		}
+		doc.access.What = "pivot"
 		t := pivotTable(doc.title, m, res)
+		t.lang = lang
 		doc.sections = []section{{t: &t}}
 		return doc, nil
 	}
@@ -213,7 +259,7 @@ func (s *Server) deliveryView(ctx context.Context, a engine.Actor, src engine.Sc
 		}
 		total = len(rows)
 		if more {
-			doc.sub += fmt.Sprintf(" · hanya %d baris pertama", engine.ExportLimit)
+			doc.sub += " · " + dt(lang, "hanya {n} baris pertama", map[string]string{"n": strconv.Itoa(engine.ExportLimit)})
 		}
 	} else {
 		opts.Limit, opts.Offset = deliveryTextRows, 0
@@ -231,10 +277,11 @@ func (s *Server) deliveryView(ctx context.Context, a engine.Actor, src engine.Sc
 			shown = append(shown, f)
 		}
 	}
-	t := table{title: doc.title, numeric: make([]bool, len(shown)), money: make([]bool, len(shown)), total: total}
+	doc.access.Data["rows"] = total
+	t := table{title: doc.title, numeric: make([]bool, len(shown)), money: make([]bool, len(shown)), total: total, lang: lang}
 	head := make([]string, len(shown))
 	for i, f := range shown {
-		head[i] = fieldHeader(f)
+		head[i] = fieldHeaderIn(s.Engine.Reg(), lang, f)
 		t.numeric[i] = meta.Numeric[f.Type]
 		t.money[i] = f.Type == "currency" || f.Type == "money"
 	}
@@ -251,24 +298,37 @@ func (s *Server) deliveryView(ctx context.Context, a engine.Actor, src engine.Sc
 	return doc, nil
 }
 
-// deliveryDashboard renders a dashboard for a. It is the one place a delivery computes a dashboard, so the dashboard
-// filters of contract 0122 can be passed here when they land (contract 0121 decision 11). The widgets follow the
+// deliveryDashboard renders a dashboard for a. It is the one place a delivery computes a dashboard: through
+// DashboardWith with the schedule's filters (contract 0122: its outlet, and its range resolved on the business's day of
+// the send, else its period), so a copy counts what the dashboard shows its reader with those filters. The widgets follow the
 // export (contract 0024 §4): KPIs as lines, charts as Label/Nilai/Jumlah, lists with their columns; queue widgets,
 // hidden and failed widgets are left out, and in a file a widget whose model a may not export says so instead.
-func (s *Server) deliveryDashboard(ctx context.Context, a engine.Actor, src engine.ScheduleSource, file bool) (*deliveryDoc, error) {
-	d, _, reg, err := s.Engine.DashboardWith(ctx, a, src.Name, src.Period)
+func (s *Server) deliveryDashboard(ctx context.Context, a engine.Actor, lang string, src engine.ScheduleSource, file bool) (*deliveryDoc, error) {
+	today := s.Engine.Today()
+	d, _, reg, err := s.Engine.DashboardWith(ctx, a, src.Name, engine.ScheduleFilter(src, today))
 	if err != nil {
 		return nil, err
 	}
 	def := reg.Dashboard(src.Name)
 	title := src.Name
 	if lbl, ok := d["label"].(meta.Label); ok && lbl.Text() != "" {
-		title = lbl.Text()
+		title = reg.In(lang, lbl)
 	}
-	today := s.Engine.Today()
-	doc := &deliveryDoc{title: title, base: exportFile(src.Name, today)}
-	if p, ok := d["period"].(int); ok && p > 0 {
-		doc.sub = "Periode " + strconv.Itoa(p) + " hari sampai " + today
+	doc := &deliveryDoc{title: title, base: exportFile(src.Name, today), lang: lang,
+		access: &engine.Access{Action: "export", Dashboard: src.Name, Models: engine.SensitiveWidgets(reg, src.Name, d), Data: engine.DashAccessData(d)}}
+	from, _ := d["from"].(string)
+	to, _ := d["to"].(string)
+	if p, ok := d["period"].(int); ok && p > 0 && from == "" {
+		doc.sub = dt(lang, "Periode {n} hari sampai {day}", map[string]string{"n": strconv.Itoa(p), "day": today})
+	} else if from != "" {
+		doc.sub = dt(lang, "Periode {from} sampai {to}", map[string]string{"from": from, "to": to})
+	}
+	if o, _ := d["outlet"].(string); o != "" {
+		ol, _ := d["outlet_label"].(string)
+		if ol == "" {
+			ol = o
+		}
+		doc.sub = strings.TrimPrefix(doc.sub+" · "+dt(lang, "Outlet {outlet}", map[string]string{"outlet": ol}), " · ")
 	}
 	titles := s.Engine.Titles(ctx, a)
 	widgets, _ := d["widgets"].([]any)
@@ -286,7 +346,7 @@ func (s *Server) deliveryDashboard(ctx context.Context, a engine.Actor, src engi
 		}
 		sec := section{}
 		if wd != nil {
-			sec.title = wd.Label.Text()
+			sec.title = reg.In(lang, wd.Label)
 			if sec.title == "" {
 				sec.title = wd.Name
 			}
@@ -326,7 +386,7 @@ func (s *Server) deliveryDashboard(ctx context.Context, a engine.Actor, src engi
 				f = field(wd.Field)
 			}
 			money := f != nil && (f.Type == "currency" || f.Type == "money")
-			t := table{head: [][]string{{"Label", "Nilai", "Jumlah"}}, numeric: []bool{false, true, true}, money: []bool{false, money, false}}
+			t := table{head: [][]string{{dt(lang, "Label", nil), dt(lang, "Nilai", nil), dt(lang, "Jumlah", nil)}}, numeric: []bool{false, true, true}, money: []bool{false, money, false}, lang: lang}
 			points, _ := wo["data"].([]any)
 			for _, p := range points {
 				pm, _ := p.(map[string]any)
@@ -350,14 +410,14 @@ func (s *Server) deliveryDashboard(ctx context.Context, a engine.Actor, src engi
 					cols = append(cols, f.Name)
 				}
 			}
-			t := table{head: [][]string{make([]string, len(cols))}, numeric: make([]bool, len(cols)), money: make([]bool, len(cols))}
+			t := table{head: [][]string{make([]string, len(cols))}, numeric: make([]bool, len(cols)), money: make([]bool, len(cols)), lang: lang}
 			for j, n := range cols {
 				if f := field(n); f != nil {
-					t.head[0][j] = fieldHeader(f)
+					t.head[0][j] = fieldHeaderIn(reg, lang, f)
 					t.numeric[j] = meta.Numeric[f.Type]
 					t.money[j] = f.Type == "currency" || f.Type == "money"
 				} else if n == "name" {
-					t.head[0][j] = "Nomor"
+					t.head[0][j] = dt(lang, "Nomor", nil)
 				} else {
 					t.head[0][j] = n
 				}
@@ -416,13 +476,13 @@ func (t *table) textLines(max int) []string {
 		total = len(t.body)
 	}
 	if total > max {
-		out = append(out, fmt.Sprintf("… dan %d baris lagi", total-max))
+		out = append(out, dt(t.lang, "… dan {n} baris lagi", map[string]string{"n": strconv.Itoa(total - max)}))
 	}
 	if t.foot != nil {
 		out = append(out, t.textLine(t.foot))
 	}
 	if len(t.body) == 0 {
-		out = append(out, "Tidak ada data.")
+		out = append(out, dt(t.lang, "Tidak ada data.", nil))
 	}
 	return out
 }
@@ -449,16 +509,17 @@ func deliveryText(name, day string, doc *deliveryDoc, link string) string {
 				line := sec.title + ": " + sec.kpis[0][1]
 				for _, kv := range sec.kpis[1:] {
 					if kv[0] == "Periode sebelumnya" {
-						line += " (sebelumnya " + kv[1] + ")"
+						line += " " + dt(doc.lang, "(sebelumnya {value})", map[string]string{"value": kv[1]})
 					} else {
-						line += " · " + strings.ToLower(kv[0][:1]) + kv[0][1:] + " " + kv[1]
+						w := dt(doc.lang, kv[0], nil)
+						line += " · " + strings.ToLower(w[:1]) + w[1:] + " " + kv[1]
 					}
 				}
 				body = append(body, strings.TrimPrefix(line, ": "))
 				continue
 			}
 			for _, kv := range sec.kpis {
-				body = append(body, kv[0]+": "+kv[1])
+				body = append(body, dt(doc.lang, kv[0], nil)+": "+kv[1])
 			}
 		case sec.t != nil:
 			max := deliveryTextRows
@@ -471,7 +532,7 @@ func deliveryText(name, day string, doc *deliveryDoc, link string) string {
 			body = append(body, sec.t.textLines(max)...)
 		}
 	}
-	tail := "\nBuka di aplikasi: " + link
+	tail := "\n" + dt(doc.lang, "Buka di aplikasi: {link}", map[string]string{"link": link})
 	budget := DeliveryMaxText - utf8.RuneCountInString(tail)
 	var b strings.Builder
 	used := 0
@@ -487,7 +548,7 @@ func deliveryText(name, day string, doc *deliveryDoc, link string) string {
 		n := utf8.RuneCountInString(l) + 1
 		rest := len(body) - i
 		if used+n > budget-40 && rest > 0 {
-			write(fmt.Sprintf("… %d baris lagi", rest))
+			write(dt(doc.lang, "… {n} baris lagi", map[string]string{"n": strconv.Itoa(rest)}))
 			break
 		}
 		write(l)
@@ -535,7 +596,7 @@ func (d *deliveryDoc) workbook() ([]byte, error) {
 			lines = append(lines, []string{sec.note})
 		}
 		for _, kv := range sec.kpis {
-			lines = append(lines, []string{kv[0], strings.TrimPrefix(strings.ReplaceAll(kv[1], ".", ""), "Rp ")})
+			lines = append(lines, []string{dt(d.lang, kv[0], nil), strings.TrimPrefix(strings.ReplaceAll(kv[1], ".", ""), "Rp ")})
 		}
 		if sec.t != nil {
 			lines = append(lines, sec.t.head...)
@@ -568,7 +629,7 @@ func (d *deliveryDoc) page() []byte {
 		return t.page(d.sub)
 	}
 	var b strings.Builder
-	b.WriteString(`<!doctype html><html lang="id"><head><meta charset="utf-8"><title>` + html.EscapeString(d.title) + `</title><style>
+	b.WriteString(`<!doctype html><html lang="` + langAttr(d.lang) + `"><head><meta charset="utf-8"><title>` + html.EscapeString(d.title) + `</title><style>
 @page{size:A4 landscape;margin:12mm}body{font:11px/1.4 system-ui,sans-serif;color:#111;margin:0}
 h1{font-size:16px;margin:0 0 2px}h2{font-size:13px;margin:14px 0 4px}p{margin:0 0 10px;color:#555}
 table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:3px 6px;text-align:left;vertical-align:top}
@@ -589,7 +650,7 @@ thead{display:table-header-group}tr{page-break-inside:avoid}section{page-break-i
 		if len(sec.kpis) > 0 {
 			b.WriteString("<table><tbody>")
 			for _, kv := range sec.kpis {
-				b.WriteString(`<tr><th scope="row">` + html.EscapeString(kv[0]) + `</th><td class="n">` + html.EscapeString(kv[1]) + "</td></tr>")
+				b.WriteString(`<tr><th scope="row">` + html.EscapeString(dt(d.lang, kv[0], nil)) + `</th><td class="n">` + html.EscapeString(kv[1]) + "</td></tr>")
 			}
 			b.WriteString("</tbody></table>")
 		}
@@ -729,7 +790,8 @@ func (s *Server) previewSchedule(w http.ResponseWriter, r *http.Request, c *call
 	if name == "" {
 		name = s.Engine.SourceLabel(r.Context(), c.actor.Org, body.Source)
 	}
-	out, err := s.RenderDelivery(r.Context(), c.actor, name, body.Source, "text", s.Engine.Now().In(s.Engine.Location()))
+	out, err := s.RenderDelivery(r.Context(), c.actor, s.Engine.MemberLocale(r.Context(), c.actor.Org, c.actor.ID), name, body.Source, "text", s.Engine.Now(),
+		map[string]any{"delivery": "preview"})
 	if err != nil {
 		fail(w, err)
 		return
@@ -744,4 +806,20 @@ func (s *Server) previewSchedule(w http.ResponseWriter, r *http.Request, c *call
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// fieldHeaderIn is fieldHeader in the reader's language (contract 0125): the label's en:, else the translation files'.
+func fieldHeaderIn(reg *meta.Registry, lang string, f *meta.Field) string {
+	if t := reg.In(lang, f.Label); t != "" {
+		return t
+	}
+	return f.Name
+}
+
+// langAttr is the html lang of a delivery page.
+func langAttr(lang string) string {
+	if lang == locale.EN {
+		return "en"
+	}
+	return "id"
 }

@@ -92,7 +92,7 @@ create table if not exists rk_delivery_sends (
 | Key | Rules |
 | --- | --- |
 | `name` | 1–80 characters, shown in the list and as the mail subject |
-| `source` | `{kind: dashboard, name, period?}` (period 1–366 days, the dashboard's default when absent), `{kind: report, name, params?}` (params: a query report's parameters as text, each a declared parameter, at most 20; a pivot report takes none), `{kind: view, model, view}` (a saved view id) |
+| `source` | `{kind: dashboard, name, period?, outlet?, range?}` (period 1–366 days, the dashboard's default when absent; `outlet` and `range` only when the dashboard declares the `outlet` and `date_range` filters (0122), `range` one of `yesterday`, `this_week`, `last_week`, `this_month`, `last_month`, resolved on the business's day of each send, never with `period`), `{kind: report, name, params?}` (params: a query report's parameters as text, each a declared parameter, at most 20; a pivot report takes none), `{kind: view, model, view}` (a saved view id) |
 | `cron` | five fields or `@daily`, `@weekly`, `@monthly`, as `schedule:` in flows, in `system.rk` `scheduler.timezone`. The minute field must name one minute (`cron_too_often` otherwise): at most one run an hour |
 | `channel` | `email` or `whatsapp` |
 | `format` | `pdf`, `xlsx` or `text`. WhatsApp takes `text` only (`format_channel`) |
@@ -212,12 +212,30 @@ Made while implementing, with the option most consistent with the existing contr
 10. **Without Chromium a PDF goes as the printable HTML page**, as the export's own fallback (0120 §6), rather than
     sending nothing.
 11. **The dashboard is rendered through one call** (`api.Server.deliveryDashboard`, which wraps
-    `engine.DashboardWith`), so dashboard filters (0122) can be passed in one place when they land; the export route
-    is left as it is.
+    `engine.DashboardWith`) with the schedule's dashboard filters (0122): its outlet, and its range resolved by
+    `engine.ScheduleFilter` on the business's day of the send (Monday-to-Sunday weeks), else its period. The web app's
+    Jadwalkan kiriman on a dashboard keeps the outlet it is filtered to and offers the range as "Rentang data".
 12. **No MCP write tool**: a schedule acts on its own later; the assistant may read schedules, not make them (like
     saved views, 0102 §7).
 13. **The member-leaves rule deletes the schedules they own** (their personal routine, like personal views) and takes
     them out of recipient lists; a team schedule a view manager made for others survives a recipient leaving.
+
+### Beside waves 1-5
+
+- **Language and zone (0125).** Each copy is rendered in its recipient's language and time zone (their saved choice
+  over the business's): the day in the subject in their zone and words, the summary's and the file's own words from
+  the kernel catalogue, the labels of the dashboard, report, widgets and columns through their `en:` or the
+  translation files, and the e-mail's footer. The data's numbers and dates, and "today" of a period, stay the
+  business's. A preview is in the caller's language.
+- **Access log (0123).** A copy of a sensitive source (a dashboard whose shown widgets read one, a report reading one,
+  a saved view of one) is an `access.export` of its recipient, written before it leaves, with `format`, `via:
+  delivery`, `delivery: send`, `schedule`, `channel` and a dashboard's filters; a preview writes one with `delivery:
+  preview`. When the entry cannot be written the recipient is not sent to and the run retries (fail closed).
+- **IP allowlist (0114).** A run is a system job, not a request from an address: a recipient whose role is limited to
+  other addresses still gets their copy. What they may see still follows their role and outlets.
+- **Personal data (0128).** A recipient's address and member-record phone are member data: an erasure of a member
+  record takes that member out of every recipient list and deletes their sends (outcome `schedules`); the schedules
+  they own stay with the account.
 
 ## As built (10 Dec 2026)
 

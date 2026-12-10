@@ -9,6 +9,7 @@ import (
 
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 	"github.com/rangka-os/rangka-os/kernel/internal/jobs"
+	"github.com/rangka-os/rangka-os/kernel/internal/locale"
 	"github.com/rangka-os/rangka-os/kernel/internal/mail"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
@@ -117,7 +118,10 @@ func (s *Server) deliverOne(ctx context.Context, sch store.Schedule, src engine.
 			return store.Send{State: "skipped", Reason: engine.SkipNoPhone}, nil
 		}
 	}
-	content, err := s.API.RenderDelivery(ctx, a, sch.Name, src, sch.Format, slot.In(s.Engine.Location()))
+	// the recipient's language and zone (contract 0125); the copy is an access.export of theirs (contract 0123)
+	l := s.Engine.MemberLocale(ctx, org, to)
+	content, err := s.API.RenderDelivery(ctx, a, l, sch.Name, src, sch.Format, slot, map[string]any{"via": "delivery", "delivery": "send",
+		"schedule": sch.ID, "channel": sch.Channel})
 	if err != nil {
 		var se *engine.StatusError
 		var pe *engine.PermissionError
@@ -143,8 +147,8 @@ func (s *Server) deliverOne(ctx context.Context, sch store.Schedule, src engine.
 		return store.Send{State: "sent", Job: &job}, nil
 	}
 	cfg := meta.AsMap(s.Engine.Reg().SystemConfig("notify.email"))
-	body := content.Text + "\n\nKamu menerima ini karena terdaftar di kiriman terjadwal \"" + sch.Name + "\". Berhenti menerima: " +
-		s.Engine.Notices.BaseURL + "/app/#/kiriman"
+	body := content.Text + "\n\n" + locale.T(l.Language(), "Kamu menerima ini karena terdaftar di kiriman terjadwal \"{name}\". Berhenti menerima: {link}",
+		map[string]string{"name": sch.Name, "link": s.Engine.Notices.BaseURL + "/app/#/kiriman"})
 	if d, why := mail.NotifyDriver(cfg); d != "smtp" {
 		s.Cfg.Logf("delivery[email/log] %s %s: %s (%s)", sch.ID, a.ID, content.Subject, why)
 		return store.Send{State: "sent", Reason: joinReason("log", content.Note)}, nil

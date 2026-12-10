@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/api"
 	"github.com/rangka-os/rangka-os/kernel/internal/bundle"
@@ -98,7 +99,12 @@ func parseServe(args []string) (server.Config, string, error) {
 	brandDir := fs.String("brand-dir", os.Getenv("RANGKA_BRAND_DIR"), "directory whose manifest.webmanifest and icons/ replace the installable app's (default $RANGKA_BRAND_DIR; unset: the bundled Rangka ones)")
 	logFormat := fs.String("log-format", envOr("RANGKA_LOG_FORMAT", logx.FormatAuto), "auto, json or text: auto is json when stdout is not a terminal, text on a terminal (docs/logging.md)")
 	allowUnsigned := fs.Bool("allow-unsigned-packages", false, "load unsigned local packages named in rangka.lock (deploy target dev or desktop only; never with --request-only)")
+	today := fs.String("today", "", "with --dev-open only: run the business clock from this date (YYYY-MM-DD), 10:00 WIB, ticking from start, so a test or demo can work through a month day by day")
 	fs.Parse(args)
+	now, err := todayClock(*today, *devOpen, time.Now)
+	if err != nil {
+		return server.Config{}, "", err
+	}
 	if *allowUnsigned && (*requestOnly || (*deploy != "dev" && *deploy != "desktop")) {
 		return server.Config{}, "", fmt.Errorf("--allow-unsigned-packages hanya untuk --deploy-target dev atau desktop, tanpa --request-only (sekarang %s)", *deploy)
 	}
@@ -116,12 +122,32 @@ func parseServe(args []string) (server.Config, string, error) {
 		TemplatesDir:  server.FindDir(*templates, "templates", "../templates", filepath.Join(appsParent, "..", "rangka-os", "templates"), bundle.Dir("templates")),
 		ConnectorsDir: c.connectorsDir(), ModulesDir: c.modules, BrandDir: *brandDir, DeployTarget: *deploy, FilesDir: *filesDir,
 		RequestOnly: *requestOnly, InternalToken: os.Getenv("RANGKA_INTERNAL_TOKEN"),
-		PackagesDir: c.packagesDir(), AllowUnsignedPackages: *allowUnsigned,
+		PackagesDir: c.packagesDir(), AllowUnsignedPackages: *allowUnsigned, Now: now,
 	}
 	if *aiURL != "" {
 		cfg.AI = &api.AIConfig{URL: *aiURL, CallbackURL: aiCallbackURL(*aiCallback, *addr), Secret: os.Getenv("RANGKA_AI_SECRET")}
 	}
 	return cfg, *logFormat, nil
+}
+
+// todayClock is the clock of serve --today: nil (the real clock) without a date, else a clock that starts on that date
+// at 10:00 WIB (03:00 UTC, the same date in every Indonesian time zone, as `rangka test` sets a test's today:) and
+// ticks with the real one, so receipts, approvals and flows keep their order within the day. Every date the kernel
+// gives a record (today(), now(), clock(), defaults, the scheduler, sessions) reads it. It is refused without
+// --dev-open: a business's real books never run on a moved clock.
+func todayClock(day string, devOpen bool, real func() time.Time) (func() time.Time, error) {
+	if day == "" {
+		return nil, nil
+	}
+	if !devOpen {
+		return nil, fmt.Errorf("--today hanya untuk --dev-open (demo dan uji di komputer sendiri)")
+	}
+	d, err := time.Parse("2006-01-02", day)
+	if err != nil {
+		return nil, fmt.Errorf("--today: tanggal harus YYYY-MM-DD: %v", err)
+	}
+	anchor, start := d.Add(3*time.Hour), real()
+	return func() time.Time { return anchor.Add(real().Sub(start)) }, nil
 }
 
 // logSecretEnv names the environment variables whose values never appear in a JSON log line.

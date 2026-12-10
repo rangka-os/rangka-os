@@ -19,7 +19,7 @@ Usage:
   rangka seed     --apps <dir> [--site <dir>] --db <url> [--fixtures <dir>] [--org kopi-senja]
   rangka test     --apps <dir> [--site <dir>] [--db <server url>] [--junit <file>] [--run <text>] [--timeout 10m] [-v] [unit ...]
     (runs the tests/<name>.rk of the installed modules, apps and the site, each on a throwaway database, contract 0137)
-  rangka serve    --apps <dir> [--site <dir>] --db <url> [--addr :8080] [--web <dir>] [--dev-open]
+  rangka serve    --apps <dir> [--site <dir>] --db <url> [--addr :8080] [--web <dir>] [--dev-open [--today YYYY-MM-DD]]
   rangka backup   [--apps <dir>] [--site <dir>] --db <url> [--out file | --to s3 [--keep N] [--keep-days D]] [--org id] [--files dir]
   rangka backup list [--org id] [--json]
     (archives in the backup bucket, contract 0097)

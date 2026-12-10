@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/import.json
+name: bad_update_unmapped
+model: sales_invoice
+mode: update
+match: currency
+map:
+  notes: Catatan
+lines:
+  field: items
+  mode: append
+  key: item
+  map:
+    qty: Qty

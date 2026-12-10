@@ -96,6 +96,62 @@ func (v *validator) checkImport(stem string, im *Import, all map[string]vis) {
 			v.rep.extra("warn", p, "per", "import_no_key", "per: outlet imports should set key so overlapping files are not imported twice")
 		}
 	}
+	v.importModes(p, im, fields, childName, child)
+}
+
+// importModes checks mode, match, lines.mode and lines.key (contract 0132 §7).
+func (v *validator) importModes(p string, im *Import, fields map[string]map[string]any, childName string, child map[string]map[string]any) {
+	updates := im.Updates()
+	match := im.Match
+	switch {
+	case updates && match == "":
+		v.rep.extra("error", p, "mode", "import_match", fmt.Sprintf("mode: %s needs match: the field that finds the record", im.Mode))
+	case !updates && match != "":
+		v.rep.extra("error", p, "match", "import_match", "match is only used with mode: update or upsert")
+	case updates:
+		ok := true
+		if match != "name" {
+			f, exists := fields[match]
+			switch {
+			case !exists:
+				v.rep.extra("error", p, "match", "unknown_field", fmt.Sprintf(`"%s" is not a field of %s`, match, im.Model))
+				ok = false
+			case !MatchTypes[str(f, "type")]:
+				v.rep.extra("error", p, "match", "import_match", fmt.Sprintf(`"%s" cannot identify a record (type %s); use name or a data, int, barcode, phone, email, npwp or url field`, match, pyStr(f["type"])))
+				ok = false
+			}
+		}
+		mv, mapped := im.Map[match]
+		switch {
+		case !ok:
+		case !mapped:
+			v.rep.extra("error", p, "match", "import_match", fmt.Sprintf(`match "%s" must be mapped in map`, match))
+		case im.Lines != nil && len(im.Group) == 0 && mv.CEL != "":
+			v.rep.extra("error", p, "match", "import_match", fmt.Sprintf(`match "%s" must come from a column when lines has no group`, match))
+		}
+	}
+	if im.Lines == nil {
+		return
+	}
+	lm, key := im.Lines.LinesMode(), im.Lines.Key
+	if (lm == "append" || lm == "update") && !updates {
+		v.rep.extra("error", p, "lines/mode", "import_lines_mode", fmt.Sprintf("lines mode: %s needs mode: update or upsert", lm))
+	}
+	if lm == "update" && key == "" {
+		v.rep.extra("error", p, "lines/mode", "import_lines_mode", "lines mode: update needs key")
+	}
+	switch {
+	case key == "":
+	case lm != "update":
+		v.rep.extra("error", p, "lines/key", "import_lines_mode", "lines key is only used with lines mode: update")
+	case child == nil:
+	case child[key] == nil && !SystemFields[key]:
+		v.rep.extra("error", p, "lines/key", "unknown_field", fmt.Sprintf(`"%s" is not a field of %s`, key, childName))
+	default:
+		if _, mapped := im.Lines.Map[key]; !mapped {
+			v.rep.extra("error", p, "lines/key", "import_lines_mode", fmt.Sprintf(`lines key "%s" must be mapped in lines/map`, key))
+		}
+	}
 }
 
 func (v *validator) importMap(p, at string, m map[string]MapValue, order []string, model string, fields map[string]map[string]any, all map[string]vis) {
@@ -108,6 +164,13 @@ func (v *validator) importMap(p, at string, m map[string]MapValue, order []strin
 		}
 		if mv.CEL != "" {
 			v.parens(p, w, mv.CEL)
+		}
+		if mv.Create && exists { // contract 0132 §1
+			if t := f["type"]; t != "link" && t != "multilink" {
+				v.rep.extra("error", p, w+"/create", "import_link_create", fmt.Sprintf(`create needs a link or multilink field; "%s" is a %s field`, k, pyStr(t)))
+			} else if mv.Match == "" {
+				v.rep.extra("error", p, w+"/create", "import_link_create", "create needs match: the field the new record gets")
+			}
 		}
 		if mv.Match == "" || !exists {
 			continue

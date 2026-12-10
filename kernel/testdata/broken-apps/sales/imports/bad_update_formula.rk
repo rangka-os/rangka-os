@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/import.json
+name: bad_update_formula
+model: sales_invoice
+mode: upsert
+match: currency
+map:
+  currency: "='IDR'"
+lines:
+  field: items
+  mode: update
+  map:
+    qty: Qty

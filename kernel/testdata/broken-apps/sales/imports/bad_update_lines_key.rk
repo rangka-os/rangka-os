@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/import.json
+name: bad_update_lines_key
+model: sales_invoice
+mode: update
+match: name
+map:
+  name: Nomor
+lines:
+  field: items
+  mode: update
+  key: uom
+  map:
+    item: {value: SKU, match: item_name}
+    qty: Qty

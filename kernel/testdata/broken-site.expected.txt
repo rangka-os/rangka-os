@@ -172,6 +172,19 @@ sales/imports/bad_lines_map.rk:9:10  error  cel_syntax  lines/map/qty  unbalance
 sales/imports/bad_model.rk:3:8  error  unknown_model  model  "sales_invoce" is not a model; did you mean "sales_invoice"?
 sales/imports/bad_per.rk:4:6  error  import_per_outlet  per  per: outlet needs a link field "outlet" to outlet on customer
 sales/imports/bad_per.rk:4:6  warn   import_no_key  per  per: outlet imports should set key so overlapping files are not imported twice
+sales/imports/bad_update_create_match.rk:4:8  error  import_match  match  match is only used with mode: update or upsert
+sales/imports/bad_update_formula.rk:5:8  error  import_match  match  match "currency" must come from a column when lines has no group
+sales/imports/bad_update_formula.rk:10:9  error  import_lines_mode  lines/mode  lines mode: update needs key
+sales/imports/bad_update_lines.rk:9:9  error  import_lines_mode  lines/mode  lines mode: update needs mode: update or upsert
+sales/imports/bad_update_lines.rk:10:8  error  unknown_field  lines/key  "ghost" is not a field of sales_invoice_item
+sales/imports/bad_update_lines_key.rk:11:8  error  import_lines_mode  lines/key  lines key "uom" must be mapped in lines/map
+sales/imports/bad_update_link_create.rk:5:35  error  import_link_create  map/notes/create  create needs a link or multilink field; "notes" is a text field
+sales/imports/bad_update_link_create.rk:6:40  error  import_link_create  map/customer/create  create needs match: the field the new record gets
+sales/imports/bad_update_match_type.rk:5:8  error  import_match  match  "posting_date" cannot identify a record (type date); use name or a data, int, barcode, phone, email, npwp or url field
+sales/imports/bad_update_no_match.rk:5:7  error  import_match  mode  mode: update needs match: the field that finds the record
+sales/imports/bad_update_unknown_match.rk:5:8  error  unknown_field  match  "ghost" is not a field of sales_invoice
+sales/imports/bad_update_unmapped.rk:5:8  error  import_match  match  match "currency" must be mapped in map
+sales/imports/bad_update_unmapped.rk:11:8  error  import_lines_mode  lines/key  lines key is only used with lines mode: update
 sales/imports/not_a_map.rk:1:1  error  schema  (root)  [{'name': 'not_a_map'}, {'model': 'invoice'}] is not of type 'object'
 sales/imports/wrong_name.rk:2:7  error  name_mismatch  name  import name "other_name" must match the file name "wrong_name"
 crm/roles/cashier.rk:4:7  error  schema  desk  'ya' is not of type 'boolean'
@@ -522,4 +535,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:24:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-486 error(s), 37 warning(s)
+499 error(s), 37 warning(s)

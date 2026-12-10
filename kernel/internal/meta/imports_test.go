@@ -53,7 +53,7 @@ func TestParseImport(t *testing.T) {
 	if !reflect.DeepEqual(im.Key, []string{"Date", "Receipt Number"}) || !reflect.DeepEqual(im.Group, []string{"Date"}) {
 		t.Errorf("key/group: %v %v", im.Key, im.Group)
 	}
-	if im.Map["date"] != (MapValue{Column: "Date"}) {
+	if !reflect.DeepEqual(im.Map["date"], MapValue{Column: "Date"}) {
 		t.Errorf("date: %+v", im.Map["date"])
 	}
 	if im.Map["note"].CEL != "'Moka ' + row['Date']" || im.Map["note"].Column != "" {
@@ -62,8 +62,8 @@ func TestParseImport(t *testing.T) {
 	if !reflect.DeepEqual(im.MapOrder, []string{"date", "note"}) {
 		t.Errorf("map order: %v", im.MapOrder)
 	}
-	if im.Lines == nil || im.Lines.Field != "lines" || im.Lines.Map["item"] != (MapValue{Column: "SKU", Match: "sku"}) ||
-		im.Lines.Map["qty"] != (MapValue{Column: "Quantity"}) || !reflect.DeepEqual(im.Lines.MapOrder, []string{"item", "qty"}) {
+	if im.Lines == nil || im.Lines.Field != "lines" || !reflect.DeepEqual(im.Lines.Map["item"], MapValue{Column: "SKU", Match: "sku"}) ||
+		!reflect.DeepEqual(im.Lines.Map["qty"], MapValue{Column: "Quantity"}) || !reflect.DeepEqual(im.Lines.MapOrder, []string{"item", "qty"}) {
 		t.Errorf("lines: %+v", im.Lines)
 	}
 }

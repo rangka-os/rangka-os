@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/import.json
+name: bad_update_unknown_match
+model: sales_invoice
+mode: upsert
+match: ghost
+map:
+  notes: Catatan

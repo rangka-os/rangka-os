@@ -4080,28 +4080,35 @@ def check_scope(rep, p, r, allmodels):
 
 
 def import_map(d):
-    """(column or CEL text, match) per key of an import map: block, in file order, as meta/imports.go reads it."""
+    """(CEL text, match, create) per key of an import map: block, in file order, as meta/imports.go reads it."""
     out = {}
     if not isinstance(d, dict):
         return out
     for k, v in d.items():
-        match = ""
+        match, create = "", False
         if isinstance(v, dict):
             match = v.get("match") if isinstance(v.get("match"), str) else ""
+            create = v.get("create") is True
             v = v.get("value")
         cel = v[1:].strip() if isinstance(v, str) and v.startswith("=") else ""
-        out[k] = (cel, match)
+        out[k] = (cel, match, create)
     return out
 
 
 def check_import_map(rep, p, at, entries, model, fields, allmodels):
-    for k, (cel, match) in entries.items():
+    for k, (cel, match, create) in entries.items():
         w = f"{at}/{k}"
         f = fields.get(k)
         if f is None and k not in SYSTEM_FIELDS:
             rep.add("error", p, w, "unknown_field", f'"{k}" is not a field of {model}')
         if cel:
             parens(rep, p, w, cel)
+        if create and f is not None:  # contract 0132 §1
+            t = f.get("type")
+            if t not in ("link", "multilink"):
+                rep.add("error", p, w + "/create", "import_link_create", f'create needs a link or multilink field; "{k}" is a {t} field')
+            elif not match:
+                rep.add("error", p, w + "/create", "import_link_create", "create needs match: the field the new record gets")
         if not match or f is None:
             continue
         if f.get("type") not in ("link", "multilink"):
@@ -4148,6 +4155,56 @@ def check_import(rep, V, allmodels, stem, p, d):
             rep.add("error", p, "per", "import_per_outlet", f'per: outlet needs a link field "outlet" to outlet on {model}')
         if not d.get("key"):
             rep.add("warn", p, "per", "import_no_key", "per: outlet imports should set key so overlapping files are not imported twice")
+    check_import_modes(rep, p, d, model, fields, lines, child_name, child)
+
+
+IMPORT_MATCH_TYPES = {"data", "int", "barcode", "phone", "email", "npwp", "url"}
+
+
+def check_import_modes(rep, p, d, model, fields, lines, child_name, child):
+    """mode, match, lines.mode and lines.key (contract 0132 §7), as meta/validate_imports.go importModes."""
+    mode = d.get("mode") if isinstance(d.get("mode"), str) and d.get("mode") else "create"
+    updates = mode in ("update", "upsert")
+    match = d.get("match") if isinstance(d.get("match"), str) else ""
+    amap = import_map(d.get("map"))
+    if updates and not match:
+        rep.add("error", p, "mode", "import_match", f"mode: {mode} needs match: the field that finds the record")
+    elif not updates and match:
+        rep.add("error", p, "match", "import_match", "match is only used with mode: update or upsert")
+    elif updates:
+        ok = True
+        if match != "name":
+            f = fields.get(match)
+            if f is None:
+                rep.add("error", p, "match", "unknown_field", f'"{match}" is not a field of {model}')
+                ok = False
+            elif f.get("type") not in IMPORT_MATCH_TYPES:
+                rep.add("error", p, "match", "import_match", f'"{match}" cannot identify a record (type {f.get("type")}); use name or a data, int, barcode, phone, email, npwp or url field')
+                ok = False
+        if not ok:
+            pass
+        elif match not in amap:
+            rep.add("error", p, "match", "import_match", f'match "{match}" must be mapped in map')
+        elif lines is not None and not d.get("group") and amap[match][0]:
+            rep.add("error", p, "match", "import_match", f'match "{match}" must come from a column when lines has no group')
+    if lines is None:
+        return
+    lm = lines.get("mode") if isinstance(lines.get("mode"), str) and lines.get("mode") else "replace"
+    key = lines.get("key") if isinstance(lines.get("key"), str) else ""
+    if lm in ("append", "update") and not updates:
+        rep.add("error", p, "lines/mode", "import_lines_mode", f"lines mode: {lm} needs mode: update or upsert")
+    if lm == "update" and not key:
+        rep.add("error", p, "lines/mode", "import_lines_mode", "lines mode: update needs key")
+    if not key:
+        return
+    if lm != "update":
+        rep.add("error", p, "lines/key", "import_lines_mode", "lines key is only used with lines mode: update")
+    elif child is None:
+        pass
+    elif key not in child and key not in SYSTEM_FIELDS:
+        rep.add("error", p, "lines/key", "unknown_field", f'"{key}" is not a field of {child_name}')
+    elif key not in import_map(lines.get("map")):
+        rep.add("error", p, "lines/key", "import_lines_mode", f'lines key "{key}" must be mapped in lines/map')
 
 
 def check_transition_step(rep, p, at, tr, allmodels):

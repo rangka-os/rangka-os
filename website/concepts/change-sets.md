@@ -75,3 +75,12 @@ steps:
   invalid. Paket in the Console lists every patch and when it ran here.
 
 Every transition is written to the audit log and shown in the Console with the diff.
+
+## Scripts
+
+A script is two files, `scripts/<name>.rk` and `scripts/<name>.js` (contract 0108, [Scripts](/concepts/scripts)). A
+change set that adds, changes or removes either is high risk, and the code is replaced whole (`replace`, never
+`patch`). Validation runs the validators' checks of the manifest and the code, then compiles each changed script with
+the kernel's own engine; a script that does not compile is `script_compile`. Applying a change set that touches a
+script the owner had switched off switches it on again in that organisation (audited `script.enabled`).
+

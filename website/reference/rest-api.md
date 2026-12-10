@@ -595,6 +595,22 @@ data: {"id":"ntc_9f2c…","kind":"kernel.approval.requested","severity":"warn","
 | POST | `/changesets/{id}/validate` · `preview` · `approve` · `reject` · `apply` · `revert` | Approve only from `previewed`, by a signed-in approver; high risk owner only (403 `owner_required`) |
 | GET | `/patches` | The data patches of the installed modules and apps in run order, with this organisation's record: `{patches: [{unit, name, since, label, file, applied_at, baseline, created, updated, deleted}]}`; `applied_at` is null while pending (contract 0134). Needs the right to propose changes; the assistant may read |
 
+## Scripts
+
+Sandboxed scripts (contract 0108, [Scripts](/concepts/scripts)).
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/m/{name}` | Runs the `api` script `name` with the JSON body (at most 256 KiB, else 413 `too_large`) as its `run_as` role; the answer is the script's JSON value (at most 1 MiB). The caller must be signed in and hold `call` on the script (`system.rk` `scripts.grants`, else 403 `forbidden`); a scope-limited token (scoped API token, integration key, OAuth or assistant token) gets 403 `scope_limited`. A script that throws, refuses or hits a limit answers 422 `script_failed`; a script the owner switched off, 409 `script_disabled` |
+| GET | `/scripts` | The installed scripts with this organisation's switch and run figures: `{scripts: [{name, label, unit, model, on, runs, async, run_as, schedule, path, callers, limits, version, file, disabled, stats}]}`. Owner and head office |
+| GET | `/scripts/{name}` | One script with its `code` and `manifest` |
+| GET | `/scripts/{name}/runs` | The run log, newest first, kept 14 days: `{runs: [{id, trigger, event, model, record, caller, actor, run_id, started_at, cpu_us, memory_bytes, calls, outcome, error, line, log}]}`; `?before=<id>&limit=` pages back |
+| POST | `/scripts/{name}/disable` | The owner's switch, without a change set (audited `script.disabled`); a person signed in with a browser session. A change set that touches the script's files switches it on again |
+
+A save, submit or cancel whose script fails answers 422 with `error.code` `script_failed`, `error.script`, and when
+known `error.field`, `error.line`, `error.limit` (the `script_limit` kind) and `error.errors` (one `{field, code,
+message}` per field). The transaction rolls back.
+
 A preview of a change set after which the organisation has pending data patches carries `preview.patches`: the kernel
 rehearses the apply (the migration, then the patches, twice) in a transaction it rolls back, and reports per patch
 `created`, `updated`, `deleted`, its `steps`, `idempotent` and any `error`. A patch that fails makes the change set

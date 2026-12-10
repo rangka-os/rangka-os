@@ -24,6 +24,7 @@ an OIDC access token with the `rangka.mcp` scope. Claude, Omilo, Rangka AI or an
 | `rangka_changeset_validate` | `id` | Validation result |
 | `rangka_changeset_preview` | `id` | Dry-run result |
 | `rangka_changeset_status` | `id` | Current state and history |
+| `rangka_scripts` | — | The sandboxed scripts the site runs, with their limits, version, whether the owner switched one off in this organisation and its run figures, as `GET /api/v1/scripts` (contract 0108). Owner and head office. Read only |
 | `rangka_patches` | — | The data patches of the installed modules and apps, in run order, with this organisation's record (when each ran and what it changed, or null while pending), as `GET /api/v1/patches` (contract 0134). Read only |
 | `rangka_catalogue` | — | Every app, module and connector with its state for the site (`installed`, `available`, `not_in_plan`); per app the installed modules it `shares` and the modules it `adds` (contract 0035) |
 | `rangka_skills` | — | Rangka skills for AI agents: `{skills: [{name, description, source}]}` |

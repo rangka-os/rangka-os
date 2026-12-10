@@ -103,7 +103,8 @@ export default defineConfig({
           { text: 'Expressions (CEL)', link: '/concepts/expressions' },
           { text: 'Rules, actions, hooks', link: '/concepts/rules' },
           { text: 'Dashboards', link: '/concepts/dashboards' },
-          { text: 'Flows and automations', link: '/concepts/flows' }
+          { text: 'Flows and automations', link: '/concepts/flows' },
+          { text: 'Scripts', link: '/concepts/scripts' }
         ] },
         { text: 'Installation', items: [
           { text: 'System capabilities', link: '/concepts/capabilities' },

@@ -53,6 +53,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0104](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0104-restore-bin.md) | Sampah: deleted records go to a restore bin | implemented |
 | [0105](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0105-record-timeline.md) | Record timeline: one live list of what happened to a record | implemented |
 | [0106](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0106-link-on-delete.md) | Relations: `on_delete` on link fields, and what links to a record | implemented |
+| [0108](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0108-sandboxed-scripts.md) | Sandboxed scripts: one JavaScript runtime for the server and the form | as built (server scripts, #364); form scripts with #365 |
 | [0110](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0110-action-calls.md) | Action calls: a button that asks a connector and writes the answer back | proposed |
 | [0111](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0111-field-types-and-field-checks.md) | More field types, and checks on a field | implemented |
 | [0112](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0112-tree-and-single-models.md) | Tree models (hierarchies) and single (settings) models | implemented |

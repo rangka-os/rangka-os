@@ -1742,7 +1742,10 @@
         h("path", { d: line, fill: "none", stroke: col, strokeWidth: 2, strokeLinejoin: "round" }),
         data.map(function (d, i) { return i % every === 0 ? h("text", { key: i, x: pts[i][0], y: H - 8, textAnchor: "middle", className: "ax" }, d.label) : null; }),
         p.onPick ? data.map(function (d, i) {
-          return h("circle", Object.assign({ key: "p" + i, cx: pts[i][0], cy: pts[i][1], r: 4, fill: "var(--surface)", stroke: col, strokeWidth: 2, onFocus: function () { setHov(i); }, onBlur: function () { setHov(null); } }, pickProps(p, d)));
+          var dot = h("circle", { key: "d", cx: pts[i][0], cy: pts[i][1], r: 4, fill: "var(--surface)", stroke: col, strokeWidth: 2 });
+          if (!p.onPick) return h("g", { key: "p" + i }, dot);
+          // the point is drawn small; its target is a 44px circle around it (touch, WCAG 2.5.5)
+          return h("g", { key: "p" + i }, dot, h("circle", Object.assign({ cx: pts[i][0], cy: pts[i][1], r: 22, fill: "transparent", onFocus: function () { setHov(i); }, onBlur: function () { setHov(null); } }, pickProps(p, d))));
         }) : null,
         hov != null && pts[hov] ? h("g", { className: "tip" }, h("line", { x1: pts[hov][0], x2: pts[hov][0], y1: m.t, y2: m.t + ih, className: "cross" }), h("circle", { cx: pts[hov][0], cy: pts[hov][1], r: 4, fill: col, stroke: "var(--surface)", strokeWidth: 2 }),
           (function () { var txt = data[hov].label + " · " + fmtVal(data[hov].value, p), tw = txt.length * 6.6 + 16, tx = Math.min(Math.max(pts[hov][0] - tw / 2, m.l), W - m.r - tw); return [h("rect", { key: "r", x: tx, y: Math.max(0, pts[hov][1] - 34), width: tw, height: 24, rx: 3 }), h("text", { key: "t", x: tx + tw / 2, y: Math.max(0, pts[hov][1] - 34) + 16, textAnchor: "middle" }, txt)]; })()) : null),

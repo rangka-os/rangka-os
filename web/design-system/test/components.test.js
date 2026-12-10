@@ -643,6 +643,7 @@ test("onPick turns bars, segments, legend entries and rows into buttons", () => 
   assert.strictEqual(nodes(fn, (n) => n.type === "button" && n.props.className === "rk-funnel-btn").length, 1);
   const line = render(R.Chart({ type: "line", data: data.concat([{ label: "Bintaro", value: 5 }]), onPick }));
   assert.strictEqual(nodes(line, (n) => n.type === "circle" && n.props.role === "button").length, 2, "each point of a line is focusable");
+  assert.ok(nodes(line, (n) => n.type === "circle" && n.props.role === "button").every((n) => n.props.r * 2 >= 44), "a point's target is 44px wide (touch)");
   // without onPick nothing is a button
   assert.strictEqual(nodes(render(R.Chart({ type: "bar", data })), (n) => n.props.role === "button").length, 0);
 });

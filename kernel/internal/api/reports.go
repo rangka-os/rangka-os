@@ -160,7 +160,7 @@ type table struct {
 	foot    []string
 	numeric []bool
 	money   []bool
-	total   int // lines the source had, when body holds only the first ones (a delivery's summary, contract 0121)
+	total   int    // lines the source had, when body holds only the first ones (a delivery's summary, contract 0121)
 	lang    string // the reader's language for the summary's own words (a delivery, contract 0125); "" = Indonesian
 }
 

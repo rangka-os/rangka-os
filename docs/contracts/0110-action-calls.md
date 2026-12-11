@@ -323,8 +323,16 @@ flow_submit:
 
 Online QRIS through DOKU is **not cash in the bank**: it is money held at DOKU until DOKU settles it. A new clearing
 account **1-1250 Saldo DOKU (belum cair)** sits between 1-1200 Bank and 1-1300 Piutang usaha (the code is free in
-`gl_entry.account` on rangka-apps `main`). A new expense **6-1250 Biaya payment gateway** takes the fees (also free;
-6-1200 Biaya admin pembayaran stays for bank charges). This applies to money through Rangka Cloud (`gateway:
+`gl_entry.account` on rangka-apps `main`), and a second one, **2-1450 Dana DOKU belum dicocokkan**, clears a capture
+until the document that takes it posts. Fees go on the existing **6-1200 Biaya admin pembayaran**, not on a new
+6-1250 expense. 1-1250 is driven by the `payments` ledger: every `doku_hosted` ledger row of kind capture, refund or
+fee is booked in the same transaction (capture Dr 1-1250 / Cr 2-1450; refund the reverse; fee Dr 6-1200 / Cr 1-1250),
+dated by the WIB date of `occurred_at`, or the day after the lock when the period is closed. A `doku_hosted`
+receive payment debits 2-1450 instead of Bank. Fees arrive as estimates from Zafdoz's rates (`fee` entries, connector
+README); the owner confirms each payout with a "Pencairan DOKU" document (`gateway_payout`): expected is the ledger
+sum for the period, received is typed by the owner, and submit books Dr 1-1200 received / Cr 1-1250 expected with the
+difference on 6-1200. Overlapping periods are refused on save and on submit. Chargeback, adjustment and payout
+ledger kinds post nothing to the GL yet. This applies to money through Rangka Cloud (`gateway:
 doku_hosted`); DOKU with the business's own keys keeps posting to 1-1200 Bank as today, since its fees and payouts do
 not reach the kernel.
 
@@ -333,12 +341,12 @@ not reach the kernel.
 | Cashier sale, online QRIS part | 1-1250 | 1-1150 (the sale posted it there) | the shift close (or the late-sale lines after close) |
 | Invoice payment from a capture | 1-1250 | 1-1300 Piutang usaha | the payment's posting, `gateway: doku_hosted` |
 | Capture no sale or invoice takes (over-capture, unknown, cancelled document) | 1-1250 | 2-1900 Utang lain-lain (owed to the customer) | the `gateway_entry` posting |
-| Fee | 6-1250 | 1-1250 | the `gateway_entry` posting |
-| Payout (DOKU settles to the bank) | 1-1200 Bank | 1-1250 | the `gateway_entry` posting |
+| Fee (estimated from Zafdoz's rates) | 6-1200 | 1-1250 | the `gateway_entry` posting |
+| Payout (DOKU settles to the bank) | 1-1200 Bank (received; difference on 6-1200) | 1-1250 (expected) | the owner's "Pencairan DOKU" submit |
 | Payout returned | 1-1250 | 1-1200 Bank | the `gateway_entry` posting |
 | Refund | the refund document's side (4-1200 Retur penjualan, or 2-1900 for an over-capture) | 1-1250 | the refund document |
 | Chargeback | 2-1900 Utang lain-lain until the owner decides | 1-1250 | the `gateway_entry` posting |
-| Adjustment | 6-1250 or 4-9100 by sign | 1-1250 | the `gateway_entry` posting |
+| Adjustment | 6-1200 or 4-9100 by sign | 1-1250 | the `gateway_entry` posting |
 
 - A capture that a sale or payment takes posts nothing from its `gateway_entry` row: the sale or payment posts it,
   so it is never counted twice. The 1-1250 balance then equals the ledger's unsettled balance (0063 §5) at the same
@@ -440,7 +448,7 @@ Until a rangka-os release carries this, rangka-apps keeps the record-as-button w
   `qris_online_total`; the shift close refuses while a draft of the shift has `qris_online` rows; `kasir.rk`
   `payments.methods` and `payments.gateway`.
 - `accounting` (`scripts/gen_accounting_flows.py`, then the generated flows and `gl_entry.account`): accounts
-  `11250` 1-1250 Saldo DOKU (belum cair) and `61250` 6-1250 Biaya payment gateway; `gl_pos_shift_close_post` and the
+  `11250` 1-1250 Saldo DOKU (belum cair) and `21450` 2-1450 Dana DOKU belum dicocokkan (fees use `61200`); `gl_pos_shift_close_post` and the
   late-sale lines of `gl_pos_sale_post` move online QRIS from 1-1150 to 1-1250; `gl_payment_post` debits 1-1250 for
   `gateway: doku_hosted`; a new `gl_gateway_entry_post` for fee, payout, payout returned, chargeback, adjustment and
   captures no document takes (§10); the refund document's posting credits 1-1250. Reports that list bank and cash

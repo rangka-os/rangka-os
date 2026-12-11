@@ -634,7 +634,7 @@
           "minimum": 30,
           "maximum": 36500,
           "default": 365,
-          "description": "Days audit entries are kept; older ones are purged hourly, in batches. config.rk audit.retention_days overrides it per site or org (contract 0112)"
+          "description": "Days audit entries are kept; older ones are purged hourly, in batches. config.rk audit.retention_days overrides it per site or org (contract 0140)"
         }
       }
     },

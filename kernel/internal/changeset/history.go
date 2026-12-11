@@ -12,7 +12,7 @@ import (
 )
 
 // Retention settings whose lowering erases data at the next purge: the record history (contract 0101 §10), Sampah
-// (contract 0104 §7) and the audit log (contract 0112). A change set that lowers one is high risk (the owner approves it), and its apply or revert is
+// (contract 0104 §7) and the audit log (contract 0140). A change set that lowers one is high risk (the owner approves it), and its apply or revert is
 // audited (history.retention_changed, trash.retention_changed, audit.retention_changed) with the old and new value
 // per scope.
 
@@ -167,7 +167,7 @@ func (s *Service) auditRetention(ctx context.Context, org string, a Actor, csID 
 	return nil
 }
 
-// retentionDefaults are the retention defaults a system.rk map sets: audit.retention_days (contract 0112 §1) for the
+// retentionDefaults are the retention defaults a system.rk map sets: audit.retention_days (contract 0140 §1) for the
 // audit section. nil when it sets none (the built-in defaults apply).
 func retentionDefaults(system map[string]any) map[string]int {
 	a, _ := meta.AsMap(system)["audit"].(map[string]any)

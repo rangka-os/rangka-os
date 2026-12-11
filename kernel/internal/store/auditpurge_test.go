@@ -599,7 +599,7 @@ func TestPurgeAuditSlowOrgKeepsBudget(t *testing.T) {
 	}
 }
 
-// linguisticAuditDB is auditDB on a database whose default collation is not byte order (contract 0112 §4): org ids
+// linguisticAuditDB is auditDB on a database whose default collation is not byte order (contract 0140 §4): org ids
 // with '-', '_' and digits sort differently there than in Go.
 func linguisticAuditDB(t *testing.T) *pg.Pool {
 	t.Helper()

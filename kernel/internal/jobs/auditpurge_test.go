@@ -59,7 +59,7 @@ func TestAuditPurgeTickOncePerHour(t *testing.T) {
 }
 
 // The installation-wide audit_purge job is not in an org's job list and cannot be read by an org, as its events are
-// not in an org's event stream (contract 0112 §6, auditor finding F5).
+// not in an org's event stream (contract 0140 §6, auditor finding F5).
 func TestInstallationJobHiddenFromOrgs(t *testing.T) {
 	ctx := context.Background()
 	db, err := pg.NewPool(ctx, testdb.New(t), 4)

@@ -1,4 +1,4 @@
-# 0112 Audit log retention and purge
+# 0140 Audit log retention and purge
 
 Status: implemented in rangka-os (9 Dec 2026) · Owner of the change: rangka-os (kernel store, engine, scheduler,
 change sets, REST job list and event stream, schema 0.5 and both validators) · Affects: every installation (the

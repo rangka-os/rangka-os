@@ -11,7 +11,7 @@ import (
 )
 
 // Audit retention (rangka-os#418): rk_audit rows older than their org's audit.retention_days are deleted by an
-// hourly purge, in small batches, one batch at a time across all kernel instances (contract 0112).
+// hourly purge, in small batches, one batch at a time across all kernel instances (contract 0140).
 
 const (
 	// AuditRetentionFloorDays is the shortest retention the purge ever applies, whatever the configuration says

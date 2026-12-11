@@ -14,7 +14,7 @@ import (
 // finds another purge's batch running stops; an org whose batch fails is logged, named in the result and tried again next
 // hour; a run that stops on an error (a lock on rk_audit while choosing the orgs, the kernel stopping) still completes,
 // with the error in its result. The job is installation-wide (org ""): no org's job list or event stream shows it, and the counts per org go
-// to each org's own audit.purged entry (contract 0112).
+// to each org's own audit.purged entry (contract 0140).
 func (s *Server) runAuditPurgeJob(ctx context.Context, j *jobs.Job) (any, error) {
 	ctx = pg.WithOrg(ctx, "")
 	var opts store.AuditPurgeOpts
@@ -45,7 +45,7 @@ const auditPurgeCursorTimeout = 2 * time.Second
 
 // auditPurgeCursor is where the last audit purge before job id stopped: the resume_after of the latest completed
 // audit_purge job, "" when it finished, there is none or the lookup took longer than auditPurgeCursorTimeout. The next
-// run starts after that org (contract 0112 §4). Every run that ends completes (one that stopped on an error keeps its
+// run starts after that org (contract 0140 §4). Every run that ends completes (one that stopped on an error keeps its
 // resume point); cancelled and killed runs never move the cursor; a skipped run completes with no resume_after, so the
 // run after it starts from the first org.
 func auditPurgeCursor(ctx context.Context, db pg.Querier, id int64) string {

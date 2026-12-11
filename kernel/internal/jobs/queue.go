@@ -459,7 +459,7 @@ var ErrBadFilter = errors.New("bad job filter")
 
 // List returns recent jobs of org matching f, newest first, and the id to pass as Before for the next page (0 at the
 // end). Installation-wide jobs (org "", the hourly audit_purge) are the operator's: an org's list shows them only when
-// org is "" itself (contract 0112 §6). A non-empty actor keeps only jobs whose args.actor.id is that actor (members
+// org is "" itself (contract 0140 §6). A non-empty actor keeps only jobs whose args.actor.id is that actor (members
 // with a row scope see only what they queued).
 func (q *Queue) List(ctx context.Context, org, actor string, f ListFilter) ([]map[string]any, int64, error) {
 	if f.State != "" && !slices.Contains(States, f.State) {

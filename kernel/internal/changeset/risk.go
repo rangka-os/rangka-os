@@ -237,7 +237,7 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 		case strings.HasPrefix(p, "processes/"): // site process file (contract 0014): a view of the flow, no data or rules
 			a.raise("low", "process ("+p+")")
 		case p == "config.rk":
-			sys, _ := before("system.rk") // the defaults the retentions fall back to (contract 0112 §5)
+			sys, _ := before("system.rk") // the defaults the retentions fall back to (contract 0140 §5)
 			assessConfig(a, old, nw, env.Installed, retentionDefaults(sys))
 		case p == "features.rk":
 			a.raise("medium", "changes plans (features.rk)")

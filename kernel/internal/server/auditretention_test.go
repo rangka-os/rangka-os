@@ -12,7 +12,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 )
 
-// Contract 0112 §5: a change set that sets config.rk audit.retention_days is high risk, and its apply is audited as
+// Contract 0140 §5: a change set that sets config.rk audit.retention_days is high risk, and its apply is audited as
 // audit.retention_changed with the old and new effective value (the old one from system.rk, 365 on this site).
 func TestAuditRetentionChangeSet(t *testing.T) {
 	e := newEnv(t, false, nil)
@@ -43,7 +43,7 @@ func TestAuditRetentionChangeSet(t *testing.T) {
 	}
 }
 
-// Contract 0112 §4: each hourly purge starts after the org the last completed one stopped at (its resume_after).
+// Contract 0140 §4: each hourly purge starts after the org the last completed one stopped at (its resume_after).
 func TestAuditPurgeCursor(t *testing.T) {
 	e := newEnv(t, false, nil)
 	ctx := context.Background()

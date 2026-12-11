@@ -57,7 +57,7 @@ func TestAuditSettings(t *testing.T) {
 			t.Errorf("no problem at %q in:\n%s", want, got)
 		}
 	}
-	// at most 36500 days at every level (contract 0112 §2): a larger value would overflow the purge's cutoff
+	// at most 36500 days at every level (contract 0140 §2): a larger value would overflow the purge's cutoff
 	huge := site(t, "audit: {retention_days: 36501}\n",
 		"audit: {retention_days: 99999999}\norgs:\n  kedai:\n    name: Kedai\n    config: {audit: {retention_days: 3000000000}}\n")
 	got = strings.Join(problems(huge), "\n")

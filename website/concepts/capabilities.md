@@ -97,7 +97,7 @@ Every write, change-set transition, sign-in and connector call is written to the
 valid; the validator accepts `true` and refuses `false`. Leave it out.
 
 Entries are kept for `audit.retention_days` and then deleted
-([contract 0112](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0112-audit-retention.md)):
+([contract 0140](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0140-audit-retention.md)):
 
 ```yaml
 # system.rk: the installation's default, and the retention of installation-wide entries

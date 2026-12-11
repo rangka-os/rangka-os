@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Contract 0112 §5: the "before" value of an audit retention change is system.rk's audit.retention_days when it is set
+// Contract 0140 §5: the "before" value of an audit retention change is system.rk's audit.retention_days when it is set
 // (auditor finding F12), in the risk reason and in the revert check alike.
 func TestAuditRetentionCountsSystemDefault(t *testing.T) {
 	reasons := func(system int, days int) string {

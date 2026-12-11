@@ -291,7 +291,11 @@ rows under read, so a conditional export grant cannot export it.
   layer; `engine/pivot.go` the pivot; `api/reports.go` the routes and exports; `web/app/pivot.js` the Pivot view and
   Laporan.
 - The pivot of 100,000 demo invoices with a filter and a month grain takes about 1.5 to 1.8 s on a loaded 4-core
-  machine, nearly all of it reading the rows (`store.All`); `TestPivot100kUnder2s` asserts the faster of two runs.
+  machine, nearly all of it reading the rows (`store.All`). The target stays 2 s on an unloaded 4-core machine.
+  `TestPivot100kUnder2s` runs up to three rounds, each timing a calibration (fixed work in Go and in the database that
+  shares no code with the pivot) right before and after the pivot, and passes when one round's pivot fits 2 s scaled by how much
+  slower the calibration ran than on the reference machine (never below 2 s, at most 6 s): a loaded machine slows both
+  and passes, a slower pivot slows only the pivot and fails.
 - A query report's `rangka.org`, `search_path`, timeouts and read-only mode are set with `set_config(…, true)` and
   `set transaction read only` inside the transaction, so a pooled connection never keeps them.
 

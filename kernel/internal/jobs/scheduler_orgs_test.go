@@ -88,6 +88,7 @@ func TestScheduledFlowsRunForEveryOrg(t *testing.T) {
 	newSched := func() *Scheduler {
 		s := NewScheduler(New(db, 1, 1), jakarta) // scheduler.timezone
 		s.SetNow(now)
+		s.setQueueNow(now) // one clock, as in production
 		s.Orgs = orgs.get
 		s.SetStagger(5 * time.Minute)
 		s.SetFlows(orgSchedReg(), "jkt")
@@ -132,6 +133,83 @@ func TestScheduledFlowsRunForEveryOrg(t *testing.T) {
 	r.Tick(ctx)
 	if again := flowJobs(t, db); len(again) != 2 {
 		t.Fatalf("restart enqueued a slot twice: %v", again)
+	}
+}
+
+// serve --dev-open --today: the business clock runs from another date than the queue's (the database's now()). A
+// slot still falls due on the business clock and keeps its business slot (args, unique key), but each org's
+// staggered run is due on the queue's clock, the org's offset after the slot's real time; on the business clock it
+// would be due weeks ago and every org would run at once.
+func TestStaggerOnTheQueueClock(t *testing.T) {
+	ctx := context.Background()
+	db := orgSchedDB(t)
+	orgs := &fixedOrgs{}
+	orgs.set("jkt", "other")
+	clock := time.Date(2026, 11, 3, 6, 59, 0, 0, jakarta)
+	s := NewScheduler(New(db, 1, 1), jakarta)
+	s.SetNow(func() time.Time { return clock })
+	s.Orgs = orgs.get
+	s.SetStagger(5 * time.Minute)
+	s.SetFlows(orgSchedReg(), "jkt")
+	s.Tick(ctx)
+	clock = time.Date(2026, 11, 3, 7, 0, 0, 0, jakarta)
+	s.Tick(ctx)
+	got := flowJobs(t, db)
+	if len(got) != 2 {
+		t.Fatalf("jobs: %v", got)
+	}
+	var dbNow time.Time
+	if res, err := db.Query(ctx, "select now()"); err != nil {
+		t.Fatal(err)
+	} else {
+		dbNow = res.Rows[0][0].(time.Time)
+	}
+	late := 0
+	for _, j := range got {
+		if j.slot != "2026-11-03T07:00:00+07:00" {
+			t.Fatalf("%s slot %s, want the business slot", j.org, j.slot)
+		}
+		slot, _ := time.Parse(time.RFC3339, j.slot)
+		off := s.offset(&Schedule{Org: j.org, Cron: s.items[0].Cron}, slot, 2, 5*time.Minute)
+		// the queue's clock read at the tick (time.Now) rounds to the second; the database's now() was read after it
+		if d := j.runAt.Sub(dbNow); d < off-3*time.Second || d > off+time.Second {
+			t.Fatalf("%s due %v after the database's now(), want its offset %v", j.org, d, off)
+		}
+		if off > 5*time.Second {
+			late++
+		}
+	}
+	if late == 0 {
+		t.Fatal("no org has an offset to test (both under 5s)")
+	}
+	// the queue hands out only the runs already due: an org with a later offset waits for it
+	res, err := db.Query(ctx, "select count(*) from rk_jobs where kind = 'flow' and scheduled_at <= now()")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := res.Rows[0][0].(int64); n != int64(len(got)-late) {
+		t.Fatalf("%d runs due at once, want %d", n, len(got)-late)
+	}
+
+	// a fixed queue clock: the run is due exactly at the slot's real time plus the offset
+	q0 := time.Date(2026, 12, 11, 2, 0, 0, 0, time.UTC)
+	s.setQueueNow(func() time.Time { return q0.Add(clock.Sub(time.Date(2026, 11, 3, 7, 0, 0, 0, jakarta))) })
+	clock = time.Date(2026, 11, 4, 7, 0, 20, 0, jakarta) // the next day's slot, its tick 20 seconds late
+	s.Tick(ctx)
+	checked := 0
+	for _, j := range flowJobs(t, db) {
+		if j.slot != "2026-11-04T07:00:00+07:00" {
+			continue
+		}
+		slot, _ := time.Parse(time.RFC3339, j.slot)
+		off := s.offset(&Schedule{Org: j.org, Cron: s.items[0].Cron}, slot, 2, 5*time.Minute)
+		if want := q0.Add(24*time.Hour + off); !j.runAt.Equal(want) {
+			t.Fatalf("%s due %v, want %v", j.org, j.runAt, want)
+		}
+		checked++
+	}
+	if checked != 2 {
+		t.Fatalf("next day's runs: %d, want 2", checked)
 	}
 }
 

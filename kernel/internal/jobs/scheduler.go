@@ -74,6 +74,10 @@ type Scheduler struct {
 	// logged once
 	paused             bool
 	noPauseTableWarned bool
+
+	// queueClock is the clock the queue compares a job's due time with (the database's now(), the real one); clock is
+	// the business clock slots fall due on, which serve --today moves to another date. In production both are time.Now.
+	queueClock func() time.Time
 }
 
 // PollSpec is a periodic "poll" job (a connector trigger with via: poll, contract 0002 §A.1).
@@ -94,7 +98,7 @@ func NewScheduler(q *Queue, loc *time.Location) *Scheduler {
 	if loc == nil {
 		loc = time.UTC
 	}
-	return &Scheduler{Q: q, Loc: loc, clock: time.Now, Log: func(string, ...any) {}}
+	return &Scheduler{Q: q, Loc: loc, clock: time.Now, queueClock: time.Now, Log: func(string, ...any) {}}
 }
 
 // SetNow replaces the clock (tests).
@@ -102,6 +106,22 @@ func (s *Scheduler) SetNow(f func() time.Time) {
 	s.mu.Lock()
 	s.clock = f
 	s.mu.Unlock()
+}
+
+// setQueueNow replaces the queue's clock (tests).
+func (s *Scheduler) setQueueNow(f func() time.Time) {
+	s.mu.Lock()
+	s.queueClock = f
+	s.mu.Unlock()
+}
+
+// queueSkew is how far the queue's clock runs ahead of the business clock now, in whole seconds: 0 in production
+// (both are time.Now), the distance to the real date under serve --today.
+func (s *Scheduler) queueSkew(now time.Time) time.Duration {
+	s.mu.Lock()
+	f := s.queueClock
+	s.mu.Unlock()
+	return f().Sub(now).Round(time.Second)
 }
 
 // SetStagger changes Stagger while ticks may run (a metadata reload).
@@ -327,6 +347,10 @@ func sortedFlowNames(reg *meta.Registry) []string {
 // and the slots stay due for the next tick.
 func (s *Scheduler) Tick(ctx context.Context) {
 	now := s.Now().In(s.Loc)
+	// a staggered run's due time is on the queue's clock: the slot moved by the clocks' distance (read with now),
+	// plus the offset. On the business clock alone a run under serve --today would be due weeks ago, so every org
+	// would run at once.
+	skew := s.queueSkew(now)
 	pause, err := s.pauseState(ctx, now)
 	if err != nil {
 		s.Log("scheduler: read the pause state: %v; nothing enqueued this tick", err)
@@ -373,7 +397,7 @@ func (s *Scheduler) Tick(ctx context.Context) {
 				opts.MaxAttempts = 1
 			}
 			if off := s.offset(it, due, orgs, stagger); off > 0 {
-				opts.RunAt = due.Add(off)
+				opts.RunAt = due.Add(skew + off)
 			}
 			_, err := s.Q.Enqueue(ctx, nil, kind, it.Org, args, opts)
 			if err != nil {

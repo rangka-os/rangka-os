@@ -22,6 +22,9 @@ func TestScheduledFlowRunsForEveryOrg(t *testing.T) {
 		t.Fatal(err)
 	}
 	loc, _ := time.LoadLocation("Asia/Jakarta")
+	// no stagger: the scheduler's clock is moved to 30 October, the queue's stays real, so a staggered run would be due
+	// minutes from now (jobs.TestStaggerOnTheQueueClock tests the stagger)
+	e.s.Sched.SetStagger(0)
 	e.s.Sched.SetNow(func() time.Time { return time.Date(2026, 10, 30, 7, 59, 0, 0, loc) })
 	e.s.Sched.SetFlows(e.s.Engine.Reg(), "kopi-senja")
 	e.s.Sched.Tick(ctx)

@@ -134,7 +134,14 @@ Not on a child model, not to a child model, never `unique`; `on_delete` is `rest
 
 When the relation carries its own data (a quantity, a role, a date), use a child model with a `link` instead.
 
-`dynamic_link` exists in the schema but no shipped module uses it; prefer one `link` per target model.
+To one of several models (an attachment for an invoice or a purchase order): a `dynamic_link` whose `model_field` is a
+`select` listing the target models (contract 0142). Each row is then a link into the model it picks: checked on save,
+peeked, titled and searched there. Prefer one `link` per target when there are only two and both are always shown.
+
+```yaml
+  - {name: for_model, type: select, options: [{value: sales_invoice, label: {id: Faktur}}, {value: purchase_order, label: {id: PO}}]}
+  - {name: document, type: dynamic_link, model_field: for_model, peek: [grand_total]}
+```
 (`item.rate` is the catalogue's selling price; read field names from `rangka_meta`, never guess them.)
 
 ## Files and proof

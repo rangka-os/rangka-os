@@ -231,6 +231,9 @@ func (e *Engine) matchingIn(ctx context.Context, q pg.Querier, a Actor, m *meta.
 // cannot reveal its title.
 func (e *Engine) matchLinkTitle(ctx context.Context, a Actor, rs *RowScope, m *meta.Model, r store.Record, q string, titles map[string]string, links map[string]map[string]any) bool {
 	for _, f := range m.Fields {
+		if lf := e.dynamicField(m, f, r); lf != nil { // contract 0142 §2: the title in the model the row picks
+			f = lf
+		}
 		if f.Type != "link" || str(r[f.Name]) == "" {
 			continue
 		}
@@ -385,7 +388,13 @@ func (e *Engine) title(ctx context.Context, a Actor, rs *RowScope, model string,
 	if tf == "" || e.FieldHidden(a, m, m.Field(tf)) { // a hidden title field: the code is the title (contract 0027)
 		return str(rec["name"])
 	}
-	if f := m.Field(tf); f != nil && f.Type == "link" && depth < 3 {
+	f := m.Field(tf)
+	if f != nil {
+		if lf := e.dynamicField(m, f, rec); lf != nil { // contract 0142 §2: into the model the record picks
+			f = lf
+		}
+	}
+	if f != nil && f.Type == "link" && depth < 3 {
 		code := str(rec[tf])
 		if code == "" {
 			return ""

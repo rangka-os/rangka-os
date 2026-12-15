@@ -20,6 +20,9 @@ type LinkRef struct {
 	Table *meta.Field
 	Child *meta.Model
 	Field *meta.Field
+	// Dyn is set for a dynamic link (contract 0142, DynamicLinkRefs): the model To, which the field's select model
+	// field must hold for a row to link the record.
+	Dyn string
 }
 
 // Multi reports whether r's field is a multilink (contract 0115 §5): its values live in a join table.
@@ -114,10 +117,10 @@ func linkSQL(r LinkRef, q LinkQuery) (sql string, args []any) {
 		where = append(where, fmt.Sprintf("exists (select 1 from %s j where j.org_id = p.org_id and j.parent = p.name and j.value%s)",
 			pg.QuoteIdent(JoinTableName(r.Model.Name, r.Field.Name)), match))
 	case r.Table == nil:
-		where = append(where, linkValue(p, r.Field)+match)
+		where = append(where, linkValue(p, r.Field)+match+dynPred(p, r))
 	default:
-		where = append(where, fmt.Sprintf("exists (select 1 from %s c where c.org_id = p.org_id and c.parent = p.name and c.parent_field = %s and %s%s)",
-			pg.QuoteIdent(TableName(r.Child.Name)), pg.QuoteLiteral(r.Table.Name), linkValue("c", r.Field), match))
+		where = append(where, fmt.Sprintf("exists (select 1 from %s c where c.org_id = p.org_id and c.parent = p.name and c.parent_field = %s and %s%s%s)",
+			pg.QuoteIdent(TableName(r.Child.Name)), pg.QuoteLiteral(r.Table.Name), linkValue("c", r.Field), match, dynPred("c", r)))
 	}
 	if q.Live && r.Model.IsSubmittable {
 		where = append(where, p+".docstatus <> 2")

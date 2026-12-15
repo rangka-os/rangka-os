@@ -74,7 +74,8 @@ func (e *Engine) editableFromList(a Actor, m *meta.Model, f *meta.Field) bool {
 	if !listEditableModel(m) || f.Name == "name" || f.MoneyOf() != "" {
 		return false
 	}
-	if f.Compute != "" || f.ReadOnly || f.Name == workflowField(m) {
+	// a dynamic link's select model field (contract 0142) changes with the link, in the form
+	if f.Compute != "" || f.ReadOnly || f.Name == workflowField(m) || m.IsDynamicModelField(f.Name) {
 		return false
 	}
 	return !e.FieldHidden(a, m, f) && !e.FieldReadOnlyFor(a, m, f)

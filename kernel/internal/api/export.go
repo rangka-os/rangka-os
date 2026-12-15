@@ -274,6 +274,11 @@ func value(t *engine.Titles, m *meta.Model, f *meta.Field, rec store.Record) str
 			return cell(nil, title)
 		}
 	}
+	if f.Type == "dynamic_link" && m != nil && v != nil { // contract 0142 §2: the title in the model the row picks
+		if title := t.Of(t.DynamicTo(m, f, rec), fmt.Sprint(v)); title != "" {
+			return cell(nil, title)
+		}
+	}
 	if f.Type == "multilink" { // names joined by commas, as an import reads them back (contract 0115 §6)
 		return cell(nil, strings.Join(store.MultilinkNames(v), ", "))
 	}

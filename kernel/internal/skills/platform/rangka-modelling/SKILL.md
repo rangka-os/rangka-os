@@ -173,7 +173,7 @@ app's logic depends on (a status a hook sets, a code other records read).
 | One to many, owned | `type: table, of: x_<child>`; the child has `is_child: true` | Child models take no `naming` and no `is_submittable` |
 | Read a field of a linked record | `compute: enrollment.student.student_name` | Links chain |
 | Show a linked card on the form | `peek: [field, ...]` (max 6) | |
-| One of several models | `type: dynamic_link, model_field: <select field>` | Not used by any shipped module: prefer one `link` per target. When used, give `model_field` (the field holding the target model) so a rename or merge follows it (contract 0124) |
+| One of several models | `type: dynamic_link, model_field: <select field>` | The select's options are the target models (contract 0142): each row links into the model it picks (checked, peeked, searched there) and a rename or merge follows it (0124) |
 | Many to many | `type: multilink, to: x_tag` | A list of names in a join table (contract 0115); `tags.has('kopi')` in filters. With data of its own (qty, role): a child model with a `link` |
 | Trees | not in the schema yet (docs: Relations → Planned) | A `parent` link to the same model; the kernel does not check cycles yet |
 

@@ -382,6 +382,14 @@ func (o *op) checkValues(m *meta.Model, rec store.Record, prefix string) ([]Issu
 			if is != nil {
 				errs = append(errs, *is)
 			}
+		case "dynamic_link": // contract 0142 §2: into the model the row's select picks
+			is, err := o.dynamicLinkIssue(m, rec, f, prefix+f.Name)
+			if err != nil {
+				return nil, err
+			}
+			if is != nil {
+				errs = append(errs, *is)
+			}
 		case "multilink":
 			tm := o.registry().Model(f.To)
 			names := store.MultilinkNames(rec[f.Name])

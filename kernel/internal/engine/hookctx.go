@@ -321,6 +321,12 @@ func (o *op) holdLinks(m *meta.Model, rec store.Record, changed map[string]bool)
 			if err := hold(f, rec[f.Name], f.Name); err != nil {
 				return err
 			}
+		case "dynamic_link": // contract 0142 §2: held in the model the record's select picks
+			if lf := o.e.dynamicField(m, f, rec); lf != nil {
+				if err := hold(lf, rec[f.Name], f.Name); err != nil {
+					return err
+				}
+			}
 		case "multilink":
 			for _, n := range store.MultilinkNames(rec[f.Name]) {
 				if err := hold(f, n, f.Name); err != nil {

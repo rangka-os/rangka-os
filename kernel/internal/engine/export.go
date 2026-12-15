@@ -112,3 +112,8 @@ func StatusLabel(s string) string {
 	}
 	return s
 }
+
+// DynamicTo is the model dynamic link f of m points at in rec (Engine.DynamicTo), for an export's titles.
+func (t *Titles) DynamicTo(m *meta.Model, f *meta.Field, rec map[string]any) string {
+	return t.e.DynamicTo(m, f, rec)
+}

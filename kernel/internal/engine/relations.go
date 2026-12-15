@@ -69,6 +69,13 @@ func linkFilter(r store.LinkRef, name string) string {
 	if r.Multi() {
 		return fmt.Sprintf("%s.has(%s)", r.Field.Name, celString(name))
 	}
+	if r.Dyn != "" { // contract 0142: the model field names the model too
+		mf := r.Field.ModelField()
+		if r.Table != nil {
+			return fmt.Sprintf("%s.exists(r, r.%s == %s && r.%s == %s)", r.Table.Name, mf, celString(r.Dyn), r.Field.Name, celString(name))
+		}
+		return fmt.Sprintf("%s == %s && %s == %s", mf, celString(r.Dyn), r.Field.Name, celString(name))
+	}
 	if r.Table != nil {
 		return fmt.Sprintf("%s.exists(r, r.%s == %s)", r.Table.Name, r.Field.Name, celString(name))
 	}
@@ -212,7 +219,8 @@ func (e *Engine) Links(ctx context.Context, a Actor, model, name string) ([]Link
 	reg := e.Reg()
 	out := []LinkGroup{}
 	budget := linkLoadBudget
-	for _, r := range store.LinkRefs(reg, model) {
+	// dynamic links whose select lists the model show here too (contract 0142 §2); a delete does not follow them
+	for _, r := range append(store.LinkRefs(reg, model), store.DynamicLinkRefs(reg, model)...) {
 		lq := store.LinkQuery{}
 		if r.Model.Name == model {
 			lq.Exclude = []string{name}
@@ -225,7 +233,10 @@ func (e *Engine) Links(ctx context.Context, a Actor, model, name string) ([]Link
 			continue
 		}
 		g := linkGroup(r, name)
-		g.Count, g.More, g.OnDelete = c.Visible, c.More, r.Field.OnDelete()
+		g.Count, g.More = c.Visible, c.More
+		if r.Dyn == "" {
+			g.OnDelete = r.Field.OnDelete()
+		}
 		out = append(out, g)
 	}
 	return out, nil

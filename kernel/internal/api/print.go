@@ -198,6 +198,11 @@ func asciiFilename(name string) string {
 func (s *Server) printLinks(ctx context.Context, e *engine.Engine, a engine.Actor, m *meta.Model, rec store.Record) map[string]map[string]any {
 	out := map[string]map[string]any{}
 	for _, fd := range m.Fields {
+		if to := e.DynamicTo(m, fd, rec); to != "" { // contract 0142 §2: the record in the model the row picks
+			lf := *fd
+			lf.Type, lf.To = "link", to
+			fd = &lf
+		}
 		if fd.Type != "link" || fd.To == "" {
 			continue
 		}

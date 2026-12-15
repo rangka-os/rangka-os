@@ -16,7 +16,9 @@ this file says what holds today and what does not.
 - **Phone to desktop.** Every screen is laid out for phone, tablet and desktop without sideways scrolling; touch
   screens get 44px targets ([responsive coverage](docs/responsive-coverage.md)).
 - **Keyboard.** Search (`Ctrl+K` / `⌘K`), dialogs and drawers open, move and close by keyboard (`Escape` closes);
-  the web app suite tests these paths.
+  `?` lists the shortcuts in a dialog screen readers announce (`/` search, `n` new, `Ctrl+S` save, `Ctrl+Enter`
+  submit, `j`/`k` next and previous record), which never fire while typing in a field and are named on their buttons
+  with `aria-keyshortcuts` (contract 0147); the web app suite tests these paths.
 - **Language.** Pages declare their language (`lang="id"`), so screen readers pronounce Bahasa Indonesia correctly.
 - **Reduced motion.** The design system honours `prefers-reduced-motion`.
 

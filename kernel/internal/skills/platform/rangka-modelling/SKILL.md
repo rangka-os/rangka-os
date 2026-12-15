@@ -89,6 +89,10 @@ an end and colours (a select, link or check field). Appointments, bookings and v
 or percent field, `depends_on` a link or multilink to the same model, `group_by` a select, link or check field. Dragging saves an
 ordinary update, so make a date `read_only` or computed when people must not move it.
 
+**Gallery (contract 0146).** Catalogues, menus, rooms, vehicles and assets want `views.gallery: {image, title?, sub?}`:
+cards with a photo from an `image` field (or a `url` field holding an image address), the title (default the model's)
+and a second line. Add `default: gallery` when people browse them by picture. There is no gallery without the key.
+
 **Aggregates.** A document and its lines are saved, submitted and cancelled as one unit. Put a rule that spans lines
 on the parent (`scores.map(s, ...).sum() == 0`). Never make lines their own top-level model that the user must keep in
 step with the header.

@@ -174,6 +174,31 @@ views:
   `bad_group_by`, and the warning `no_view` for a `views.default` the model cannot open). Full rules:
   [contract 0118](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0118-calendar-and-gantt-views.md).
 
+### Gallery
+
+```yaml
+views:
+  default: gallery
+  gallery: {image: photo, title: item_name, sub: price}
+```
+
+- **Galeri** shows records as cards with a photo: `image` is an `image` field (an attachment of the record) or a `url`
+  field (an `http(s)` address or a path on this host); `title` defaults to the model's title; `sub` is a second line,
+  shown as the list shows that field. Cards are links to the record, photos load only when scrolled near, and pages
+  of 48 cards append as the end of the grid comes near.
+- There is no gallery without `views.gallery`. It can be saved as a view (`view_type: gallery`). The validators check
+  the keys (`not_image`, `bad_card_field`, `no_value_field`, and the warning `no_view`). Full rules:
+  [contract 0146](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0146-gallery-view.md).
+
+### Filter panel and keyboard shortcuts
+
+Every list has **Saring**: a panel with the five most common values of the model's select and link fields (and a
+document's status) and how many records have each, counted by the list aggregate under the viewer's permissions and
+row scope. Clicking a value filters the list. On a computer, `?` shows the keyboard shortcuts: `/` search, `n` new
+record, `Ctrl+S` save, `Ctrl+Enter` submit, `j`/`k` next and previous record. They never fire while typing in a field
+(the two `Ctrl` chords work in the form's own fields).
+[Contract 0147](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0147-filter-panel-and-keyboard-shortcuts.md).
+
 ## Trees
 
 A hierarchy (chart of accounts, item categories, locations, org units) declares its parent link

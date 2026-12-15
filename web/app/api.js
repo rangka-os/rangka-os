@@ -721,6 +721,23 @@
     /** GET /api/v1/assignments {state: open|closed, limit, offset} → {data, next, open, overdue}: the caller's own */
     api.myTasks = function (o) { o = o || {}; return json("GET", "/api/v1/assignments" + qs([["state", o.state], ["limit", o.limit], ["offset", o.offset]])); };
 
+    /* ----- auto-repeat (contract 0144 §8) and personal reminders (contract 0145 §8) on records */
+    /** GET …/repeat → {data: repeat | null, can_create}. */
+    api.recordRepeat = function (model, name) { return json("GET", wrec(model, name) + "/repeat"); };
+    /** PUT …/repeat {frequency, start_on, end_on?, submit?, notify?, enabled?} → the repeat (201 when set up). */
+    api.saveRepeat = function (model, name, body) { return json("PUT", wrec(model, name) + "/repeat", body); };
+    api.deleteRepeat = function (model, name) { return json("DELETE", wrec(model, name) + "/repeat"); };
+    api.repeatRuns = function (model, name) { return json("GET", wrec(model, name) + "/repeat/runs"); };
+    /** GET /api/v1/repeats → {data: [repeat]}: the caller's own, every one for the owner. */
+    api.repeats = function () { return json("GET", "/api/v1/repeats"); };
+    /** GET …/reminders → {data: [reminder]}: the caller's own on the record. */
+    api.recordReminders = function (model, name) { return json("GET", wrec(model, name) + "/reminders"); };
+    /** POST …/reminders {at: "YYYY-MM-DDTHH:MM" in the caller's zone, note?, whatsapp?} → the reminder. */
+    api.setReminder = function (model, name, body) { return json("POST", wrec(model, name) + "/reminders", body); };
+    /** GET /api/v1/reminders {state: pending|done, limit, offset} → {data, next, now, timezone, whatsapp_available, has_phone}. */
+    api.reminders = function (o) { o = o || {}; return json("GET", "/api/v1/reminders" + qs([["state", o.state], ["limit", o.limit], ["offset", o.offset]])); };
+    api.cancelReminder = function (id) { return json("DELETE", "/api/v1/reminders/" + enc(id)); };
+
     /* ----- scheduled delivery (contract 0121 §7) */
     /** GET /api/v1/schedules → {data: [schedule], can_send_to_others}. */
     api.schedules = function () { return call("GET", "/api/v1/schedules").then(function (r) { return r.body; }); };
@@ -931,6 +948,9 @@
         catalogue: false,
         tasks: false, // Tugas saya (contract 0113): on when GET /api/v1/assignments answers
         schedules: false, // Kiriman terjadwal (contract 0121): on when GET /api/v1/schedules answers
+        // Ulangi and Ingatkan saya, Terjadwal (contracts 0144, 0145): on when GET /api/v1/reminders answers
+        repeats: false,
+        reminders: false,
         // Sampah (contract 0104 §10): a kernel that keeps a bin says so per model in /meta
         trash: Object.keys(meta.models || {}).some(function (k) { return (meta.models[k] || {}).trash === true; }),
         // Permintaan data pribadi (contract 0128 §9): the owner, when some model has a personal field
@@ -965,6 +985,11 @@
         // Kiriman terjadwal (contract 0121): an older kernel answers 404 and its entry and buttons stay off
         return Promise.resolve().then(function () { return api.schedules(); }).then(function () { f.schedules = true; },
           function (e) { f.schedules = !isMissingRoute(e); });
+      }).then(function () {
+        // Ulangi and Ingatkan saya (contracts 0144, 0145): an older kernel answers 404 and both stay off
+        if (!api.reminders) return;
+        return Promise.resolve().then(function () { return api.reminders({ limit: 1 }); }).then(function () { f.reminders = f.repeats = true; },
+          function (e) { f.reminders = f.repeats = !isMissingRoute(e); });
       }).then(function () {
         f.attachments = attachmentsOK;
         return f;

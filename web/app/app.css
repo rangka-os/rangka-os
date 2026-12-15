@@ -2223,3 +2223,32 @@ body .ap-cal-month .ap-cal-ev-edit, body .ap-cal-daycol .ap-cal-ev-edit { min-he
 
 /* contract 0143: a masked value as the kernel sent it (****7890) */
 .ap-masked { letter-spacing: 0.04em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* ---------------------------------------------------------------- Ulangi and Ingatkan saya, Terjadwal (terjadwal.js, contracts 0144, 0145 §10) */
+.ap-tj-section { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; min-width: 0; }
+.ap-tj-section p { margin: 0; overflow-wrap: anywhere; }
+.ap-tj-words { color: var(--ink); font-weight: 600; }
+.ap-tj-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.ap-tj-err { margin: 0; color: var(--bad); font-size: var(--font-size-sm); }
+.ap-tj-form { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ap-tj-row { display: flex; flex-wrap: wrap; gap: 12px; }
+.ap-tj-row > * { flex: 1 1 160px; min-width: 0; }
+.ap-tj-radios { border: 0; margin: 0; padding: 0; min-width: 0; }
+.ap-tj-radios legend { font-weight: 600; color: var(--ink); margin-bottom: 6px; padding: 0; }
+.ap-tj-radios .rk-check, .ap-tj-quick .rk-check { min-height: var(--touch, 40px); align-items: center; }
+.ap-tj-quick { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.ap-tj-preview { display: flex; flex-direction: column; gap: 4px; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--soft); }
+.ap-tj-preview ul { margin: 0; padding-left: 18px; }
+.ap-tj-preview p { margin: 0; }
+.ap-tj-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.ap-tj-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-width: 0; }
+.ap-tj-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.ap-tj-main p { margin: 0; }
+.ap-tj-main a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.ap-tj-note { white-space: pre-wrap; color: var(--ink-2); }
+.ap-tj-page { display: grid; gap: 16px; align-content: start; }
+.ap-tj-page-list > .ap-tj-item { padding: 12px 16px; border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--surface); }
+.ap-tj-page-list > .ap-tj-item.is-paused { background: var(--soft); }
+.ap-tj-done h2 { margin: 0 0 8px; font: 600 16px/22px var(--font-sans); color: var(--ink); }
+@media (max-width: 767px) {
+  .ap-tj-acts > .rk-btn { flex: 1 1 auto; justify-content: center; }
+}

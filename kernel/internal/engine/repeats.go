@@ -414,13 +414,19 @@ func (e *Engine) SaveRepeat(ctx context.Context, a Actor, model, name string, in
 	return out, created, err
 }
 
-// repeatForEdit loads a record's repeat for its owner or the role owner.
+// repeatForEdit loads a record's repeat, locked, for a change by its owner or the role owner (the caller checks who).
 func (o *op) repeatForEdit(model, name string) (*meta.Model, store.Repeat, error) {
-	m, _, err := o.repeatRecord(model, name, true)
+	return o.recordRepeatOf(model, name, true)
+}
+
+// recordRepeatOf loads a record's repeat for a caller who may read the record (lock: the record and the repeat row
+// for a change); 404 repeat_not_found when it has none.
+func (o *op) recordRepeatOf(model, name string, lock bool) (*meta.Model, store.Repeat, error) {
+	m, _, err := o.repeatRecord(model, name, lock)
 	if err != nil {
 		return nil, store.Repeat{}, err
 	}
-	x, err := store.RecordRepeat(o.ctx, o.tx, o.actor.Org, m.Name, name, true)
+	x, err := store.RecordRepeat(o.ctx, o.tx, o.actor.Org, m.Name, name, lock)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, store.Repeat{}, &StatusError{Status: 404, Code: "repeat_not_found", Msg: name + " tidak diulang otomatis."}
 	}
@@ -456,7 +462,7 @@ func (e *Engine) DeleteRepeat(ctx context.Context, a Actor, model, name string) 
 func (e *Engine) RepeatRuns(ctx context.Context, a Actor, model, name string) ([]store.RepeatRun, error) {
 	var out []store.RepeatRun
 	err := e.run(ctx, a, func(o *op) error {
-		_, x, err := o.repeatForEdit(model, name)
+		_, x, err := o.recordRepeatOf(model, name, false)
 		if err != nil {
 			return err
 		}

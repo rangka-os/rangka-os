@@ -142,6 +142,8 @@
     if (saved && features.attachments !== false) out.push({ id: "attachments", title: T("Lampiran") });
     if (saved && features.comments !== false) out.push({ id: "comments", title: T("Komentar") });
     if (saved && features.tasks === true) out.push({ id: "tasks", title: T("Tugas") }); // contract 0113 §8
+    if (saved && features.repeats === true && model.is_submittable) out.push({ id: "repeat", title: T("Pengulangan") }); // contract 0144 §10
+    if (saved && features.reminders === true) out.push({ id: "reminders", title: T("Pengingat") }); // contract 0145 §10
     if (saved && features.approvals) out.push({ id: "approvals", title: T("Persetujuan") });
     if (saved && features.links) out.push({ id: "links", title: T("Terkait") });
     if (saved && (model.prints || []).length && !(model.can && model.can.print === false)) out.push({ id: "print", title: model.prints.every(function (f) { return f.output === "xml"; }) ? T("Unduh") : T("Cetak") });
@@ -461,6 +463,10 @@
     var cds = useState(false), confirmDel = cds[0], setConfirmDel = cds[1];
     // Ganti nama (contract 0124 §7): {value, merge, error} while the dialog is open
     var rns = useState(null), rdlg = rns[0], setRdlg = rns[1];
+    // Ulangi / Ingatkan saya (contracts 0144, 0145): the open dialog ("repeat" | "remind"), and a counter its save bumps so
+    // the panel section reads again
+    var sds = useState(null), schedDlg = sds[0], setSchedDlg = sds[1];
+    var srs = useState(0), schedRev = srs[0], setSchedRev = srs[1];
     var aps = useState(null), approval = aps[0], setApproval = aps[1];
     var pps = useState(null), pend = pps[0], setPend = pps[1]; // pending requests the banner found (null: not asked yet)
     var ars = useState(0), apRev = ars[0], setApRev = ars[1]; // bumped by every server answer: the banner asks again
@@ -1254,6 +1260,14 @@
     if (renameOffered(mm, can, isNew, ctx.readOnly) && ctx.api.rename && !(sub && own && !bannerOn)) {
       more.push({ label: T("Ganti nama"), icon: "edit", disabled: dirty || !!busy, onSelect: function () { if (!busyRef.current) setRdlg({ value: rec.name, merge: false, error: "" }); } });
     }
+    // Ulangi (contract 0144 §10): a saved submittable record that is not cancelled; Ingatkan saya (contract 0145 §10): any
+    // saved record. Not while previewing or offline.
+    if (!ctx.readOnly && !isNew && !single && ctx.features && ctx.features.repeats && RA.RepeatDialog && sub && docstatus !== 2 && allowed("create")) {
+      more.push({ label: T("Ulangi…"), icon: "repeat", onSelect: function () { setSchedDlg("repeat"); } });
+    }
+    if (!ctx.readOnly && !isNew && !single && ctx.features && ctx.features.reminders && RA.ReminderDialog) {
+      more.push({ label: T("Ingatkan saya…"), icon: "bell", onSelect: function () { setSchedDlg("remind"); } });
+    }
     // Catat permintaan data pribadi (contract 0128 §9): the owner, on a record of a model with personal fields
     if (!ctx.readOnly && !isNew && ctx.features && ctx.features.dataRequests && RA.dataRequestSubject && RA.dataRequestSubject(ctx.meta, m)) {
       more.push({ label: T("Catat permintaan data pribadi"), icon: "shield", onSelect: function () { ctx.navigate("#/permintaan-data/baru/" + enc(m) + "/" + enc(rec.name)); } });
@@ -1300,6 +1314,8 @@
     feats.links = !linksOff && !isNew && !!ctx.api.links && !ctx.readOnly;
     if (!RA.Comments) feats.comments = false;
     if (!RA.Assignments) feats.tasks = false;
+    if (!RA.RepeatSection || ctx.readOnly) feats.repeats = false;
+    if (!RA.ReminderSection || ctx.readOnly) feats.reminders = false;
     var prints = RA.DocTools && API ? API.printFormats(ctx.meta, m) : [];
     // a settings record not saved yet has no files, comments or print-outs: the panel sees it as unsaved (contract 0112 §5)
     var panel = docPanelSections(single && unsaved ? Object.assign({}, rec, { name: "" }) : rec, feats, Object.assign({}, mm, { prints: prints })).map(function (s) {
@@ -1310,6 +1326,8 @@
         : s.id === "links" ? h(RelatedLinks, { key: "lk:" + rec.name + ":" + apRev, ctx: ctx, model: m, name: rec.name, onNone: function () { setLinksOff(true); } })
         : s.id === "comments" ? h(RA.Comments, { key: "cm:" + rec.name, model: m, name: rec.name })
         : s.id === "tasks" ? h(RA.Assignments, { key: "tk:" + rec.name, model: m, name: rec.name })
+        : s.id === "repeat" ? h(RA.RepeatSection, { key: "rp:" + rec.name + ":" + schedRev, model: m, name: rec.name, onOpen: function () { setSchedDlg("repeat"); } })
+        : s.id === "reminders" ? h(RA.ReminderSection, { key: "rm:" + rec.name + ":" + schedRev, model: m, name: rec.name, onOpen: function () { setSchedDlg("remind"); } })
         : s.id === "approvals" ? h(RA.ApprovalBanner, { model: m, name: rec.name, rev: apRev, verbs: verbs, editable: !ro, panel: true, onPending: setPend, onDecided: afterDecision })
         : h("div", { className: "ap-docprint" }, h(RA.DocTools, { model: m, name: rec.name, record: rec }));
       return { id: s.id, title: s.title, content: content };
@@ -1439,6 +1457,10 @@
         h("p", { className: "ap-muted" }, T("Persetujuanmu dicatat di riwayat dokumen."))) : null,
       tdlg ? transitionDialogEl() : null,
       rdlg ? renameDialogEl() : null,
+      schedDlg === "repeat" && RA.RepeatDialog ? h(RA.RepeatDialog, { model: m, name: rec.name, record: rec, onClose: function () { setSchedDlg(null); },
+        onSaved: function () { setSchedRev(function (x) { return x + 1; }); } }) : null,
+      schedDlg === "remind" && RA.ReminderDialog ? h(RA.ReminderDialog, { model: m, name: rec.name, onClose: function () { setSchedDlg(null); },
+        onSaved: function () { setSchedRev(function (x) { return x + 1; }); } }) : null,
       confirmCancel ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Batalkan " + rec.name + "?", confirmLabel: T("Ya, batalkan"), cancelLabel: T("Kembali"),
         onClose: function () { setConfirmCancel(false); }, onConfirm: cancelDoc },
         T("Dokumen yang dibatalkan tetap tersimpan tapi tidak berlaku lagi. Untuk mengoreksi isinya, buat amandemen setelah ini.")) : null,

@@ -85,6 +85,7 @@
     "comments.js",
     "assignments.js",
     "kiriman.js",
+    "terjadwal.js",
     "bulkedit.js",
     "import.js",
     "../canvas/canvas.js",

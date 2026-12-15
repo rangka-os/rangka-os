@@ -71,6 +71,7 @@
     if (parts[0] === "sampah" && parts.length === 1) return { kind: "trash" }; // contract 0104 §10
     if (parts[0] === "tugas" && parts.length === 1) return { kind: "tasks" }; // Tugas saya (contract 0113 §8)
     if (parts[0] === "kiriman" && parts.length === 1) return { kind: "schedules" }; // Kiriman terjadwal (contract 0121 §9)
+    if (parts[0] === "terjadwal" && parts.length === 1) return { kind: "scheduled" }; // Terjadwal: reminders and repeats (contracts 0144, 0145)
     if (parts[0] === "ubah-massal" && parts.length === 2) return { kind: "bulkEdit", id: parts[1] }; // a bulk edit's result (contract 0119 §6)
     if (parts[0] === "sampah" && parts.length === 3) return { kind: "trash", model: parts[1], uid: parts[2] };
     // Permintaan data pribadi (contract 0128 §9): the register, a new request (for a record), one request
@@ -362,6 +363,7 @@
     }
     if (Object.keys(meta.reports || {}).length) more.push({ id: "laporan", label: T("Laporan"), icon: "chart" }); // contract 0120 §10
     if (features.schedules) more.push({ id: "kiriman", label: T("Kiriman terjadwal"), icon: "send" }); // contract 0121 §9
+    if (features.reminders) more.push({ id: "terjadwal", label: T("Terjadwal"), icon: "bell" }); // contracts 0144, 0145 §10
     if (features.trash) more.push({ id: "sampah", label: T("Sampah"), icon: "delete" }); // contract 0104 §10
     if (features.dataRequests) more.push({ id: "permintaan-data", label: T("Permintaan data pribadi"), icon: "shield", // contract 0128 §9
       count: features.dataRequestCount > 0 ? features.dataRequestCount : undefined });
@@ -571,6 +573,7 @@
       case "dataRequests": return "permintaan-data";
       case "tasks": return "tugas";
       case "schedules": return "kiriman";
+      case "scheduled": return "terjadwal";
       case "reports": return "laporan";
       case "catalogue": return "pengaturan/katalog";
       case "team": return "pengaturan/tim";
@@ -925,7 +928,7 @@
   }
 
   /* ---------------------------------------------------------------- views */
-  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", language: "LanguagePage", audit: "AuditPage", outletDevices: "OutletDevicesPage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage", dataRequests: "DataRequestsPage", tasks: "TasksPage", schedules: "SchedulesPage", bulkEdit: "BulkEditPage", reports: "ReportsPage" };
+  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", language: "LanguagePage", audit: "AuditPage", outletDevices: "OutletDevicesPage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage", dataRequests: "DataRequestsPage", tasks: "TasksPage", schedules: "SchedulesPage", scheduled: "ScheduledPage", bulkEdit: "BulkEditPage", reports: "ReportsPage" };
 
   function Placeholder(p) {
     return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: p.title, actions: p.home ? h(R.Button, { onClick: function () { RA.navigate(p.home); } }, T("Ke beranda")) : null }, p.children));
@@ -940,6 +943,7 @@
     if (route.kind === "trash") return !!(features && features.trash);
     if (route.kind === "dataRequests") return !!(features && features.dataRequests);
     if (route.kind === "tasks") return !!(features && features.tasks);
+    if (route.kind === "scheduled") return !!(features && features.reminders);
     if (route.kind === "reports") return route.report ? !!(meta.reports || {})[route.report] : Object.keys(meta.reports || {}).length > 0;
     // the catalogue and Tim pages answer "no access" themselves
     return route.kind === "approvals" || route.kind === "schedules" || route.kind === "bulkEdit" || route.kind === "catalogue" || route.kind === "team" || route.kind === "appearance" || route.kind === "publicPages" || route.kind === "noticePrefs" || route.kind === "security" || route.kind === "language" || route.kind === "audit" || route.kind === "outletDevices" || route.kind === "mulai";

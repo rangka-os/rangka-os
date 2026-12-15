@@ -4250,6 +4250,101 @@ def test_record_comments(page, ctx):
     assert not [x for x in rep_inbox["data"] if x["kind"] == "kernel.comment.mentioned"], rep_inbox
 
 
+def test_repeat_and_remind(page, ctx):
+    """Contracts 0144 §10 and 0145 §10 at the person's width (CI 1280, and --width 400 for phones): on a draft sales
+    invoice the owner opens "Ulangi…" in the Pengulangan section, keeps Tiap bulan from the invoice's day, sees the next
+    three copies and saves; the section says it in words. "Ingatkan saya…" in the Pengingat section proposes Besok pagi
+    09.00 from the kernel's clock; with a note it is listed there and on Terjadwal (#/terjadwal, from the sidebar), where
+    Batalkan cancels it; Pengulangan lists the repeat. Back on the invoice Jeda turns into Lanjutkan and Hapus removes the
+    repeat. Notes are text, never markup, and nothing scrolls sideways."""
+    h = owner_http(ctx)
+    inv = draft_invoice(ctx)
+    try:
+        open_route(page, ctx, "#/r/sales_invoice/" + inv)
+        wait_form(page)
+        sec = panel_section(page, "Pengulangan")
+        sec.get_by_text("Belum diulang otomatis.").wait_for(timeout=10000)
+        sec.get_by_role("button", name="Ulangi…").click()
+        dlg = page.locator(".rk-dialog.ap-tj-dialog")
+        dlg.wait_for(timeout=5000)
+        dlg.locator(".ap-tj-form").wait_for(timeout=10000)
+        assert dlg.get_by_label("Seberapa sering", exact=True).input_value() == "monthly"
+        start = dlg.get_by_label("Mulai dari", exact=False).input_value()
+        assert re.match(r"^\d{4}-\d{2}-\d{2}$", start), start
+        assert dlg.locator(".ap-tj-preview li").count() == 3, dlg.inner_text()
+        box = dlg.bounding_box()
+        assert box and box["x"] >= 0 and box["x"] + box["width"] <= ctx.args.width + 1, f"the dialog fits the screen: {box}"
+        shot(page, ctx, "ulangi-dialog")
+        dlg.locator(".rk-dialog-foot").get_by_role("button", name="Simpan", exact=True).click()
+        dlg.wait_for(state="detached", timeout=10000)
+        sec.locator(".ap-tj-words", has_text="Tiap bulan, mulai").wait_for(timeout=10000)
+        st, got = h.call("GET", "/api/v1/r/sales_invoice/" + inv + "/repeat")
+        assert st == 200 and got["data"]["frequency"] == "monthly" and got["data"]["start_on"] == start and got["data"]["submit"] is False, got
+
+        rem = panel_section(page, "Pengingat")
+        rem.get_by_text("Belum ada pengingat untukmu di sini.").wait_for(timeout=10000)
+        rem.get_by_role("button", name="Ingatkan saya…").click()
+        dlg = page.locator(".rk-dialog.ap-tj-dialog")
+        dlg.locator(".ap-tj-form").wait_for(timeout=10000)
+        assert dlg.get_by_label("Besok pagi, 09.00", exact=True).is_checked()
+        assert dlg.get_by_label(re.compile(r"^Jam\s*\*?$")).input_value() == "09:00"
+        dlg.get_by_label("Catatan (boleh kosong)", exact=True).fill("Tagih <b>pelanggan</b>")
+        shot(page, ctx, "ingatkan-dialog")
+        dlg.locator(".rk-dialog-foot").get_by_role("button", name="Simpan", exact=True).click()
+        dlg.wait_for(state="detached", timeout=10000)
+        item = rem.locator(".ap-tj-item")
+        item.wait_for(timeout=10000)
+        assert item.locator(".ap-tj-note").inner_text() == "Tagih <b>pelanggan</b>", "the note is text, never markup"
+        assert "09.00" in item.inner_text(), item.inner_text()
+        _, mine = h.call("GET", "/api/v1/reminders")
+        r = next(x for x in mine["data"] if x["record"] == inv)
+        assert r["local"].endswith("T09:00") and r["state"] == "pending", r
+        if ctx.args.width < 600:
+            for b in main_area(page).locator(".ap-tj-section .rk-btn").all():
+                bb = b.bounding_box()
+                assert bb and bb["height"] >= 40, f"button height {bb}"
+        assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1"), "no sideways scroll"
+        shot(page, ctx, "ulangi-panel")
+
+        # Terjadwal from the sidebar (the drawer on a phone)
+        open_nav(page)
+        unfold_side_until(page, page.locator(".rk-side").get_by_role("link", name="Terjadwal", exact=True))
+        page.locator(".rk-side").get_by_role("link", name="Terjadwal", exact=True).click()
+        page.wait_for_function("() => location.hash === '#/terjadwal'", timeout=5000)
+        row = main_area(page).locator(".ap-tj-item", has=page.locator('a[href="#/r/sales_invoice/' + inv + '"]'))
+        row.wait_for(timeout=10000)
+        assert "Tagih <b>pelanggan</b>" in row.inner_text(), row.inner_text()
+        assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1"), "no sideways scroll"
+        shot(page, ctx, "terjadwal-pengingat")
+        row.get_by_role("button", name=re.compile("^Batalkan pengingat")).click()
+        main_area(page).locator(".ap-tj-done .ap-tj-item", has=page.locator('a[href="#/r/sales_invoice/' + inv + '"]')).wait_for(timeout=10000)
+        _, mine = h.call("GET", "/api/v1/reminders?state=done")
+        assert any(x["id"] == r["id"] and x["state"] == "cancelled" for x in mine["data"]), mine
+        main_area(page).get_by_role("tab", name="Pengulangan").click()
+        rp = main_area(page).locator(".ap-tj-item", has=page.locator('a[href="#/r/sales_invoice/' + inv + '"]'))
+        rp.wait_for(timeout=10000)
+        assert "Tiap bulan" in rp.inner_text() and "Aktif" in rp.inner_text(), rp.inner_text()
+        shot(page, ctx, "terjadwal-pengulangan")
+
+        # back on the invoice: pause, then delete the repeat
+        page.evaluate("(h) => { location.hash = h; }", "#/r/sales_invoice/" + inv)
+        wait_form(page)
+        sec = panel_section(page, "Pengulangan")
+        sec.get_by_role("button", name="Jeda", exact=True).click()
+        sec.get_by_role("button", name="Lanjutkan", exact=True).wait_for(timeout=10000)
+        assert "dijeda" in sec.inner_text(), sec.inner_text()
+        sec.get_by_role("button", name="Hapus", exact=True).click()
+        page.locator(".rk-dialog-confirm").get_by_role("button", name="Ya, hapus", exact=True).click()
+        sec.get_by_text("Belum diulang otomatis.").wait_for(timeout=10000)
+        st, got = h.call("GET", "/api/v1/r/sales_invoice/" + inv + "/repeat")
+        assert st == 200 and got["data"] is None, got
+        # the ⋯ menu offers both acts too
+        assert more_item(page, "Ulangi…").count() == 1 and more_item(page, "Ingatkan saya…", wait=False).count() == 1
+    finally:
+        h.call("DELETE", "/api/v1/r/sales_invoice/" + inv + "/repeat")
+        h.call("DELETE", "/api/v1/r/sales_invoice/" + inv)
+
+
 def test_assign_and_tugas_saya(page, ctx):
     """Contract 0113 at the person's width (CI 1280, and --width 400 for phones): on DEAL-00011 the owner opens Tugas,
     picks the manager from the people who may read the deal (the sales rep is left out), sets a due date and a note and

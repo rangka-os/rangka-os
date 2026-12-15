@@ -34,8 +34,9 @@ const (
 )
 
 // ViewTypes are the list view types a view may open (web/app/list.js VIEWS): calendar and gantt from contract 0118, a
-// gantt view keeping its lane field in group_by; tree (contract 0112 §7) only on a tree model; pivot (contract 0120 §4).
-var ViewTypes = []string{"list", "tree", "kanban", "calendar", "gantt", "group", "report", "pivot"}
+// gantt view keeping its lane field in group_by; gallery (contract 0146); tree (contract 0112 §7) only on a tree model;
+// pivot (contract 0120 §4).
+var ViewTypes = []string{"list", "tree", "kanban", "calendar", "gantt", "gallery", "group", "report", "pivot"}
 
 // viewManagerRoles may share views and set role defaults (§5): the roles that already run the team and devices.
 var viewManagerRoles = []string{"owner", "head_office"}

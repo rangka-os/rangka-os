@@ -151,7 +151,7 @@ func TestGanttTasksMoveAndSavedViews(t *testing.T) {
 	if r := owner.do("POST", "/api/v1/views/tugas_proyek", map[string]any{"name": "Per kemajuan", "view_type": "gantt", "group_by": "kemajuan"}); r.Status != 422 {
 		t.Fatalf("a percent lane: %d %s", r.Status, r.Body)
 	}
-	if r := owner.do("POST", "/api/v1/views/tugas_proyek", map[string]any{"name": "Galeri", "view_type": "gallery"}); r.Status != 422 ||
+	if r := owner.do("POST", "/api/v1/views/tugas_proyek", map[string]any{"name": "Mosaik", "view_type": "mosaic"}); r.Status != 422 ||
 		!strings.Contains(string(r.Body), "calendar, gantt") {
 		t.Fatalf("an unknown view type: %d %s", r.Status, r.Body)
 	}

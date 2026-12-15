@@ -8,7 +8,7 @@ an OIDC access token with the `rangka.mcp` scope. Claude, Omilo, Rangka AI or an
 | --- | --- | --- |
 | `rangka_meta` | — | The same as `GET /api/v1/meta` |
 | `rangka_get_file` | `path` | `{path, kind, layer, text, parsed}` |
-| `rangka_query` | `model`, `filter?`, `sort?`, `limit?` (1–500), `view?`, `descendants_of?`, `ancestors_of?` | Records; `view` applies a saved view as `GET /api/v1/r/{model}?view=` does (contract 0102), and the answer names it; on a tree model `descendants_of` / `ancestors_of` keep a subtree or a record's ancestors (contract 0112) |
+| `rangka_query` | `model`, `filter?`, `sort?`, `limit?` (1–500), `view?`, `descendants_of?`, `ancestors_of?`, `tag?` | Records; `tag` keeps the records carrying that tag (contract 0151); `view` applies a saved view as `GET /api/v1/r/{model}?view=` does (contract 0102), and the answer names it; on a tree model `descendants_of` / `ancestors_of` keep a subtree or a record's ancestors (contract 0112) |
 | `rangka_message_preview` | `name`, `record?`, `subject?`, `body?`, `language?` | A message file rendered with a sample record, as `POST /api/v1/messages/{name}/preview` (contract 0116): `subject` and `body` try other words without saving them; `language` (`id`, `en`) renders a reader's words (contract 0125). Read only |
 | `rangka_views` | `model` | The saved views of the model the caller sees, and their default, as `GET /api/v1/views/{model}` (contract 0102) |
 | `rangka_schedules` | none | The delivery schedules the caller sees, as `GET /api/v1/schedules` (contract 0121); read only, a person creates schedules in the app |
@@ -17,7 +17,7 @@ an OIDC access token with the `rangka.mcp` scope. Claude, Omilo, Rangka AI or an
 | `rangka_links` | `model`, `name` | What links to a record, per linking model and field, as `GET /api/v1/r/{model}/{name}/links` (contract 0106): counts of records the caller can see, each field's `on_delete` and a filter for `rangka_query` |
 | `rangka_trash` | `model?`, `q?`, `uid?`, `limit?` (1–100), `before?` | Deleted records in Sampah, newest first, as `GET /api/v1/trash`; with `model` and `uid` one entry with its record and file names, as `GET /api/v1/trash/{model}/{uid}` (contract 0104). Only entries the caller could have read; hidden fields left out. Restore and purge are not tools |
 | `rangka_dashboard` | `name`, `period?`, `from?`, `to?`, `outlet?` | Computed widgets, each with `drill` (contract 0122) |
-| `rangka_pivot` | `model`, `rows?`, `cols?`, `values?`, `filter?`, `view?` | A pivot of the model's records as `GET /api/v1/pivot/{model}` (contract 0120): row and column keys, cells and totals; a saved pivot view gives its axes when none is sent |
+| `rangka_pivot` | `model`, `rows?`, `cols?`, `values?`, `filter?`, `view?`, `tag?` | A pivot of the model's records as `GET /api/v1/pivot/{model}` (contract 0120): row and column keys, cells and totals; a saved pivot view gives its axes when none is sent |
 | `rangka_report` | `name?`, `params?` | Without `name` the reports the caller may open (`GET /api/v1/reports`); with it the report run as `GET /api/v1/reports/{name}`, `params` as text (contract 0120) |
 | `rangka_system_status` | — | The same as `GET /api/v1/system/status` |
 | `rangka_changeset_propose` | `title`, `reason?`, `ops` (`create`, `replace`, `patch`, `delete` on a change-set path) | The change set, `status: proposed`, with risk and layers |
@@ -41,6 +41,9 @@ an OIDC access token with the `rangka.mcp` scope. Claude, Omilo, Rangka AI or an
 | `rangka_repeats` | none | The auto-repeats you may list (contract 0144), as `GET /api/v1/repeats`; read only, a person sets a repeat up in the app (Ulangi) |
 | `rangka_reminders` | `state?` (`pending`, `done`) | Your own reminders (contract 0145), as `GET /reminders`, with the kernel's `now` and your time zone |
 | `rangka_remind` | `model`, `name`, `at`, `note?`, `whatsapp?` | Sets a reminder for yourself on a record you may read, as `POST …/reminders`; `at` is a wall time in your zone or RFC 3339. It can only remind the person the assistant acts for |
+| `rangka_shared` | — | The records shared with the caller (contract 0151), newest 50, as `GET /shared`. Read such a record with `rangka_get_record`; a share never opens the records it links to and is never in `rangka_query` or `rangka_pivot` |
+| `rangka_follow` | `model`, `name`, `follow` | Follows or stops following a record the caller may read, as `PUT` / `DELETE …/follow` |
+| `rangka_tags_set` | `model`, `name`, `tags` | Replaces the record's tags, as `PUT …/tags`; needs write on the record |
 | `rangka_approve` | `id`, `decision` (`approve` or `reject`), `reason?` (needed to reject) | Decides a document approval. A person's browser session only: agent and API-token callers get `human_required` |
 
 Results come as `content: [{type: "text", text: <json>}]` plus `structuredContent`; errors set `isError: true` with
@@ -56,7 +59,7 @@ Tools follow the caller's model permissions, like REST.
 
 There is deliberately **no tool to approve or apply a change set**: a person does that in the Console or the app.
 `rangka_approve` is for document approvals only (contract 0007). The embedded assistant Zafdoz gets a narrower set:
-the read tools, the change-set tools up to preview, `rangka_approvals_list`, `rangka_notices`, `rangka_comments`, `rangka_comment_add`, `rangka_tasks`, `rangka_assign`, `rangka_task_done`, `rangka_message_preview`, the catalogue and the skills; any other
+the read tools, the change-set tools up to preview, `rangka_approvals_list`, `rangka_notices`, `rangka_comments`, `rangka_comment_add`, `rangka_tasks`, `rangka_assign`, `rangka_task_done`, `rangka_shared`, `rangka_follow`, `rangka_message_preview`, the catalogue and the skills; any other
 tool is refused with `ai_forbidden`.
 
 A browser session that views the app as a member

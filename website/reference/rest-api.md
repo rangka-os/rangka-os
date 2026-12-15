@@ -31,8 +31,8 @@ curl -s -H "Authorization: Bearer rk_…" https://<kernel>/api/v1/openapi.json -
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/meta` | Apps, models (with `app`, merged overlays and `can`), dashboards, flows, roles, `screens` and `work` (the work screens the caller may open, in order, `home` marking theirs; contract 0030), connectors, theme tokens (light + dark), layout, `site` (config, features, redacted system), `installed`, `user`, `today`. A model the caller may read carries `scripts`: what its form runs (form events and `runs: [form, server]` checks: `{name, label, on, runs, fields, button, code, version, limits: {cpu_ms, memory_mb, calls, rows}}`, without scripts the owner switched off), and `scripts_env` is what `rk.user`, `rk.org` and `rk.tz` answer in the form (contract 0108) |
-| GET | `/r/{model}` | `?filter=<CEL>&sort=-field&limit=50&offset=0&q=text&view=<id>&assigned_to=me` → `{data, total}`; `view` applies a [saved view](#saved-views); `assigned_to=me` keeps the records with an open [assignment](#assignments-and-tugas-saya) of yours (any other value is 400). On a [tree model](#trees-and-settings), `descendants_of=<name>` or `ancestors_of=<name>` keeps the records below or above one record (both combine with `assigned_to=me`). A single (settings) model answers its one record instead of a list. A `multilink` filters with `tags.has('kopi')` or `tags.has_any(['kopi', 'promo'])` and is written as a list of names (contract 0115) |
-| GET | `/aggregate/{model}` | `?filter=<CEL>&q=text&view=<id>&assigned_to=me&group=<field>&fn=count,sum:<field>&rollup=1` → `{count, values, groups, other?}` over the same rows as the list, no paging ([below](#list-aggregates)); `rollup=1` rolls the groups up a tree |
+| GET | `/r/{model}` | `?filter=<CEL>&sort=-field&limit=50&offset=0&q=text&view=<id>&assigned_to=me` → `{data, total}`; `view` applies a [saved view](#saved-views); `assigned_to=me` keeps the records with an open [assignment](#assignments-and-tugas-saya) of yours (any other value is 400). On a [tree model](#trees-and-settings), `descendants_of=<name>` or `ancestors_of=<name>` keeps the records below or above one record (both combine with `assigned_to=me`). `tag=<label>` keeps the records carrying that [tag](#follow-tags-and-share) (`tag=a,b`: both), and `tags=1` adds `tags: {name: [label]}` for the page's rows. A single (settings) model answers its one record instead of a list. A `multilink` filters with `tags.has('kopi')` or `tags.has_any(['kopi', 'promo'])` and is written as a list of names (contract 0115) |
+| GET | `/aggregate/{model}` | `?filter=<CEL>&q=text&view=<id>&assigned_to=me&tag=<label>&group=<field>&fn=count,sum:<field>&rollup=1` → `{count, values, groups, other?}` over the same rows as the list, no paging ([below](#list-aggregates)); `rollup=1` rolls the groups up a tree |
 | POST | `/r/{model}` | Create → 201. Defaults and computed fields applied, save rules run |
 | PUT | `/r/{model}` | A single (settings) model's record: created on the first save (201), updated after (200) ([below](#trees-and-settings)) |
 | GET · PATCH · DELETE | `/r/{model}/{name}` | PATCH merges. Submitted documents return 409 |
@@ -44,7 +44,7 @@ curl -s -H "Authorization: Bearer rk_…" https://<kernel>/api/v1/openapi.json -
 | GET | `/r/{model}/{name}/versions` | The record's [change history](#record-history), newest first: `?limit=` (1–100, default 50) and `?before=<next>` → `{data, next}` |
 | GET | `/dashboards/{name}?period=30` | Every widget computed; `X-Cache: hit\|miss` when cached. With `from`, `to` (inclusive dates, both) and `outlet` when the dashboard lists `filters` (contract 0122): the answer adds `from`, `to`, `outlet`, `outlet_label`, and per widget `drill` (the list filter of what it counted), `ignores`, a chart's `series` and per point `drill` and `parts`; a filter it does not list is 400 |
 | POST | `/compute/{model}` | The record as the model would save it (defaults, computes, child totals), without saving or numbering ([contract 0034](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0034-counter-compute-and-summary.md)) |
-| GET | `/export/r/{model}` | `?filter=&q=&sort=&view=&assigned_to=me&columns=a,b&sep=semicolon`: the list as CSV (UTF-8 with BOM, plain numbers, select labels, Ya/Tidak); `format=xlsx` a workbook; `format=html` or `pdf` the list printed on A4 with the letterhead, the filters worded, the header row on every page and a totals line (at most 10,000 printed rows; 501 `pdf_unavailable` without Chromium, [contract 0148](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0148-print-formats-for-lists-and-reports.md)). Needs the model's `export` permission on top of read ([contract 0024](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0024-list-and-dashboard-export.md)) |
+| GET | `/export/r/{model}` | `?filter=&q=&sort=&view=&assigned_to=me&tag=&columns=a,b&sep=semicolon`: the list as CSV (UTF-8 with BOM, plain numbers, select labels, Ya/Tidak); `format=xlsx` a workbook; `format=html` or `pdf` the list printed on A4 with the letterhead, the filters worded, the header row on every page and a totals line (at most 10,000 printed rows; 501 `pdf_unavailable` without Chromium, [contract 0148](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0148-print-formats-for-lists-and-reports.md)). Needs the model's `export` permission on top of read ([contract 0024](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0024-list-and-dashboard-export.md)) |
 | GET | `/export/dashboards/{name}` | `?period=`: every widget the caller may export, one CSV block per widget |
 | GET | `/pivot/{model}` | `?rows=a,b:month&cols=c&values=count,sum:<field>&filter=&q=&view=` → a [pivot](#pivots-and-reports) of the rows the list matches |
 | GET | `/reports` · `/reports/{name}` | The [reports](#pivots-and-reports) the caller may open; one run, `?p.<param>=<value>` for a query report |
@@ -331,6 +331,33 @@ state: pending|sent|skipped|cancelled, reason, created_at, sent_at}`. A reminder
 and fires when the pause ends. A submit moves a record's repeat and reminders to its number, a rename or merge moves
 them, a delete removes them; a member who leaves has their repeats turned off and their reminders deleted.
 
+A model's [assignment rules](/concepts/models#assignment-rules) (`assign:`, contract 0150) write the same assignments
+inside the write that makes a record match: `assigned_by` is `{id: "rule:<name>", name: "Aturan <label>", kind: "rule"}`,
+the assignee may mark it done and only the owner cancels or changes it.
+
+## Follow, tags and share
+
+Follow a record, label records freely, and share one record with one member (contract 0151). Session or token of a
+person; a `members:write` token gets 403 `scope_limited`.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET, PUT, DELETE | `/r/{model}/{name}/follow` | `{following, followers}`. Needs read on the record; at most 20 followers (422 `too_many_followers`). A follower is told when someone else changes the record (`kernel.follow.changed`) or comments on it (`kernel.follow.commented`, not when the comment mentions them); the notices name who and which record, never a field or value |
+| GET | `/r/{model}/{name}/tags` | `{data: ["vip"], can_edit}` |
+| PUT | `/r/{model}/{name}/tags` | `{tags: [label]}` → `{data, can_edit}`: the whole list, stored trimmed and lowercased. Needs write on the record. 422 `bad_tag` (1 to 32 letters, digits, spaces, `-`, `_`), `too_many_tags` (over 10), `too_many_org_tags` (over 1,000 in the organisation) |
+| GET | `/tags` | `?model=&q=` → `{data: [label]}`: the organisation's tags on models you may read, most used first, at most 50 |
+| GET | `/r/{model}/{name}/shares` | `{data: [share], can_share, mine, mine_id}`: the live shares for who may share (read and write by role, or the owner), else `[]`; `mine` is your own share's access |
+| POST | `/r/{model}/{name}/shares` | `{user, access: read\|write}` → 201 the share, 200 when that person's access changed. 403 `not_allowed`; 422 `share_refused` (not a member, or yourself), `too_many_shares` (over 50) |
+| DELETE | `/r/{model}/{name}/shares/{id}` | Revokes it (the person who shared it, the owner, who may write the record by role, or the person it is shared with); the row stays with `revoked_at`. 409 `revoked` |
+| GET | `/r/{model}/{name}/shares/candidates` | `?q=` → `{data: [{id, name}]}`: up to 20 members, for who may share |
+| GET | `/shared` | `?limit=50&offset=0` → `{data: [share], next}`: what is shared with you, newest first |
+
+A share is `{id, model, record, title, user: {id, name}, access, shared_by: {id, name}, created_at, revoked_at,
+can_revoke}`. It opens **exactly that record**: `GET /r/{model}/{name}` (its own child rows included), its comments,
+assignments, follow and tags, and for `write` the record's `PATCH` and its tags. Lists, search, aggregates, pivots,
+exports, dashboards, links (Terkait), history, timeline, attachments, prints, verbs and every linked record keep your
+role's grants. Revoking works on the next request; a member who leaves loses their shares and follows.
+
 ## Bulk edit
 
 Set one field to one value on up to 1,000 records as a queued job (contract 0119). Inline editing in a list is the
@@ -384,7 +411,7 @@ can read its record and who work at its outlet. Session or token of the person; 
 | GET | `/notices/prefs` | `{mail: {available, managed_by: kernel\|host}, kinds: [{kind, label, severity, mail}]}`: whether a kind also goes to the person's email |
 | PUT | `/notices/prefs` | `{kinds: {<kind>: true\|false}}` (`*` for every kind) → the prefs. 409 `managed_by_host` when a host runs the kernel (it keeps the choices) |
 
-`kind` is `kernel.approval.requested`, `kernel.approval.decided`, `kernel.comment.mentioned`, `kernel.assignment.assigned`, `kernel.assignment.overdue`, `kernel.bulk_edit.finished`, `app.<module>.<notice or flow>` or `site.<flow>`;
+`kind` is `kernel.approval.requested`, `kernel.approval.decided`, `kernel.comment.mentioned`, `kernel.assignment.assigned`, `kernel.assignment.overdue`, `kernel.follow.changed`, `kernel.follow.commented`, `kernel.share.granted`, `kernel.bulk_edit.finished`, `app.<module>.<notice or flow>` or `site.<flow>`;
 `severity` is `info`, `warn` or `high`; `link` is a path of the web app (`/app/#/approvals`). SSE sends `event: notice`
 with the item to its recipient only. Notices are kept 90 days.
 

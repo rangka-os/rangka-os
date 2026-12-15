@@ -109,11 +109,12 @@ A live share lets the person, on **that** `model` and `name` only:
 
 | Through a read share | Through a write share, also |
 | --- | --- |
-| `GET /r/{model}/{name}` (the record and its own child rows), MCP `rangka_get_record`, its realtime events | `PATCH /r/{model}/{name}` (a draft, or a record that is not submittable) |
-| Read and write its comments (0103), list its assignments (0113), follow it, read its tags | Set its tags |
+| `GET /r/{model}/{name}` (the record and its own child rows), MCP `rangka_get_record` | `PATCH /r/{model}/{name}` (a draft, or a record that is not submittable) |
+| Its comments and assignments as any reader of the record has them (0103 §2, 0113 §2), follow it, read its tags, receive notices about it | Set its tags |
 
 Everything else keeps the role's grants and is **not** widened by a share:
 
+- **No event stream.** Realtime record events keep the role's model-level read check (a share adds no events).
 - **Nothing linked.** A link field shows the linked record's name as stored; opening it, its peek, its title lookup and
   the link picker read the linked record with the person's own grants. The child rows of any other record, the records
   that link to the shared one (Terkait, `rangka_links`) and the shared record's history, timeline, attachments and
@@ -146,7 +147,7 @@ Session or token of a person (`/api/v1`); a token for the member API or the host
 | GET | `/r/{model}/{name}/tags` | `{data: ["vip"], can_edit}` |
 | PUT | `/r/{model}/{name}/tags` | `{"tags": [...]}` → `{data, can_edit}` |
 | GET | `/tags` | `?model=&q=` → `{data: ["vip", ...]}` |
-| GET | `/r/{model}/{name}/shares` | `{data: [share], can_share, mine}`: `data` only for who may share (else `[]`); `mine` is the caller's own live share's access or null |
+| GET | `/r/{model}/{name}/shares` | `{data: [share], can_share, mine, mine_id}`: `data` only for who may share (else `[]`); `mine` is the caller's own live share's access or null, `mine_id` its id |
 | POST | `/r/{model}/{name}/shares` | `{user, access}` → 201 or 200 the share |
 | DELETE | `/r/{model}/{name}/shares/{id}` | the revoked share |
 | GET | `/r/{model}/{name}/shares/candidates` | `?q=` → `{data: [{id, name}]}`: up to 20 members other than the caller |
@@ -191,6 +192,11 @@ embedded assistant.
 8. **"Enforced in RLS"** is the organisation boundary the database enforces on the three tables; the per-person rule is
    the engine's, as row scope is (0010 §5).
 9. **Revoked shares are kept** (with who revoked them): "recorded and revocable".
+10. **A share holder is a reader of that one record** for its conversation: comments, assignments, mentions and notices
+    treat them as anyone who may read it (0103 §2, 0113 §2), so the person a record is shared with can be mentioned,
+    assigned and told about it, and nothing else.
+11. **Follow and tags have no MCP grant of access**: `rangka_follow` and `rangka_tags_set` go through the same checks as
+    REST; granting access stays a person's act in the app.
 
 ## Not in this contract
 

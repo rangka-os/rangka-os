@@ -92,8 +92,9 @@ create table rk_assign_turns (
 - Picking takes the rule's row **for update** (inserted first when missing, `on conflict do nothing`), so two records
   created at the same moment by two requests pick one after the other: the second waits for the first transaction and
   sees its pick. A rolled-back write gives its turn back with it.
-- `round_robin` takes the first eligible candidate after `last_user` in turn order, wrapping around; a `last_user` who
-  is no longer a candidate restarts from the first candidate after their place in user id order.
+- `round_robin` takes the first eligible candidate after `last_user` in turn order, wrapping around. When `last_user` is
+  no longer a candidate, a role's turn goes on with the first member whose user id is after theirs, and a `members:`
+  list starts again at its first address.
 - `least_open` counts the eligible candidates' open assignments on the model (any assigner) under the same row lock,
   so concurrent picks see each other's rows.
 - Row-level security per org, like `rk_assignments`. `rename_model` moves the rows; a model purge deletes them.
@@ -159,4 +160,5 @@ Nothing new to learn: a rule's assignment shows in the record's Tugas section an
 - Kernel (DB, `internal/server/assignrules_test.go`): round-robin fairness across three members, sequential and with
   concurrent creates (each gets the same number); `least_open`; outlet scope (a member of another outlet is never
   picked; nothing assigned and audited when nobody may read); edge-triggered on update (no re-assign after done, again
-  after leaving and re-entering the condition); `unassign_if` cancels; workflow transition; the notice and its title.
+  after leaving and re-entering the condition); `unassign_if` cancels; an `if` that fails at run time is audited; the
+  notice, its title and its auto budget slot. Backup (`internal/backup/follow_share_test.go`): archives carry the turns.

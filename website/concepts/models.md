@@ -228,6 +228,30 @@ app, which rules read as `settings.<model>.<field>`. Its menu entry opens straig
 /api/v1/r/<model>` read and save it, and a second record is refused. Before the first save the record reads as its
 defaults. A single model has no `naming`, `is_submittable`, `tree` or `workflow`.
 
+## Assignment rules
+
+`assign:` hands a record to a person as it starts matching, inside the same write (contract 0150). Each rule names a
+`role` (its members in the order they joined) or `members` (addresses in turn order), a `strategy` (`round_robin`, the
+default, or `least_open`: the fewest open assignments on the model), and optionally `if` (the rule assigns when this
+becomes true: on create, or an edit that makes it true), `unassign_if` (cancels the rule's open assignment) and
+`due_days`:
+
+```yaml
+assign:
+  - name: complaint_cs
+    label: {id: Keluhan ke tim CS}
+    if: kind == 'complaint' && status == 'open'
+    role: customer_service
+    unassign_if: status == 'closed'
+    due_days: 2
+```
+
+Only members who may read the record are picked, so a role limited to outlets hands each record to someone of its
+outlet; a record nobody may read stays unassigned and is audited. The turn is kept in the database and taken under a
+row lock, so records created at the same moment never go to the same person out of turn. A company adds rules to an
+app's model in its overlay (`custom/<model>.rk`), after the app's. The assignment is an ordinary one: it shows in the
+record's Tugas section and in Tugas saya, and its notice reads "Aturan Keluhan ke tim CS menugaskanmu di …".
+
 ## System fields
 
 Every record has `name` (its id, from `naming`), `created_by`, `created_at` and `modified_at`, and is stored per

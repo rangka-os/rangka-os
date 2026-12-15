@@ -41,6 +41,7 @@ Most things owners ask for already run in a shipped module. Writing a second one
 | --- | --- | --- |
 | "Tidak boleh disimpan/diajukan kalau ..." (a check on one record) | rule, `level: error` (or `warn` to only remind) | `custom/<model>.rk` `rules:` |
 | "Di atas Rp X harus aku setujui dulu", "batal harus izin manajer" | approval policy on `submit`, `cancel` or an action | `custom/<model>.rk` `approvals:` |
+| "Lead/keluhan baru langsung dibagi ke tim, bergiliran" (or to whoever has the fewest open) | assignment rule `assign:` with `role:` or `members:` | `custom/<model>.rk` `assign:` (contract 0150; §4a) |
 | "Kalau [dokumen] diajukan/dibuat/berubah, lakukan Y" | flow `on: <model>.<event>` | `flows/<name>.rk` |
 | "Kalau [kolom] berubah, kabari Z" (tahap, status, penanggung jawab) | flow `on: <model>.changed` with `fields: [kolom]`; `before.<kolom>` is the old value | `flows/<name>.rk` (contract 0116) |
 | "3 hari sebelum / pada hari / 5 hari setelah [tanggal], kabari Z" | flow `on: <model>.date` with `field:` and `offset_days:` (negative = before); once per record per day | `flows/<name>.rk` (contract 0116) |
@@ -166,6 +167,29 @@ approvals:
   needs a person in the app (`403 human_required` for tokens).
 - Approvers are roles, not names. Who holds a role is set in the Console by the owner; Zafdoz cannot change roles
   (`ai_forbidden_path`).
+
+## 4a. Handing records out: assignment rules
+
+```yaml
+# custom/complaint.rk
+model: complaint
+assign:
+  - name: x_keluhan_cs
+    label: {id: Keluhan ke tim CS}
+    if: "status == 'open'"            # assigns when this starts holding (on create, or an edit that makes it true)
+    role: customer_service            # or members: [budi@toko.id, sari@toko.id] in turn order
+    strategy: round_robin             # or least_open
+    unassign_if: "status == 'closed'" # cancels the rule's open task
+    due_days: 1
+```
+
+- A rule writes an ordinary assignment (Tugas saya, the assignee's notice, done by the assignee). Prefer it to a flow
+  that picks people: the turn is kept race-safe by the kernel, and only people who may **read** the record are picked,
+  so a member limited to other outlets is never given a record of this one.
+- Ask who handles it and whether in turn or by workload. Names go in `members:` only from the owner's own words;
+  otherwise use a role.
+- `if` is edge-triggered: a task marked done is not handed out again on the next edit. A record nobody may read stays
+  unassigned and is audited (`assignment.rule_skipped`): say so when the role has a row scope.
 
 ## 5. Telling people
 

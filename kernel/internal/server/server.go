@@ -88,6 +88,9 @@ type Config struct {
 	// HoldPatches keeps the boot migration from running data patches (contract 0134): `rangka test` runs them itself
 	// once a file's fixtures are in, so a test sees a patch fix the data it was written for (contract 0137).
 	HoldPatches bool
+	// Watch is rangka serve --watch (contract 0149): reload the metadata when its files change. Dev mode only
+	// (WatchAllowed); cmd/rangka starts it with Server.Watch.
+	Watch bool
 }
 
 // allowUnsigned reports whether unsigned dev packages may load: the flag, on deploy target dev (the default) or

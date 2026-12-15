@@ -57,6 +57,11 @@ func cmdServe(args []string) int {
 	} else {
 		s.Start(ctx)
 	}
+	if cfg.Watch {
+		if err := s.Watch(ctx); err != nil {
+			return fail(err)
+		}
+	}
 	logf("rangka %s serving site %q (org %s) on %s; web %s; dev-open=%v", Version, cfg.SiteDir, s.Cfg.Org, addr, cfg.WebDir, devOpen)
 	if devOpen {
 		logf("WARNING: --dev-open: every request acts as the owner of %s; never use this on a network", s.Cfg.Org)
@@ -100,6 +105,7 @@ func parseServe(args []string) (server.Config, string, error) {
 	logFormat := fs.String("log-format", envOr("RANGKA_LOG_FORMAT", logx.FormatAuto), "auto, json or text: auto is json when stdout is not a terminal, text on a terminal (docs/logging.md)")
 	allowUnsigned := fs.Bool("allow-unsigned-packages", false, "load unsigned local packages named in rangka.lock (deploy target dev or desktop only; never with --request-only)")
 	today := fs.String("today", "", "with --dev-open only: run the business clock from this date (YYYY-MM-DD), 10:00 WIB, ticking from start, so a test or demo can work through a month day by day")
+	watch := fs.Bool("watch", false, "deploy target dev only: reload the metadata when a file under apps, modules, the site or connectors changes; metadata with errors is refused and the last good one keeps serving (contract 0149)")
 	fs.Parse(args)
 	now, err := todayClock(*today, *devOpen, time.Now)
 	if err != nil {
@@ -123,6 +129,12 @@ func parseServe(args []string) (server.Config, string, error) {
 		ConnectorsDir: c.connectorsDir(), ModulesDir: c.modules, BrandDir: *brandDir, DeployTarget: *deploy, FilesDir: *filesDir,
 		RequestOnly: *requestOnly, InternalToken: os.Getenv("RANGKA_INTERNAL_TOKEN"),
 		PackagesDir: c.packagesDir(), AllowUnsignedPackages: *allowUnsigned, Now: now,
+	}
+	if *watch {
+		cfg.Watch = true
+		if err := server.WatchAllowed(cfg); err != nil {
+			return server.Config{}, "", err
+		}
 	}
 	if *aiURL != "" {
 		cfg.AI = &api.AIConfig{URL: *aiURL, CallbackURL: aiCallbackURL(*aiCallback, *addr), Secret: os.Getenv("RANGKA_AI_SECRET")}

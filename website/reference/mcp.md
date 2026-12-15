@@ -59,5 +59,10 @@ There is deliberately **no tool to approve or apply a change set**: a person doe
 the read tools, the change-set tools up to preview, `rangka_approvals_list`, `rangka_notices`, `rangka_comments`, `rangka_comment_add`, `rangka_tasks`, `rangka_assign`, `rangka_task_done`, `rangka_message_preview`, the catalogue and the skills; any other
 tool is refused with `ai_forbidden`.
 
+A browser session that views the app as a member
+([contract 0152](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0152-impersonation-for-support.md))
+gets only the tools annotated `readOnlyHint`, with the member's rights; any other tool answers JSON-RPC error `-32001`
+with `data.code` `impersonation_read_only`, even when the view may save changes over REST.
+
 The skills are the folders under [`skills/`](https://github.com/rangka-os/rangka-os/tree/main/skills) plus each app's
 and module's `skills/`, in the Agent Skills format. Any harness can install them: see [Skills](/skills/).

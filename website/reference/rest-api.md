@@ -1205,6 +1205,42 @@ opened), and so is `POST /auth/org` into such an organisation. Dev-open and the 
 limited. `GET /api/v1/team` and `GET /api/v1/orgs/{id}/members` add `sessions` (full sessions open now); `GET
 /api/v1/me/security` adds `network: {restricted, address}`; `/system/status` `capabilities.auth.ip_allowlist` is `true`.
 
+### Impersonation (Lihat sebagai)
+
+[Contract 0152](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0152-impersonation-for-support.md). An
+owner with a browser session views the app as a member who is not an owner (never themselves), for 5 to 120 minutes,
+read only unless `writes` is asked for. The owner's own session carries the view; `GET /auth/me` answers it as
+`impersonation: {id, org, user_id, user_email, user_name, by_kind, by_email, by_name, reason, writes, grant_id,
+started_at, expires_at, ended_at, ended_by, end_reason, writes_made, refused, active}` (null outside a view), with the
+member as `user`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/v1/impersonations` | `{user_id, reason, minutes?, writes?}` → `201 {impersonation}`. `403 impersonation_needs_session` (token, PIN, system session), `403 owner_only`, `403 impersonation_target` (an owner, oneself), `404 not_found`, `400 invalid` (no reason, minutes outside 5 to 120), `409 impersonation_chain`. Audited `impersonation.started`; notice `kernel.auth.impersonation_started` to the member |
+| GET | `/api/v1/impersonations` | Owner: `{data}` newest first; `?active=true`, `?user_id=` |
+| POST | `/api/v1/impersonations/{id}/end` | Owner ends any active view → `200 {impersonation}`; `404` when none is active |
+| DELETE | `/api/v1/impersonation` | The impersonator ends their own view → `204` (a support session's cookie is cleared); `404 not_impersonating` |
+| GET | `/api/v1/me/impersonations` | Who viewed the app as the caller in this organisation, newest 50 |
+| GET | `/api/v1/support-grants` | Owner: `{data: [{id, granted_by, note, writes, created_at, expires_at, revoked_at, revoked_by, active}], host}` |
+| POST | `/api/v1/support-grants` | Owner, browser session: `{hours?, writes?, note?}` (1 to 168 hours, default 24) → `201 {grant}`. Audited `support.granted` |
+| DELETE | `/api/v1/support-grants/{id}` | Revokes it and ends the support views open under it → `204`. Audited `support.revoked` |
+| POST | `/auth/impersonation` | `{code}` from the host's link → the support session's cookie and `{user, impersonation}`; `401 impersonation_code_invalid` (used, older than 5 minutes, grant gone) |
+
+The hosting side, with `X-Rangka-Internal` (contract 0040 §1): `GET /_rangka/support-grants?org=`, `POST
+/_rangka/impersonations {org, grant, user_id | email, by_email, by_name?, reason, minutes?, writes?}` → `201
+{impersonation, code, code_expires_at, link}` (`403 support_not_granted`, `403 support_writes_not_granted`), `DELETE
+/_rangka/impersonations/{id}?org=`.
+
+While a session views as a member, reads pass with the member's rights; writes answer **`403
+impersonation_read_only`**. With `writes`, only the member's work passes (records, attachments, comments,
+assignments, saved views, bulk edits, imports, restoring from Sampah, flows and script endpoints), each audited
+`impersonation.write`; the rest (approval decisions, change sets, tokens, devices, team, settings, connectors, the
+assistant chat, switching organisation) answers **`403 impersonation_forbidden`**, as do the reads of the member's own
+security (`/api/v1/me/security`, `/me/sessions`, `/me/passkeys`, `/me/push`, `/api/v1/integration-keys`). MCP lists and
+calls only its read-only tools (`-32001`, `data.code impersonation_read_only`). Every audit entry of the view carries
+`data.impersonation: {id, by, kind}`, record versions carry `impersonator`, and `?actor=` on the audit log matches the
+impersonator too.
+
 ### Two-factor sign-in
 
 [Contract 0100](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0100-two-factor-sign-in.md). TOTP (RFC 6238,

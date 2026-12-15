@@ -259,7 +259,7 @@ func (b *oaBuilder) aggregate(m *meta.Model) {
 		map[string]any{"name": "fn", "in": "query", "schema": map[string]any{"type": "string", "default": "count"},
 			"description": "Comma-separated: count, sum:<field>, avg:<field>, min:<field>, max:<field>", "example": "count"},
 		map[string]any{"name": "group", "in": "query", "schema": b.fieldEnum(m, false), "description": "A field to group by"},
-		pref("Filter"), pref("Q"), pref("View"), pref("AssignedTo"),
+		pref("Filter"), pref("Q"), pref("View"), pref("AssignedTo"), pref("Tag"),
 	}
 	if m.Tree != nil {
 		params = append(params, pref("DescendantsOf"), pref("AncestorsOf"))
@@ -372,7 +372,7 @@ func (b *oaBuilder) listParams(m *meta.Model) []any {
 	params := []any{pref("Limit"), pref("Offset"), pref("Q"), pref("Filter"),
 		map[string]any{"name": "sort", "in": "query", "schema": b.fieldEnum(m, true),
 			"description": "A field to sort by, ascending; -field sorts descending. Hidden and password fields do not sort."},
-		pref("View"), pref("Children"), pref("AssignedTo")}
+		pref("View"), pref("Children"), pref("AssignedTo"), pref("Tag")}
 	if m.Tree != nil {
 		params = append(params, pref("DescendantsOf"), pref("AncestorsOf"))
 	}
@@ -818,6 +818,7 @@ func sharedParameters() map[string]any {
 		"View":          q("view", "A saved view's id: its filter, sort and page size apply (contract 0102)", typ("string")),
 		"Children":      q("children", "true answers the rows of table fields too", typ("boolean")),
 		"AssignedTo":    q("assigned_to", "me keeps the records with an open assignment of the caller (contract 0113)", map[string]any{"type": "string", "enum": []any{"me"}}),
+		"Tag":           q("tag", "Only the records carrying this tag; several separated by commas must all be there (contract 0151)", typ("string")),
 		"DescendantsOf": q("descendants_of", "Only the records strictly below this record of the tree (contract 0112 §4)", typ("string")),
 		"AncestorsOf":   q("ancestors_of", "Only the records strictly above this record of the tree (contract 0112 §4)", typ("string")),
 		"IdempotencyKey": map[string]any{"name": "Idempotency-Key", "in": "header", "description": "A retry with the same key and body answers the " +

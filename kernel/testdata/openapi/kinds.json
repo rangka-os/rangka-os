@@ -93,6 +93,14 @@
           "type": "string"
         }
       },
+      "Tag": {
+        "description": "Only the records carrying this tag; several separated by commas must all be there (contract 0151)",
+        "in": "query",
+        "name": "tag",
+        "schema": {
+          "type": "string"
+        }
+      },
       "View": {
         "description": "A saved view's id: its filter, sort and page size apply (contract 0102)",
         "in": "query",
@@ -3495,6 +3503,9 @@
             "$ref": "#/components/parameters/AssignedTo"
           },
           {
+            "$ref": "#/components/parameters/Tag"
+          },
+          {
             "description": "With group naming a link to a tree model (or name on a tree model): each group also sums the records below it",
             "in": "query",
             "name": "rollup",
@@ -3580,6 +3591,9 @@
           },
           {
             "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "$ref": "#/components/parameters/Tag"
           },
           {
             "description": "With group naming a link to a tree model (or name on a tree model): each group also sums the records below it",
@@ -3674,6 +3688,9 @@
             "$ref": "#/components/parameters/AssignedTo"
           },
           {
+            "$ref": "#/components/parameters/Tag"
+          },
+          {
             "description": "With group naming a link to a tree model (or name on a tree model): each group also sums the records below it",
             "in": "query",
             "name": "rollup",
@@ -3756,6 +3773,9 @@
           },
           {
             "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "$ref": "#/components/parameters/Tag"
           },
           {
             "description": "With group naming a link to a tree model (or name on a tree model): each group also sums the records below it",
@@ -3849,6 +3869,9 @@
             "$ref": "#/components/parameters/AssignedTo"
           },
           {
+            "$ref": "#/components/parameters/Tag"
+          },
+          {
             "description": "With group naming a link to a tree model (or name on a tree model): each group also sums the records below it",
             "in": "query",
             "name": "rollup",
@@ -3928,6 +3951,9 @@
           },
           {
             "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "$ref": "#/components/parameters/Tag"
           },
           {
             "description": "With group naming a link to a tree model (or name on a tree model): each group also sums the records below it",
@@ -4011,6 +4037,9 @@
           },
           {
             "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "$ref": "#/components/parameters/Tag"
           },
           {
             "description": "With group naming a link to a tree model (or name on a tree model): each group also sums the records below it",
@@ -4104,6 +4133,9 @@
             "$ref": "#/components/parameters/AssignedTo"
           },
           {
+            "$ref": "#/components/parameters/Tag"
+          },
+          {
             "description": "With group naming a link to a tree model (or name on a tree model): each group also sums the records below it",
             "in": "query",
             "name": "rollup",
@@ -4191,6 +4223,9 @@
             "$ref": "#/components/parameters/AssignedTo"
           },
           {
+            "$ref": "#/components/parameters/Tag"
+          },
+          {
             "description": "With group naming a link to a tree model (or name on a tree model): each group also sums the records below it",
             "in": "query",
             "name": "rollup",
@@ -4273,6 +4308,9 @@
           },
           {
             "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "$ref": "#/components/parameters/Tag"
           },
           {
             "$ref": "#/components/parameters/DescendantsOf"
@@ -4398,6 +4436,9 @@
           },
           {
             "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "$ref": "#/components/parameters/Tag"
           },
           {
             "description": "With group naming a link to a tree model (or name on a tree model): each group also sums the records below it",
@@ -4605,6 +4646,9 @@
           },
           {
             "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "$ref": "#/components/parameters/Tag"
           }
         ],
         "responses": {
@@ -4898,6 +4942,9 @@
           },
           {
             "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "$ref": "#/components/parameters/Tag"
           }
         ],
         "responses": {
@@ -5201,6 +5248,9 @@
           },
           {
             "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "$ref": "#/components/parameters/Tag"
           }
         ],
         "responses": {
@@ -5488,6 +5538,9 @@
           },
           {
             "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "$ref": "#/components/parameters/Tag"
           }
         ],
         "responses": {
@@ -5789,6 +5842,9 @@
           },
           {
             "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "$ref": "#/components/parameters/Tag"
           }
         ],
         "responses": {
@@ -6149,6 +6205,9 @@
           },
           {
             "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "$ref": "#/components/parameters/Tag"
           }
         ],
         "responses": {
@@ -6434,6 +6493,9 @@
           },
           {
             "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "$ref": "#/components/parameters/Tag"
           }
         ],
         "responses": {
@@ -6913,6 +6975,9 @@
           },
           {
             "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "$ref": "#/components/parameters/Tag"
           }
         ],
         "responses": {
@@ -7435,6 +7500,9 @@
           },
           {
             "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "$ref": "#/components/parameters/Tag"
           }
         ],
         "responses": {
@@ -7722,6 +7790,9 @@
           },
           {
             "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "$ref": "#/components/parameters/Tag"
           },
           {
             "$ref": "#/components/parameters/DescendantsOf"
@@ -8085,6 +8156,9 @@
           },
           {
             "$ref": "#/components/parameters/AssignedTo"
+          },
+          {
+            "$ref": "#/components/parameters/Tag"
           }
         ],
         "responses": {

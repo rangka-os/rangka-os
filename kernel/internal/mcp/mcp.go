@@ -304,7 +304,7 @@ var assistantTools = map[string]bool{
 	"rangka_changeset_preview": true, "rangka_changeset_status": true, "rangka_approvals_list": true,
 	"rangka_catalogue": true, "rangka_skills": true, "rangka_skill": true, "rangka_skill_file": true,
 	"rangka_onboarding": true, "rangka_notices": true, "rangka_comments": true, "rangka_comment_add": true, "rangka_tasks": true, "rangka_assign": true, "rangka_task_done": true, "rangka_transitions": true, "rangka_views": true, "rangka_packages": true, "rangka_patches": true, "rangka_scripts": true, "rangka_pivot": true, "rangka_report": true,
-	"rangka_message_preview": true, "rangka_schedules": true, "rangka_repeats": true, "rangka_reminders": true, "rangka_remind": true,
+	"rangka_message_preview": true, "rangka_schedules": true, "rangka_repeats": true, "rangka_reminders": true, "rangka_remind": true, "rangka_shared": true, "rangka_follow": true,
 }
 
 // ToolNames returns the names of every tool this server lists (rangka skills check rejects others).
@@ -336,7 +336,8 @@ func tools() []any {
 		map[string]any{"name": "rangka_query", "title": "Query records", "description": "List records of a model with an optional CEL filter (stage != 'won'), sort (-field) and limit. view applies a saved view (an id from rangka_views): its filter and-ed with filter, its sort and page size when none is given; evaluated as the caller (contract 0102). On a tree model (contract 0112) descendants_of or ancestors_of keeps the records strictly below or above one record; filters can also call descendant_of(link, 'NAME') and ancestor_of(link, 'NAME'). A single (settings) model has one record named after the model: read it with rangka_get_record.", "inputSchema": obj(map[string]any{
 			"model": strp("model name"), "filter": strp("CEL expression"), "sort": strp("field or -field"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 500},
 			"view": strp("saved view id (vw_…)"), "descendants_of": strp("tree models: a record name; keeps the records below it"),
-			"ancestors_of": strp("tree models: a record name; keeps the records above it")}, "model"), "annotations": ro},
+			"ancestors_of": strp("tree models: a record name; keeps the records above it"),
+			"tag":          strp("only records carrying this tag; several separated by commas must all be there (contract 0151)")}, "model"), "annotations": ro},
 		map[string]any{"name": "rangka_message_preview", "title": "Preview a message", "description": "Render a message file (messages/<name>.rk, contract 0116) with a sample record: the record named, else the newest record of its model the caller can read, else a made-up one (sample: true). subject and body, when given, replace the message's texts for this preview only (text with {record.<field>} placeholders), so a proposed wording can be seen before a change set. Answers subject, body, language and problems (placeholders that failed). Sends and stores nothing. The installed messages are in rangka_meta messages.",
 			"inputSchema": obj(map[string]any{"name": strp("message name"), "record": strp("record name (optional)"), "subject": strp("subject text to try (optional)"), "body": strp("body text to try (optional)"),
 				"language": map[string]any{"type": "string", "enum": []string{"id", "en"}, "description": "render in this language (optional; the business's by default, contract 0125)"}}, "name"), "annotations": ro},
@@ -356,7 +357,8 @@ func tools() []any {
 			"model": strp("model name"), "name": strp("record name"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}, "before": strp("cursor: next of the previous page")}, "model", "name"), "annotations": ro},
 		map[string]any{"name": "rangka_pivot", "title": "Pivot records", "description": "Group the records of a model into rows and columns with totals (contract 0120): rows (up to 3) and cols (up to 2) are fields, a date field with a grain as posting_date:month (day, week, month, quarter, year); values (1 to 6) are count or sum|avg|min|max:<number field>. The same records as rangka_query with filter and view (a saved pivot view supplies its rows, cols and values when none is given); evaluated as the caller. Answers row_keys, col_keys, cells[row][col], row_totals, col_totals, total and count.",
 			"inputSchema": obj(map[string]any{"model": strp("model name"), "rows": strList("axes: field or field:grain"), "cols": strList("axes: field or field:grain"),
-				"values": strList("count or sum|avg|min|max:<field>"), "filter": strp("CEL expression"), "view": strp("saved view id (vw_…)")}, "model"), "annotations": ro},
+				"values": strList("count or sum|avg|min|max:<field>"), "filter": strp("CEL expression"), "view": strp("saved view id (vw_…)"),
+				"tag": strp("only records carrying this tag (contract 0151)")}, "model"), "annotations": ro},
 		map[string]any{"name": "rangka_report", "title": "Reports", "description": "Without name: the reports the caller may open (contract 0120), each a pivot (model, rows, cols, values) or a query report (params, columns). With name: run it as the caller; params are a query report's parameter values as text (dates YYYY-MM-DD), defaults apply to the rest. A query report answers columns, rows (arrays in column order), labels (link titles by column index), totals and truncated.",
 			"inputSchema": obj(map[string]any{"name": strp("report name"), "params": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}}}), "annotations": ro},
 		map[string]any{"name": "rangka_dashboard", "title": "Dashboard numbers", "description": "Computed widgets of a dashboard over the last period days, or a date range from..to (inclusive) and one outlet when the dashboard lists those filters (contract 0122). Each widget carries drill: the list filter of the records it counted.", "inputSchema": obj(map[string]any{"name": strp("dashboard name"), "period": map[string]any{"type": "integer", "minimum": 1},
@@ -396,6 +398,14 @@ func tools() []any {
 			"inputSchema": obj(map[string]any{"model": strp("model name"), "name": strp("record name"), "at": strp("when: YYYY-MM-DDTHH:MM in the caller's zone, or RFC 3339"),
 				"note": strp("what to remember, plain text"), "whatsapp": map[string]any{"type": "boolean", "description": "also send it on WhatsApp"}}, "model", "name", "at"),
 			"annotations": map[string]any{"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}},
+		map[string]any{"name": "rangka_shared", "title": "Shared with me", "description": "The records shared with the caller one by one (contract 0151), newest 50: model, record, title, access (read or write) and who shared them. Read such a record with rangka_get_record; a share opens exactly that record, never the records it links to, and it is never in rangka_query or rangka_pivot. Read only.",
+			"inputSchema": obj(map[string]any{}), "annotations": ro},
+		map[string]any{"name": "rangka_follow", "title": "Follow a record", "description": "Follow (follow: true) or stop following (false) a record the caller may read (contract 0151): a follower gets an in-app notice when someone else changes or comments on it. At most 20 followers per record. Answers following and the number of followers.",
+			"inputSchema": obj(map[string]any{"model": strp("model name"), "name": strp("record name"), "follow": map[string]any{"type": "boolean"}}, "model", "name", "follow"),
+			"annotations": map[string]any{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}},
+		map[string]any{"name": "rangka_tags_set", "title": "Set a record's tags", "description": "Replace a record's tags (contract 0151): up to 10 labels of up to 32 letters, digits, spaces, - or _, stored lowercased; [] removes them all. Needs write permission on the record. Filter by tag with rangka_query tag.",
+			"inputSchema": obj(map[string]any{"model": strp("model name"), "name": strp("record name"), "tags": strList("labels")}, "model", "name", "tags"),
+			"annotations": map[string]any{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}},
 		map[string]any{"name": "rangka_catalogue", "title": "Catalogue", "description": "Every app, module and connector this site can use, with state (installed, available, not_in_plan); per app the installed modules it shares and the modules it adds. Read it before naming an app (contract 0035).", "inputSchema": obj(map[string]any{}), "annotations": ro},
 		map[string]any{"name": "rangka_packages", "title": "App packages", "description": "Installed and detached app packages (version, source, signing key, cache check, rows kept), the updates the index offers (major when the config range must move) and the index line (GET /api/v1/packages, contract 0004). Read only: no tool plans, refreshes or purges packages; the owner does that in the Console.", "inputSchema": obj(map[string]any{}), "annotations": ro},
 		map[string]any{"name": "rangka_scripts", "title": "Scripts", "description": "The sandboxed scripts the site runs (scripts/<name>.rk and .js: before_save, validate, after_save, after_submit, after_cancel, api, schedule), with their limits, version, whether the owner turned one off in this organisation and its run figures (GET /api/v1/scripts, contract 0108). Owner and head office. Read only.", "inputSchema": obj(map[string]any{}), "annotations": ro},
@@ -486,7 +496,7 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 		if limit == 0 {
 			limit = 50
 		}
-		opts := engine.ListOpts{Filter: sarg(args, "filter"), Sort: sarg(args, "sort"), Limit: limit,
+		opts := engine.ListOpts{Filter: sarg(args, "filter"), Sort: sarg(args, "sort"), Limit: limit, Tag: sarg(args, "tag"),
 			DescendantsOf: sarg(args, "descendants_of"), AncestorsOf: sarg(args, "ancestors_of")}
 		var view *engine.ViewOut
 		if id := sarg(args, "view"); id != "" {
@@ -524,7 +534,7 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 			}
 			return rec, nil
 		}
-		rec, err := e.Get(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"))
+		rec, err := e.GetShared(ctx, c.Actor, sarg(args, "model"), sarg(args, "name")) // a share too (contract 0151 §4.2)
 		if err == nil {
 			err = e.RecordAccess(ctx, c.Actor, engine.Access{Action: "view", Model: sarg(args, "model"), Name: sarg(args, "name")})
 		}
@@ -589,7 +599,7 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 		return d, nil
 	case "rangka_pivot":
 		model := sarg(args, "model")
-		opts := engine.ListOpts{Filter: sarg(args, "filter")}
+		opts := engine.ListOpts{Filter: sarg(args, "filter"), Tag: sarg(args, "tag")}
 		spec := engine.PivotSpec{Rows: larg(args, "rows"), Cols: larg(args, "cols"), Values: larg(args, "values")}
 		if id := sarg(args, "view"); id != "" {
 			o, view, err := e.ApplyView(ctx, c.Actor, model, id, opts, true)
@@ -752,6 +762,28 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 	case "rangka_remind":
 		wa, _ := args["whatsapp"].(bool)
 		return e.SetReminder(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), engine.ReminderInput{At: sarg(args, "at"), Note: sarg(args, "note"), WhatsApp: wa})
+	case "rangka_shared": // contract 0151 §5
+		return e.SharedWithMe(ctx, c.Actor, 50, 0)
+	case "rangka_follow":
+		on, ok := args["follow"].(bool)
+		if !ok {
+			return nil, &engine.StatusError{Status: 400, Code: "bad_json", Msg: "follow must be true or false"}
+		}
+		return e.SetFollow(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), on)
+	case "rangka_tags_set":
+		list, ok := args["tags"].([]any)
+		if !ok {
+			return nil, &engine.StatusError{Status: 400, Code: "bad_json", Msg: "tags must be a list of labels"}
+		}
+		tags := make([]string, 0, len(list))
+		for _, v := range list {
+			s, ok := v.(string)
+			if !ok {
+				return nil, &engine.StatusError{Status: 400, Code: "bad_json", Msg: "tags must be a list of labels"}
+			}
+			tags = append(tags, s)
+		}
+		return e.SetTags(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), tags)
 	case "rangka_message_preview":
 		in := engine.MessagePreviewInput{Record: sarg(args, "record"), Subject: meta.MessageText(args["subject"]), Body: meta.MessageText(args["body"]),
 			Language: sarg(args, "language")}

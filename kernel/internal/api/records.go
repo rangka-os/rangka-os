@@ -26,7 +26,16 @@ func (s *Server) listRecords(w http.ResponseWriter, r *http.Request, c *caller) 
 		Data: map[string]any{"rows": len(rows), "total": total, "filter": q.Get("filter"), "q": q.Get("q"), "view": q.Get("view")}}) {
 		return
 	}
-	writeJSON(w, 200, map[string]any{"data": rows, "total": total})
+	out := map[string]any{"data": rows, "total": total}
+	if q.Get("tags") == "1" || q.Get("tags") == "true" { // the page's tags (contract 0151 §3)
+		tags, err := s.Engine.TagsOfRows(r.Context(), c.actor, r.PathValue("model"), rows)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		out["tags"] = tags
+	}
+	writeJSON(w, 200, out)
 }
 
 // aggregateRecords answers GET /api/v1/aggregate/{model}: totals and group summaries over the rows the list
@@ -42,7 +51,7 @@ func (s *Server) aggregateRecords(w http.ResponseWriter, r *http.Request, c *cal
 		fail(w, err)
 		return
 	}
-	opts, _, ok := s.withView(w, r, c, engine.ListOpts{Filter: q.Get("filter"), Q: q.Get("q"), AssignedTo: q.Get("assigned_to"),
+	opts, _, ok := s.withView(w, r, c, engine.ListOpts{Filter: q.Get("filter"), Q: q.Get("q"), AssignedTo: q.Get("assigned_to"), Tag: q.Get("tag"),
 		DescendantsOf: q.Get("descendants_of"), AncestorsOf: q.Get("ancestors_of")}, false)
 	if !ok {
 		return
@@ -70,6 +79,7 @@ func listOptsOf(r *http.Request) engine.ListOpts {
 		Filter: q.Get("filter"), Sort: q.Get("sort"), Limit: intParam(r, "limit", 50), Offset: intParam(r, "offset", 0), Q: q.Get("q"),
 		Children:      q.Get("children") == "1" || q.Get("children") == "true",
 		AssignedTo:    q.Get("assigned_to"), // contract 0113 §7
+		Tag:           q.Get("tag"),         // contract 0151 §3
 		DescendantsOf: q.Get("descendants_of"), AncestorsOf: q.Get("ancestors_of"),
 	}
 }
@@ -240,7 +250,8 @@ func (s *Server) eraseVersions(w http.ResponseWriter, r *http.Request, c *caller
 }
 
 func (s *Server) getRecord(w http.ResponseWriter, r *http.Request, c *caller) {
-	rec, err := s.Engine.Get(r.Context(), c.actor, r.PathValue("model"), r.PathValue("name"))
+	// a live share of exactly this record lets a person read it whom their role refuses (contract 0151 §4.2)
+	rec, err := s.Engine.GetShared(r.Context(), c.actor, r.PathValue("model"), r.PathValue("name"))
 	if err != nil {
 		fail(w, err)
 		return

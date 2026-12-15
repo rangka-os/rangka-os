@@ -33,7 +33,7 @@ func reportsMeta(list []engine.ReportInfo) map[string]any {
 // the request names none (§4).
 func (s *Server) pivotQuery(w http.ResponseWriter, r *http.Request, c *caller) (engine.ListOpts, engine.PivotSpec, *engine.ViewOut, bool) {
 	q := r.URL.Query()
-	opts, view, ok := s.withView(w, r, c, engine.ListOpts{Filter: q.Get("filter"), Q: q.Get("q"), AssignedTo: q.Get("assigned_to"),
+	opts, view, ok := s.withView(w, r, c, engine.ListOpts{Filter: q.Get("filter"), Q: q.Get("q"), AssignedTo: q.Get("assigned_to"), Tag: q.Get("tag"),
 		DescendantsOf: q.Get("descendants_of"), AncestorsOf: q.Get("ancestors_of")}, false)
 	if !ok {
 		return opts, engine.PivotSpec{}, nil, false

@@ -99,6 +99,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0141](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0141-document-cost-from-valuation.md) | Document cost from a valuation record: `valuation:` on a model, `cogs` and `cogs_total` from the record that values each move | implemented |
 | [0149](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0149-scaffolding-and-dev-watch.md) | Scaffolding and a dev loop: `rangka new` (module, model, flow, report) writes commented files that validate; `rangka serve --watch` reloads metadata on change in dev, keeping the last good one on errors | implemented |
 | [0142](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0142-dynamic-link-model-field.md) | Dynamic links with a select model field: the select lists real models, and each row links, peeks, titles and searches in the model it picks | implemented |
+| [0143](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0143-field-masking.md) | Field masking: `mask_for: [roles]` and `mask: {first, last}` send those roles `****1234`, never the value, in REST, MCP, exports, prints, history and webhooks | implemented |
 
 The base contract (v0) follows.
 

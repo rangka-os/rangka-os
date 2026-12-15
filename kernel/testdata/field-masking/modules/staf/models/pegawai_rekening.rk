@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: pegawai_rekening
+label: {id: Rekening pegawai}
+is_child: true
+fields:
+  - {name: bank, type: data, label: {id: Bank}}
+  - {name: nomor, type: data, label: {id: Nomor}, mask_for: [kasir]}

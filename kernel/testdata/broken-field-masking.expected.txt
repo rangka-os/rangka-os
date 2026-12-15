@@ -1,0 +1,10 @@
+../modules/staf/models/kontrak.rk:5:9  error  naming_field  naming  naming token {pegawai.nik}: field "nik" of pegawai is masked for some roles (mask_for); a document name shows it whole (contract 0143)
+../modules/staf/models/pegawai.rk:24:88  error  schema  fields/6/mask/last  9 is greater than the maximum of 8
+../modules/staf/models/pegawai.rk:5:9  error  naming_field  naming  naming token {nik}: field "nik" is masked for some roles (mask_for); a document name shows it whole (contract 0143)
+../modules/staf/models/pegawai.rk:15:15  error  mask_type  fields/2/mask_for  mask_for on a select field: masking shows part of a one-line value (data, text, phone, npwp, email, url, barcode, a number or a date); use hidden_for to keep this field from those roles (contract 0143)
+../modules/staf/models/pegawai.rk:18:76  error  mask_type  fields/3/mask_for  mask_for on a link field: masking shows part of a one-line value (data, text, phone, npwp, email, url, barcode, a number or a date); use hidden_for to keep this field from those roles (contract 0143)
+../modules/staf/models/pegawai.rk:20:61  error  mask_without_roles  fields/4/mask  mask without mask_for: name the roles that see this field masked (contract 0143)
+../modules/staf/models/pegawai.rk:22:84  warn   mask_hidden_overlap  fields/5/mask_for  role "kasir" is in hidden_for and mask_for: the field is hidden from it, not masked (contract 0143)
+../modules/staf/portal/kontrak.rk:9:23  error  portal_field_hidden  fields/1  "rekening" of kontrak is hidden in the app; a portal page never shows it
+
+7 error(s), 1 warning(s)

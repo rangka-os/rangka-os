@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/app.json
+# Broken field masking keys (contract 0143).
+name: kantor
+version: 1.0.0
+title: {id: Kantor}
+rangka: '>=0.5'
+summary: {id: App uji kolom disamarkan yang rusak.}
+modules: {staf: ^1.0}

@@ -1278,6 +1278,7 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                 if "track_changes" in f and f.get("type") == "table":
                     rep.add("error", p, f"fields/{i}/track_changes", "track_changes_table", "track_changes on a table field: set it on the fields of the child model (contract 0101)")
                 check_personal(rep, p, i, f)
+                check_mask(rep, p, i, f)
                 if f.get("of") in visible and not visible[f["of"]][2].get("is_child"):
                     rep.add("error", p, f"fields/{i}/of", "not_child", f'"{f["of"]}" must set is_child: true to be used in a table field')
                 for pk in f.get("peek", []):
@@ -5616,6 +5617,30 @@ def check_personal(rep, p, i, f):
         rep.add("error", p, f"fields/{i}/personal", "personal_required", f"a required personal field must be data, text, email, markdown or richtext: an erasure replaces its value with a marker; this one is {t} (contract 0128)")
 
 
+MASK_TYPES = {"data", "text", "phone", "npwp", "email", "url", "barcode", "int", "float", "currency", "percent", "date", "datetime"}
+
+
+def mask_str_list(v):
+    return [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
+
+
+def check_mask(rep, p, i, f):
+    """Contract 0143: mask_for only on a one-line type, mask only with mask_for; a role in hidden_for too is hidden."""
+    roles = mask_str_list(f.get("mask_for"))
+    if not roles:
+        if "mask" in f:
+            rep.add("error", p, f"fields/{i}/mask", "mask_without_roles", "mask without mask_for: name the roles that see this field masked (contract 0143)")
+        return
+    t = f.get("type")
+    if not (isinstance(t, str) and t in MASK_TYPES):
+        rep.add("error", p, f"fields/{i}/mask_for", "mask_type", f"mask_for on a {pystr(t)} field: masking shows part of a one-line value (data, text, phone, npwp, email, url, barcode, a number or a date); use hidden_for to keep this field from those roles (contract 0143)")
+        return
+    hidden = set(mask_str_list(f.get("hidden_for")))
+    for r in roles:
+        if r in hidden:
+            rep.add("warn", p, f"fields/{i}/mask_for", "mask_hidden_overlap", f'role "{r}" is in hidden_for and mask_for: the field is hidden from it, not masked (contract 0143)')
+
+
 def naming_fields(rep, path, where, mname, m, naming, models):
     """Field tokens of a string naming pattern ({outlet.code}, contract 0009 §2a), in the model's naming or a
     config.numbering override: followed by "-", a header field of a type that can be part of a name and hidden from
@@ -5637,6 +5662,8 @@ def naming_fields(rep, path, where, mname, m, naming, models):
             rep.add("error", path, where, "naming_field", f'naming token {{{tok}}}: model {mname} has no field "{a}"')
         elif f.get("hidden_for"):
             rep.add("error", path, where, "naming_field", f'naming token {{{tok}}}: field "{a}" is hidden_for some roles; a document name shows it')
+        elif f.get("mask_for"):
+            rep.add("error", path, where, "naming_field", f'naming token {{{tok}}}: field "{a}" is masked for some roles (mask_for); a document name shows it whole (contract 0143)')
         elif f.get("personal") is True:
             rep.add("error", path, where, "naming_field", f'naming token {{{tok}}}: field "{a}" is personal; a document name keeps it after an erasure (contract 0128)')
         elif b is None and f.get("type") not in NAMING_TYPES:
@@ -5652,6 +5679,8 @@ def naming_fields(rep, path, where, mname, m, naming, models):
                 rep.add("error", path, where, "naming_field", f'naming token {{{tok}}}: model {f.get("to")} has no data, link, select or int field "{b}"')
             elif tf.get("hidden_for"):
                 rep.add("error", path, where, "naming_field", f'naming token {{{tok}}}: field "{b}" of {f.get("to")} is hidden_for some roles; a document name shows it')
+            elif tf.get("mask_for"):
+                rep.add("error", path, where, "naming_field", f'naming token {{{tok}}}: field "{b}" of {f.get("to")} is masked for some roles (mask_for); a document name shows it whole (contract 0143)')
 
 
 def reset_needs_date(rep, path, where, series):
@@ -6898,9 +6927,10 @@ def portal_field(rep, p, where, m, x):
     if f is None:
         rep.add("error", p, where, "portal_unknown_field", f'"{x}" is not a field of {m.get("name")}')
         return None
-    def hidden_for(g):
-        hf = g.get("hidden_for") if isinstance(g, dict) else None
-        return isinstance(hf, list) and any(isinstance(r, str) for r in hf)
+    def hidden_for(g):  # a masked field (mask_for, contract 0143) is limited by role like a hidden one
+        if not isinstance(g, dict):
+            return False
+        return any(isinstance(g.get(k), list) and any(isinstance(r, str) for r in g.get(k)) for k in ("hidden_for", "mask_for"))
     base = fields.get(f["money_of"]) if isinstance(f.get("money_of"), str) else None   # an IDR twin follows its money field
     if hidden_for(f) or hidden_for(base) or f.get("hidden") is True:
         rep.add("error", p, where, "portal_field_hidden", f'"{x}" of {m.get("name")} is hidden in the app; a portal page never shows it')

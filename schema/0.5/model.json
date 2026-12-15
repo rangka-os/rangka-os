@@ -872,6 +872,30 @@
             "$ref": "#/$defs/name"
           }
         },
+        "mask_for": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/name"
+          },
+          "description": "Roles that see this field masked: the kernel sends them the value with its middle replaced by **** (****1234), never the value itself, and they cannot change a stored value; with the rule of hidden_for (an actor whose every role is listed; the owner never). On data, text, phone, npwp, email, url, barcode, int, float, currency, percent, date and datetime fields (contract 0143)"
+        },
+        "mask": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "first": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8
+            },
+            "last": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8
+            }
+          },
+          "description": "With mask_for: how many characters of the value stay readable at the start (first, default 0) and at the end (last, default 4 on text fields, 0 on numbers and dates). A value no longer than first + last shows as **** alone (contract 0143)"
+        },
         "allow_group": {
           "type": "boolean",
           "default": false,

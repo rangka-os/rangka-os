@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# every field masking code (contract 0143)
+name: pegawai
+label: {id: Pegawai}
+naming: PGW-{nik}-{####}
+title_field: nama
+fields:
+  - {name: nama, type: data, label: {id: Nama}, required: true}
+  # naming_field: a masked field in the naming pattern
+  - {name: nik, type: data, label: {id: NIK}, mask_for: [kasir]}
+  # mask_type: a select is not masked
+  - name: status
+    type: select
+    label: {id: Status}
+    mask_for: [kasir]
+    options: [{value: aktif, label: {id: Aktif}}]
+  # mask_type: a link is not masked
+  - {name: atasan, type: link, to: pegawai, label: {id: Atasan}, mask_for: [kasir]}
+  # mask_without_roles
+  - {name: catatan, type: text, label: {id: Catatan}, mask: {last: 2}}
+  # mask_hidden_overlap (warn)
+  - {name: gaji, type: currency, label: {id: Gaji}, hidden_for: [kasir], mask_for: [kasir, hrd]}
+  # schema: last above 8
+  - {name: telepon, type: phone, label: {id: Telepon}, mask_for: [kasir], mask: {last: 9}}
+permissions:
+  - {role: hrd, read: true, create: true, write: true}
+  - {role: kasir, read: true}

@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# portal_field_hidden: a masked field is limited by role like a hidden one (contract 0143 §6)
+type: document
+model: kontrak
+label: {id: Kontrak}
+customer: pegawai
+amount: nilai
+due: jatuh_tempo
+fields: [jatuh_tempo, rekening]

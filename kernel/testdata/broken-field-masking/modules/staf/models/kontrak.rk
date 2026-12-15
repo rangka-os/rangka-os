@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# naming_field: a masked field of a linked record in the naming pattern; portal_field_hidden: a page lists a masked field
+name: kontrak
+label: {id: Kontrak}
+naming: KTR-{pegawai.nik}-{####}
+fields:
+  - {name: pegawai, type: link, to: pegawai, label: {id: Pegawai}, required: true}
+  - {name: nilai, type: currency, label: {id: Nilai}}
+  - {name: jatuh_tempo, type: date, label: {id: Jatuh tempo}}
+  - {name: rekening, type: data, label: {id: Rekening}, mask_for: [kasir]}
+permissions:
+  - {role: hrd, read: true, create: true, write: true}

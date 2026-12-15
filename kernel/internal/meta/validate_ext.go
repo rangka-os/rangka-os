@@ -1601,6 +1601,8 @@ func (v *validator) namingFields(add func(level, path, where, code, msg string),
 			add("error", path, where, "naming_field", fmt.Sprintf(`naming token {%s}: model %s has no field "%s"`, tok, m.Name, a))
 		case len(StrList(f.Raw["hidden_for"])) > 0:
 			add("error", path, where, "naming_field", fmt.Sprintf(`naming token {%s}: field "%s" is hidden_for some roles; a document name shows it`, tok, a))
+		case len(StrList(f.Raw["mask_for"])) > 0:
+			add("error", path, where, "naming_field", fmt.Sprintf(`naming token {%s}: field "%s" is masked for some roles (mask_for); a document name shows it whole (contract 0143)`, tok, a))
 		case f.Raw["personal"] == true:
 			add("error", path, where, "naming_field", fmt.Sprintf(`naming token {%s}: field "%s" is personal; a document name keeps it after an erasure (contract 0128)`, tok, a))
 		case b == "" && !namingTypes[f.Type]:
@@ -1616,6 +1618,8 @@ func (v *validator) namingFields(add func(level, path, where, code, msg string),
 				add("error", path, where, "naming_field", fmt.Sprintf(`naming token {%s}: model %s has no data, link, select or int field "%s"`, tok, f.To, b))
 			} else if len(StrList(tf.Raw["hidden_for"])) > 0 {
 				add("error", path, where, "naming_field", fmt.Sprintf(`naming token {%s}: field "%s" of %s is hidden_for some roles; a document name shows it`, tok, b, f.To))
+			} else if len(StrList(tf.Raw["mask_for"])) > 0 {
+				add("error", path, where, "naming_field", fmt.Sprintf(`naming token {%s}: field "%s" of %s is masked for some roles (mask_for); a document name shows it whole (contract 0143)`, tok, b, f.To))
 			}
 		}
 	}

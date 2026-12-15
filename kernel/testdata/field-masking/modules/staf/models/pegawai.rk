@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# a cashier sees that an employee has a phone, a NIK and a salary, not what they are
+name: pegawai
+label: {id: Pegawai}
+naming: PGW-{####}
+title_field: nama
+fields:
+  - {name: nama, type: data, label: {id: Nama}, required: true, in_list: true}
+  - {name: telepon, type: phone, label: {id: Telepon}, in_list: true, mask_for: [kasir]}
+  - {name: nik, type: data, label: {id: NIK}, mask_for: [kasir], mask: {first: 2, last: 2}}
+  - {name: gaji, type: currency, label: {id: Gaji}, mask_for: [kasir]}
+  - {name: lahir, type: date, label: {id: Tanggal lahir}, mask_for: [kasir, hrd], mask: {last: 4}}
+  - {name: rekening, type: table, of: pegawai_rekening, label: {id: Rekening}}
+permissions:
+  - {role: hrd, read: true, create: true, write: true}
+  - {role: kasir, read: true}

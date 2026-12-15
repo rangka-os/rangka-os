@@ -179,9 +179,10 @@ func (v *validator) portalField(path, where string, m *Model, x any) *Field {
 		v.rep.extra("error", path, where, "portal_unknown_field", fmt.Sprintf(`"%s" is not a field of %s`, name, m.Name))
 		return nil
 	}
-	hiddenFor := len(strList(f.Raw["hidden_for"])) > 0
+	// a masked field (mask_for, contract 0143) is limited by role like a hidden one: a customer holds none of the roles
+	hiddenFor := len(strList(f.Raw["hidden_for"])) > 0 || len(strList(f.Raw["mask_for"])) > 0
 	if base := f.MoneyOf(); base != "" { // an IDR twin follows its money field
-		if bf := m.Field(base); bf != nil && len(strList(bf.Raw["hidden_for"])) > 0 {
+		if bf := m.Field(base); bf != nil && (len(strList(bf.Raw["hidden_for"])) > 0 || len(strList(bf.Raw["mask_for"])) > 0) {
 			hiddenFor = true
 		}
 	}

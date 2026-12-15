@@ -285,6 +285,52 @@ assistant's are inbox only), and once a due date has passed the kernel tells the
 (`kernel.assignment.overdue`). A submit moves a record's assignments to its number; a delete removes them; a member who
 leaves has their open ones cancelled.
 
+## Auto-repeat on a record
+
+"Ulangi": copy one submittable record (the template) on a calendar cycle (contract
+[0144](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0144-auto-repeat-on-a-record.md)). Copy k is made
+on `start_on` + k cycles, never chained, so a template of 31 January repeats monthly on 28 February (29 in a leap year)
+and 31 March; every date field of the copy moves by the same k cycles from its own value. The scheduler makes each copy
+at 00:00 of its day (`scheduler.timezone`) as the repeat's owner, with their rights then, and submits it or keeps it a
+draft. One repeat per record; seeing it needs read permission on the record, setting it up also create (and submit)
+permission; only its owner or the role `owner` change or delete it, and whoever saves it becomes its owner. A
+`members:write` token gets 403 `scope_limited`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/r/{model}/{name}/repeat` | `{data: repeat \| null, can_create}` |
+| PUT | `/r/{model}/{name}/repeat` | `{frequency: daily\|weekly\|monthly\|quarterly\|half_yearly\|yearly, start_on: "YYYY-MM-DD", end_on?, submit?, notify?, enabled?}` → 201 set up, 200 changed (only the keys sent; `end_on: null` clears it). The next copy is the first from today on. 400 `bad_json` (unknown key); 422 `not_submittable`, `required`, `invalid`, `end_before_start`, `end_passed`, `workflow_submit`; 409 `cancelled`, `repeat_limit` (50 per owner, 500 per organisation) |
+| DELETE | `/r/{model}/{name}/repeat` | 204; 404 `repeat_not_found` |
+| GET | `/r/{model}/{name}/repeat/runs` | `{data: [{seq, on, state: made\|failed\|skipped, record, reason, at}]}`, the latest 100 |
+| GET | `/repeats` | `{data: [repeat]}`: your own, every one for the owner; next copy first |
+
+A repeat is `{id, model, record, title, owner: {id, name}, frequency, start_on, end_on, submit, notify, enabled, next_on,
+upcoming: [day], timezone, last_run_at, last_result: {seq, on, state, record, reason}, can_edit, mine, created_at,
+updated_at}`. Missed copies (the kernel was down) are each made; a copy due while the scheduler is paused is skipped
+(`paused`). A repeat turns itself off when its owner leaves, its template is deleted or cancelled, its owner can no
+longer read it, or after three failed copies in a row (`failing`). Each copy tells the owner when `notify` is on
+(`kernel.repeat.made`); a failed or skipped one always does (`kernel.repeat.failed`, mail on).
+
+## Personal reminders
+
+"Ingatkan saya": a time and a note one member sets on a record for themselves (contract
+[0145](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0145-personal-reminders-on-records.md)). At that
+time they get one notice (`kernel.reminder.due`: inbox, push, mail by their choice) and, when asked, one WhatsApp
+message to their member record's phone through `notify.whatsapp.call`, exactly once whatever retries, restarts and
+workers do. Setting one needs read permission on the record; nobody else sees your reminders.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/r/{model}/{name}/reminders` | `{data: [reminder]}`: yours on the record, pending first, then the last 20 others |
+| POST | `/r/{model}/{name}/reminders` | `{at, note?, whatsapp?}` → 201 the reminder. `at` is `YYYY-MM-DDTHH:MM` read in your time zone (your choice, else the business's) or RFC 3339 with an offset; after now and at most a year ahead. 422 `required`, `invalid`, `in_past`, `too_far`, `too_long` (note over 500 characters), `no_phone`; 409 `reminder_limit` (50 pending per member, 1000 per organisation); 413 over 16 KB |
+| GET | `/reminders` | `?state=pending\|done&limit=50&offset=0` → `{data, next, now, timezone, whatsapp_available, has_phone}`: yours; `now` is the kernel's clock |
+| DELETE | `/reminders/{id}` | cancel a pending one: 204; 404 `reminder_not_found`, 409 `not_pending` |
+
+A reminder is `{id, model, record, title, at (UTC), local (YYYY-MM-DDTHH:MM in timezone), timezone, note, whatsapp,
+state: pending|sent|skipped|cancelled, reason, created_at, sent_at}`. A reminder due while the scheduler is paused waits
+and fires when the pause ends. A submit moves a record's repeat and reminders to its number, a rename or merge moves
+them, a delete removes them; a member who leaves has their repeats turned off and their reminders deleted.
+
 ## Bulk edit
 
 Set one field to one value on up to 1,000 records as a queued job (contract 0119). Inline editing in a list is the

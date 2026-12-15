@@ -38,6 +38,9 @@ an OIDC access token with the `rangka.mcp` scope. Claude, Omilo, Rangka AI or an
 | `rangka_tasks` | `state?` (`open`, `closed`) | Tugas saya: the caller's own newest 50 assignments (contract 0113), as `GET /assignments` |
 | `rangka_assign` | `model`, `name`, `assignees`, `due_on?`, `note?` | Hands the record to members who may read it, as `POST …/assignments`; each new assignee gets a notice. From the embedded assistant `assigned_by.kind` is `assistant`, the notice is inbox only and at most 5 an hour per organisation |
 | `rangka_task_done` | `model`, `name`, `id` | Marks an open assignment done, as `POST …/assignments/{id}/done` |
+| `rangka_repeats` | none | The auto-repeats you may list (contract 0144), as `GET /api/v1/repeats`; read only, a person sets a repeat up in the app (Ulangi) |
+| `rangka_reminders` | `state?` (`pending`, `done`) | Your own reminders (contract 0145), as `GET /reminders`, with the kernel's `now` and your time zone |
+| `rangka_remind` | `model`, `name`, `at`, `note?`, `whatsapp?` | Sets a reminder for yourself on a record you may read, as `POST …/reminders`; `at` is a wall time in your zone or RFC 3339. It can only remind the person the assistant acts for |
 | `rangka_approve` | `id`, `decision` (`approve` or `reject`), `reason?` (needed to reject) | Decides a document approval. A person's browser session only: agent and API-token callers get `human_required` |
 
 Results come as `content: [{type: "text", text: <json>}]` plus `structuredContent`; errors set `isError: true` with

@@ -166,6 +166,12 @@ acts for.
 7. **WhatsApp to the member record's phone only** (0121 §2): never a typed number, so a reminder cannot message
    someone else.
 8. **Kept 90 days after it fired**, as the inbox; the notice itself lives on in the inbox.
+9. **The assistant may set one** (`rangka_remind`), unlike a repeat or a delivery schedule: it only ever reaches the
+   person the assistant acts for, once, so it cannot message anyone else on its own.
+10. **Read the member's phone before the job's transaction** (and the zone, the language): no second connection while
+    the reminder's row is locked. A phone removed in between makes the message go to the number read a moment before.
+11. **The web app proposes times from the kernel's `now`** (GET /reminders), not the device clock, so `serve --today`
+    and a device with a wrong clock propose the right "besok".
 
 ## Limits
 

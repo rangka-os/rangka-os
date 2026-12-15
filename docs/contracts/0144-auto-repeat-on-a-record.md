@@ -184,7 +184,9 @@ A repeat answers `{id, model, record, title, owner: {id, name}, frequency, start
 next_on, upcoming: [day], timezone, last_run_at, last_result, can_edit, mine, created_at, updated_at}`; `upcoming` is
 the next three copy days. Errors: 400 `bad_json` for an unknown key; 422 `not_submittable`, `invalid` (frequency or a
 date not written `YYYY-MM-DD`), `required`, `end_before_start`; 403 `permission_denied`, `scope_limited`; 404 for a
-record the caller cannot see and `repeat_not_found`; 409 `cancelled`, `repeat_limit`.
+record the caller cannot see and `repeat_not_found`; 409 `cancelled`, `repeat_limit`. `end_passed` (422) answers a
+repeat whose next copy from today would fall after `end_on`; `workflow_submit` (422) answers `submit: true` on a model
+with a workflow (0107: only its transitions submit, so copies stay drafts in the initial state).
 
 ### 9. MCP
 
@@ -193,8 +195,8 @@ repeat writes documents on its own later, so a person sets it up in the app (as 
 
 ### 10. Web app
 
-- **Ulangi.** A saved record of a submittable model (draft or submitted) gets "Ulangi…" in the ⋯ menu and an "Ulangi"
-  section in the side panel that shows the repeat in words ("Tiap bulan, mulai 31 Jan 2027 · berikutnya 28 Feb 2027")
+- **Ulangi.** A saved record of a submittable model (draft or submitted, not cancelled) gets "Ulangi…" in the ⋯ menu
+  and a "Pengulangan" section in the side panel that shows the repeat in words ("Tiap bulan, mulai 31 Jan 2027 · berikutnya 28 Feb 2027")
   with Ubah, Jeda / Lanjutkan and Hapus for who may. The dialog asks Ulangi (Tiap hari, Tiap minggu, Tiap bulan,
   Tiap 3 bulan, Tiap 6 bulan, Tiap tahun), Mulai dari (the template's day), Sampai (optional), Setelah dibuat (Simpan
   sebagai draf / Langsung ajukan), Beri tahu saya tiap salinan dibuat, and previews the next three days.
@@ -227,6 +229,13 @@ Made while implementing, with the option most consistent with the existing contr
 9. **Turn off on what will fail every time** (owner left, template gone, cancelled, unreadable) and after three failures
    in a row; a single failure (a unique value, a rule) may be fixed before the next copy.
 10. **No MCP write tool**: like delivery schedules, a repeat acts later on its own.
+11. **A model with a workflow repeats as drafts only** (`workflow_submit`): its submit is a transition (0107 §2) that may
+    ask for values; an automatic copy starts in the initial state for a person to move on.
+12. **The panel section is titled "Pengulangan"** and the dialog's cycle field "Seberapa sering": the catalogue already
+    gives "Ulangi" the meaning "Retry" (a failed request), so the act keeps "Ulangi…" (menu, button) and the nouns differ.
+13. **Copy days are days of `scheduler.timezone`; "today" for setting up is the business's day** (`config.timezone`,
+    `Engine.Today`), as everywhere else; a site sets both to its zone (0031). The web app's preview counts from the
+    browser's day in the person's zone; the kernel's answer (`next_on`, `upcoming`) is the truth.
 
 ## Limits
 

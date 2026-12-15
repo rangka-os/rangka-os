@@ -45,6 +45,8 @@ Most things owners ask for already run in a shipped module. Writing a second one
 | "Kalau [kolom] berubah, kabari Z" (tahap, status, penanggung jawab) | flow `on: <model>.changed` with `fields: [kolom]`; `before.<kolom>` is the old value | `flows/<name>.rk` (contract 0116) |
 | "3 hari sebelum / pada hari / 5 hari setelah [tanggal], kabari Z" | flow `on: <model>.date` with `field:` and `offset_days:` (negative = before); once per record per day | `flows/<name>.rk` (contract 0116) |
 | "Tiap pagi / tiap Senin / tiap tanggal 1 ..." | flow `schedule:` (cron, site timezone) | `flows/<name>.rk` |
+| "Ulangi faktur ini tiap bulan" (one document copied on a cycle) | no flow: "Ulangi" on the record, set up by a person in the app (`PUT /r/<model>/<name>/repeat`, contract 0144); a flow with `for_each` is for billing many records | app |
+| "Ingatkan saya besok jam 9" (one person, one record, one time) | no flow: "Ingatkan saya" on the record (`rangka_remind`, contract 0145); a flow is for reminders driven by data | app |
 | "3 hari setelah X, kalau belum Y, kabari Z" | event flow with one `wait: 3d`, then re-read the record | `flows/<name>.rk` |
 | "Ganti kata-kata pesan pengingat" | the message file's company overlay `custom/message.<name>.rk` (`subject`, `body`); never edit the flow | contract 0116 §7 |
 | a step that needs a person's OK before the flow goes on, not tied to one document | flow `approve:` step | `flows/<name>.rk` |

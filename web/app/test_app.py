@@ -2765,6 +2765,48 @@ def test_multilink_tag_and_filter(page, ctx):
     assert f"Arabika {stamp}" in texts and f"Gula {stamp}" in texts, f"both tagged items show: {texts}"
 
 
+def test_dynamic_link_follows_the_pick(page, ctx):
+    """A dynamic link with a select model field (contract 0142): the input waits for a model, then picks a record of
+    that model; changing the model empties it; the list shows the linked record's title. catatan_uji comes from
+    enable_dynamic_link."""
+    h = owner_http(ctx)
+    stamp = str(int(time.time() * 1000))[-6:]
+    st, lead = h.call("POST", "/api/v1/r/lead", {"lead_name": f"Rina Dinamis {stamp}", "company_name": "Kedai Dinamis", "phone": "0817" + str(int(time.time() * 1000))[-8:]})
+    assert st == 201, f"create lead {st} {lead}"
+    st, cust = h.call("POST", "/api/v1/r/customer", {"customer_name": f"Toko Dinamis {stamp}"})
+    assert st == 201, f"create customer {st} {cust}"
+    open_route(page, ctx, "#/r/catatan_uji/new")
+    wait_form(page, "Simpan")
+    by_label(page, "Judul").fill(f"Catatan {stamp}")
+    box = field_box(page, "Tentang")
+    assert box.locator("input").is_disabled(), "no model picked: the link waits"
+    assert "Pilih untuk dulu" in box.inner_text(), box.inner_text()
+    pick_select(page, "Untuk", "Prospek")
+    pick_link(page, "Tentang", f"Rina Dinamis {stamp}", f"Rina Dinamis {stamp}")
+    page.get_by_role("button", name="Simpan", exact=True).click()
+    page.wait_for_function("() => /^#\\/r\\/catatan_uji\\/CU-\\d+$/.test(location.hash)", timeout=10000)
+    name = page.evaluate("location.hash").rsplit("/", 1)[-1]
+    st, rec = h.call("GET", "/api/v1/r/catatan_uji/" + name)
+    assert st == 200 and rec["jenis"] == "lead" and rec["tentang"] == lead["name"], f"saved {st} {rec}"
+
+    wait_form(page, "Simpan")
+    pick_select(page, "Untuk", "Pelanggan")
+    page.wait_for_function("() => !document.querySelector('.ap-main .rk-field .rk-link-val')", timeout=5000)
+    pick_link(page, "Tentang", f"Toko Dinamis {stamp}", f"Toko Dinamis {stamp}")
+    page.get_by_role("button", name="Simpan", exact=True).click()
+    for _ in range(200):
+        st, rec = h.call("GET", "/api/v1/r/catatan_uji/" + name)
+        if rec.get("jenis") == "customer":
+            break
+        page.wait_for_timeout(50)
+    assert rec["jenis"] == "customer" and rec["tentang"] == cust["name"], f"saved again {rec}"
+
+    page.evaluate("(h) => { location.hash = h; }", "#/r/catatan_uji")
+    wait_rows(page)
+    texts = " ".join(table_rows(page).all_inner_texts())
+    assert f"Toko Dinamis {stamp}" in texts, f"the list shows the customer's title: {texts}"
+
+
 def test_double_submit_sends_one_request(page, ctx):
     posts = []
     page.on("request", lambda r: posts.append(r.url) if r.method == "POST" and re.search(r"/api/v1/r/lead$", r.url) else None)
@@ -5718,6 +5760,25 @@ def enable_item_tags(apps):
         f.write(text.rstrip("\n") + "\n  - name: tags\n    type: multilink\n    to: item_tag\n    label: {id: Label}\n    in_list: true\n    on_delete: set_null\n")
 
 
+# Contract 0142: a note for a lead or a customer, next to the crm models (only test_dynamic_link_follows_the_pick
+# touches it): jenis picks the model, tentang names the record.
+CATATAN_UJI_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: catatan_uji
+label: {id: Catatan uji}
+naming: CU-{####}
+title_field: judul
+fields:
+  - {name: judul, type: data, label: {id: Judul}, required: true, in_list: true}
+  - {name: jenis, type: select, label: {id: Untuk}, options: [{value: lead, label: {id: Prospek}}, {value: customer, label: {id: Pelanggan}}]}
+  - {name: tentang, type: dynamic_link, label: {id: Tentang}, model_field: jenis, in_list: true}
+"""
+
+
+def enable_dynamic_link(apps):
+    with open(os.path.join(apps, "crm", "models", "catatan_uji.rk"), "w") as f:
+        f.write(CATATAN_UJI_RK)
+
+
 def enable_import_def(site):
     """When the kernel knows the `import` kind (S7: schema/0.5/import.json), give the temp site the import the scenarios
     use, so they run live; otherwise they run on mock_feature('imports'). Returns True when written."""
@@ -8102,6 +8163,7 @@ def main():
         enable_catalogue_module(os.path.join(work, "catalogue"), SITE)
         enable_item_active(APPS)
         enable_item_tags(APPS)
+        enable_dynamic_link(APPS)
         enable_rename(APPS)
         enable_workflow(APPS)
         enable_sensitive(APPS)

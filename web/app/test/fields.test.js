@@ -226,3 +226,35 @@ test("multilinkNames reads a multilink value: a list or a comma text, trimmed, w
   assert.deepStrictEqual([...A.multilinkNames(null)], []);
   assert.deepStrictEqual([...A.multilinkNames("")], []);
 });
+
+test("dynLink: a dynamic link with a select model field is a link into the model the record picks (contract 0142)", () => {
+  const A = load();
+  const lampiran = { fields: [
+    { name: "jenis", type: "select", options: [{ value: "faktur_jual" }, { value: "pesanan_beli" }, { value: "rahasia" }] },
+    { name: "dokumen", type: "dynamic_link", model_field: "jenis", peek: ["tanggal"] },
+    { name: "model_lain", type: "data" },
+    { name: "rujukan", type: "dynamic_link", model_field: "model_lain" },
+    { name: "bebas", type: "dynamic_link" },
+  ] };
+  const models = { lampiran, faktur_jual: { fields: [] }, pesanan_beli: { fields: [] }, faktur_baris: { is_child: true, fields: [] } };
+  const [jenis, dokumen, , rujukan, bebas] = lampiran.fields;
+  assert.strictEqual(A.dynSelect(lampiran, dokumen), jenis);
+  assert.strictEqual(A.dynSelect(lampiran, rujukan), null, "a data model field is never followed");
+  assert.strictEqual(A.dynSelect(lampiran, bebas), null);
+  assert.strictEqual(A.dynSelect(lampiran, jenis), null);
+
+  const inv = A.dynLink(models, lampiran, dokumen, { jenis: "faktur_jual", dokumen: "FJ-00001" });
+  assert.deepStrictEqual({ type: inv.type, to: inv.to, dynamic: inv.dynamic, name: inv.name, peek: [...inv.peek] },
+    { type: "link", to: "faktur_jual", dynamic: true, name: "dokumen", peek: ["tanggal"] });
+  assert.strictEqual(dokumen.type, "dynamic_link", "the meta field is left as it is");
+  assert.strictEqual(A.dynLink(models, lampiran, dokumen, { jenis: "pesanan_beli" }).to, "pesanan_beli");
+  assert.strictEqual(A.dynLink(models, lampiran, dokumen, {}), dokumen, "no model picked");
+  assert.strictEqual(A.dynLink(models, lampiran, dokumen, { jenis: "rahasia" }), dokumen, "a model the person's meta does not hold");
+  assert.strictEqual(A.dynLink(models, lampiran, dokumen, { jenis: "faktur_baris" }), dokumen, "not an option, and a child model");
+  assert.strictEqual(A.dynLink(models, lampiran, rujukan, { model_lain: "faktur_jual" }), rujukan);
+  assert.strictEqual(A.dynLink(models, lampiran, jenis, { jenis: "faktur_jual" }), jenis);
+
+  assert.deepStrictEqual([...A.dynStale(lampiran, "jenis", { jenis: "faktur_jual", dokumen: "FJ-00001" })], ["dokumen"]);
+  assert.deepStrictEqual([...A.dynStale(lampiran, "jenis", { jenis: "faktur_jual", dokumen: "" })], []);
+  assert.deepStrictEqual([...A.dynStale(lampiran, "model_lain", { rujukan: "X" })], [], "a data model field keeps its link");
+});

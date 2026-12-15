@@ -401,6 +401,7 @@
     if (f === "status" && mm.is_submittable) return h(R.StatusChip, { status: rec.status || eng.status(m, rec) });
     var fd = eng.field(m, f);
     if (!fd) return v == null ? "" : String(v);
+    if (RA.dynLink) fd = RA.dynLink(ctx.meta.models, mm, fd, rec); // contract 0142: a link into the model the row picks
     if (fd.type === "password") return "••••••";
     if (v == null || v === "") return fd.type === "check" ? h("span", { style: { color: "var(--faint)" } }, "—") : "";
     if (fd.type === "select") return optChip(fd, v);

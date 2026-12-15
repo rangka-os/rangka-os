@@ -48,6 +48,8 @@
   function editableFromList(mm, f) {
     if (!canWrite(mm) || f.name === "name") return false;
     if (f.compute || f.read_only) return false;
+    // a dynamic link's select model field changes with the link, in the form (contract 0142)
+    if (f.type === "select" && (mm.fields || []).some(function (x) { return x.type === "dynamic_link" && x.model_field === f.name; })) return false;
     return !(mm.workflow && mm.workflow.field === f.name);
   }
 

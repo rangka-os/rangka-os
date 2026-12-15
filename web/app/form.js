@@ -650,6 +650,7 @@
       var cur = recRef.current;
       if (!cur) return;
       var n = clone(cur), fd = eng.field(m, name), dep = RA.defaultsTouching(mm, name);
+      if (RA.dynStale && cur[name] !== v) RA.dynStale(mm, name, cur).forEach(function (d) { n[d] = ""; }); // another model: the old pick is void (0142)
       n[name] = v;
       if (dep.length) eng.applyDefaults(m, n, dep);
       eng.compute(m, n);
@@ -1130,7 +1131,7 @@
       var fold = sectionFold(fs, i, layout.length, ro, function (f) { return srvErr.fields[f.name]; },
         function (f) { return !f.compute && !f.read_only && !blankValue(f, rec[f.name]) && (touched[f.name] || !isNew); });
       var filled = fs.filter(function (f) { return f.type !== "table" && !blankValue(f, rec[f.name]); });
-      var text = filled.length ? filled.slice(0, 2).map(function (f) { return L(f.label) + " " + RA.fieldPlain(ctx, f, rec[f.name]); }).join(", ") : T("Belum diisi");
+      var text = filled.length ? filled.slice(0, 2).map(function (f) { return L(f.label) + " " + RA.fieldPlain(ctx, RA.dynLink ? RA.dynLink(ctx.meta.models, mm, f, rec) : f, rec[f.name]); }).join(", ") : T("Belum diisi");
       return { foldable: fold.foldable, keepOpen: fold.keepOpen, text: text };
     }
     function section(i) {
@@ -1172,7 +1173,7 @@
             return h(React.Fragment, { key: ci }, c.head ? h(RA.FieldEditor, { ctx: ctx, model: m, field: c.head, rec: rec, readOnly: true, onChange: change }) : null,
               h("dl", { className: "ap-ro-list" }, c.fields.map(function (f) {
                 return h("div", { key: f.name, className: WIDE_RO[f.type] ? "wide" : undefined }, h("dt", null, L(f.label)),
-                  h("dd", null, f.type === "select" && f.chip && rec[f.name] ? RA.cellFor(m, f.name, rec, ctx) : RA.fieldText(ctx, f, rec[f.name])));
+                  h("dd", null, f.type === "select" && f.chip && rec[f.name] ? RA.cellFor(m, f.name, rec, ctx) : RA.fieldText(ctx, RA.dynLink ? RA.dynLink(ctx.meta.models, mm, f, rec) : f, rec[f.name])));
               })));
           }),
           grids.map(function (f) { return h("div", { key: f.name, className: flat.length ? "ap-ro-grid" : undefined }, fieldEl(f.name)); }));

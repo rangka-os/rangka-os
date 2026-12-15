@@ -85,3 +85,10 @@ test("progress and result texts", () => {
   for (const s of ["done", "cancelled", "failed"]) assert.strictEqual(B.bulkEnded({ state: s }), true);
   assert.strictEqual(B.bulkHash("blk_1 2"), "#/ubah-massal/blk_1%202");
 });
+
+test("a dynamic link's select model field is edited in the form only (contract 0142)", () => {
+  const mm = { can: { write: true }, fields: [{ name: "jenis", type: "select" }, { name: "dokumen", type: "dynamic_link", model_field: "jenis" },
+    { name: "tahap", type: "select" }, { name: "model_lain", type: "data" }, { name: "rujukan", type: "dynamic_link", model_field: "model_lain" }] };
+  assert.deepStrictEqual(B.listEditableFields(mm).map((f) => f.name), ["tahap", "model_lain"]);
+  assert.deepStrictEqual(B.bulkEditableFields(mm).map((f) => f.name), ["tahap", "model_lain"]);
+});

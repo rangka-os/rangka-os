@@ -20,7 +20,8 @@
  *
  * Pure helpers (unit-tested in test/fields.test.js): parseNumber, formatNumber, defaultsTouching, fieldIssues (the
  * checks of contract 0111 §5 with the kernel's messages), checkMessage, valueMissing, checkAttrs, passwordHint,
- * timeSeconds, plainValue.
+ * timeSeconds, plainValue, and dynSelect, dynLink, dynStale (a dynamic_link with a select model field, contract 0142:
+ * it is edited, shown and peeked as a link into the model the record picks; with no model picked its input waits).
  */
 (function (global) {
   "use strict";
@@ -269,6 +270,38 @@
   }
   RA.multilinkNames = multilinkNames;
 
+  /** A dynamic_link whose model_field is a select of mm (contract 0142): the select field, else null (no model field, a
+   *  data model field, which is never followed, or any other field). */
+  function dynSelect(mm, f) {
+    if (!mm || !f || f.type !== "dynamic_link" || !f.model_field) return null;
+    var s = (mm.fields || []).filter(function (x) { return x.name === f.model_field; })[0];
+    return s && s.type === "select" ? s : null;
+  }
+  RA.dynSelect = dynSelect;
+
+  /** Field f of model mm as the link it is in record rec (contract 0142): a dynamic_link whose select model field picks
+   *  a model the select lists and the person's meta knows (models holds GET /meta's models) reads as {type: "link",
+   *  to: <that model>, dynamic: true}, so pickers, peeks, titles and link chips treat it as one. Any other field, or
+   *  a dynamic link with no model picked, comes back as it is. */
+  function dynLink(models, mm, f, rec) {
+    var sel = dynSelect(mm, f);
+    var to = sel && rec ? rec[f.model_field] : null;
+    if (!to || !(sel.options || []).some(function (o) { return o.value === to; })) return f;
+    var tm = (models || {})[to];
+    if (!tm || tm.is_child) return f;
+    return Object.assign({}, f, { type: "link", to: to, dynamic: true });
+  }
+  RA.dynLink = dynLink;
+
+  /** The dynamic links of mm that a change of field name leaves pointing into the wrong model (contract 0142): the
+   *  names of those whose select model field is name and that hold a value in rec. The form empties them. */
+  function dynStale(mm, name, rec) {
+    return ((mm && mm.fields) || []).filter(function (f) {
+      return f.model_field === name && dynSelect(mm, f) && rec && rec[f.name] != null && rec[f.name] !== "";
+    }).map(function (f) { return f.name; });
+  }
+  RA.dynStale = dynStale;
+
   /* ================================================================ browser only from here */
   var React = global.React, R = global.Rangka;
   if (!React || !R || !global.document) return;
@@ -390,13 +423,14 @@
   }
 
   /* ---------------------------------------------------------------- link field with server search */
-  function linkRecord(ctx, to, rec, peek) {
+  function linkRecord(ctx, to, rec, peek, dynamic) {
     var eng = ctx.eng;
     return {
       id: rec.name,
       title: (to === "user" ? rec.full_name : eng.title(to, rec)) || String(rec.name),
       sub: rec.city || rec.uom || "",
-      fields: (peek || []).map(function (pf) {
+      // a dynamic link's peek names fields of several models (contract 0142): each target shows the ones it has
+      fields: (peek || []).filter(function (pf) { return !dynamic || !!eng.field(to, pf) || pf === "name" || pf === "status"; }).map(function (pf) {
         var fd = eng.field(to, pf);
         var v = rec[pf];
         return [fd ? L(fd.label) : pf, fd && fd.type === "int" && /days$/.test(pf) ? formatNumber(v) + " hari" : fd && fd.type === "link" ? ctx.cache.title(fd.to, v) || "—" : fieldText(ctx, fd, v)];
@@ -434,8 +468,8 @@
 
     var cur = p.value ? ctx.cache.lookup(to, p.value) : null;
     if (p.value && !cur) ctx.cache.title(to, p.value); // fetched in the background, the next render has it
-    var recs = hits.map(function (x) { return linkRecord(ctx, to, x, f.peek); });
-    if (p.value && !recs.some(function (r) { return r.id === p.value; })) recs.unshift(cur ? linkRecord(ctx, to, cur, f.peek) : { id: p.value, title: String(p.value) });
+    var recs = hits.map(function (x) { return linkRecord(ctx, to, x, f.peek, f.dynamic); });
+    if (p.value && !recs.some(function (r) { return r.id === p.value; })) recs.unshift(cur ? linkRecord(ctx, to, cur, f.peek, f.dynamic) : { id: p.value, title: String(p.value) });
     var tm = (ctx.meta.models || {})[to];
 
     function open() { if (q === null) setQ(""); }
@@ -551,6 +585,7 @@
 
     function set(i, k, v) {
       var n = rows.map(function (r) { return Object.assign({}, r); });
+      if (n[i][k] !== v) dynStale(cm, k, n[i]).forEach(function (d) { n[i][d] = ""; }); // a new model: the old pick is void (0142)
       n[i][k] = v;
       var dep = defaultsTouching(cm, k);
       if (dep.length) eng.applyDefaults(f.of, n[i], dep);
@@ -568,9 +603,15 @@
     /** One cell's editor or text, and the class its table cell takes ("n" right-aligns numbers). */
     function body(r, i, c) {
       var v = r[c.name], lbl = L(c.label) + " baris " + (i + 1), num = numeric(c);
+      var dsel = dynSelect(cm, c);
+      if (dsel) { // contract 0142: a link into the model the row picks; none picked yet, the cell waits
+        c = dynLink(ctx.meta.models, cm, c, r);
+        if (c.type !== "link" && !ro && !c.read_only) return { el: h("input", { className: "rk-cell", value: v == null ? "" : String(v), disabled: true, "aria-label": lbl,
+          placeholder: T("Pilih {field} dulu", { field: String(L(dsel.label) || dsel.name).toLowerCase() }) }) };
+      }
       if (c.type === "link") {
         if (ro || c.read_only) return { el: h("div", { className: "rk-cell-item" }, h("b", null, v ? ctx.cache.title(c.to, v) : "—"), v ? h("small", null, v) : null) };
-        return { cls: "ap-grid-link", el: h(GridLink, { ctx: ctx, field: c, value: v, label: lbl, onChange: function (x) { set(i, c.name, x); } }) };
+        return { cls: "ap-grid-link", el: h(GridLink, { key: c.dynamic ? "dyn-" + c.to : undefined, ctx: ctx, field: c, value: v, label: lbl, onChange: function (x) { set(i, c.name, x); } }) };
       }
       if (c.type === "select" && (ro || c.compute || c.read_only)) {
         var st = fieldPlain(ctx, c, v);
@@ -649,6 +690,9 @@
   function FieldEditor(p) {
     var ctx = p.ctx, m = p.model, f = p.field, rec = p.rec, v = rec[f.name], label = L(f.label) || f.name, id = fid(m, f.name);
     function set(x) { p.onChange(f.name, x); }
+    // contract 0142: a dynamic link with a select model field is a link into the model the record picks
+    var dsel = dynSelect((ctx.meta.models || {})[m], f);
+    if (dsel) f = dynLink(ctx.meta.models, ctx.meta.models[m], f, rec);
     if (f.type === "heading") {
       // layout only (contract 0111 §4): a sub-heading across the row, its help under it
       return h("div", { className: "ap-fhead" }, h("h3", { className: "ap-fhead-t" }, label), f.help ? h("p", { className: "ap-fhead-help" }, L(f.help)) : null);
@@ -669,6 +713,12 @@
     }
     var hint = p.error ? undefined : p.hint;
     var ca = checkAttrs(f);
+    if (dsel && f.type === "dynamic_link") {
+      // no model picked yet, or one this person cannot open: the input waits, saying why
+      var picked = rec[dsel.name], po = picked && (dsel.options || []).filter(function (o) { return o.value === picked; })[0];
+      return h(R.Field, { id: id, label: label, required: f.required, value: v == null ? "" : String(v), disabled: true, error: p.error,
+        hint: p.error ? undefined : picked ? T("Kamu tidak punya akses ke {model}", { model: po ? L(po.label) : picked }) : T("Pilih {field} dulu", { field: String(L(dsel.label) || dsel.name).toLowerCase() }) });
+    }
     switch (f.type) {
       case "time":
         return h(R.Field, { id: id, label: label, required: f.required, type: "time", value: v == null ? "" : String(v), error: p.error, hint: hint,
@@ -699,7 +749,7 @@
           minLength: ca.minLength, maxLength: ca.maxLength, onChange: set });
         break;
       case "link":
-        return h(LinkInput, { ctx: ctx, field: f, id: id, label: label, required: f.required, value: v, error: p.error, hint: hint, filter: p.linkFilter, onChange: set });
+        return h(LinkInput, { key: f.dynamic ? "dyn-" + f.to : undefined, ctx: ctx, field: f, id: id, label: label, required: f.required, value: v, error: p.error, hint: hint, filter: p.linkFilter, onChange: set });
       case "multilink":
         return h(MultiLinkInput, { ctx: ctx, field: f, id: id, label: label, required: f.required, value: v, error: p.error, hint: hint, onChange: set });
       case "date":

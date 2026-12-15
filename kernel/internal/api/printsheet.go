@@ -107,8 +107,10 @@ func (s *Server) writeSheet(w http.ResponseWriter, r *http.Request, c *caller, s
 			"message": "PDF belum tersedia di server ini. Buka versi HTML lalu cetak dari browser (Ctrl+P → Simpan sebagai PDF).", "hint": hint}})
 		return
 	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "export_failed", "PDF gagal dibuat.")
+	if err != nil { // as a document's print: the person can still print the HTML page
+		s.logf("export: pdf %s: %v", base, err)
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": map[string]any{"code": "pdf_failed",
+			"message": "PDF gagal dibuat. Coba lagi atau cetak dari versi HTML.", "hint": hint}})
 		return
 	}
 	w.Header().Set("Content-Type", "application/pdf")

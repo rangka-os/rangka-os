@@ -107,6 +107,8 @@ Exactly those of the CSV, because the page is built from the same call:
   past the limit `429 pdf_slowed` with `Retry-After`; the HTML page is never limited.
 - Without Chromium (or `RANGKA_CHROMIUM=off`), `format=pdf` answers `501 pdf_unavailable` with `hint`, the same
   request with `format=html` (0120 §6), before counting a PDF.
+- A Chromium that fails (or passes its 60 s) answers `500 pdf_failed` with the same `hint`, as a document's print
+  does; the web app then opens the printed page too.
 - `HEAD` with `format=pdf` answers the PDF's headers without starting Chromium or counting a PDF (as a document's
   print, 0008).
 
@@ -115,8 +117,8 @@ Exactly those of the CSV, because the page is built from the same call:
 The list toolbar gets **Unduh** on the Daftar and Laporan (Rincian) views when `meta` says `can.export` and no change
 set is previewed: Excel (.xlsx), CSV, CSV untuk Excel Indonesia (;), PDF, the same menu as the pivot's (0120 §10). It
 sends the search, the filters (quick filters, the view's, a drill's), the sort, the visible columns and "Ditugaskan
-ke saya". PDF saves the kernel's file; on `501 pdf_unavailable` the printed page opens in a new tab (print it from the
-browser). This is the list button 0024 §7 left for later.
+ke saya". PDF saves the kernel's file; on `501 pdf_unavailable` or `500 pdf_failed` the printed page opens in a new tab
+(print it from the browser). The pivot's and report's menu does the same. This is the list button 0024 §7 left for later.
 
 ## Decisions made while writing this contract
 
@@ -169,7 +171,8 @@ browser). This is the list button 0024 §7 left for later.
   a link's title), sort, money cells and totals; a filter printed as written; outlet staff see only their outlet and
   no hidden pay column or total; head office without the export grant gets 403 for html and pdf; `format=doc` 400;
   501 with the `format=html` hint; a saved view's name and rows; CSV unchanged. A fake Chromium checks the list and
-  pivot PDFs (`application/pdf`, filename), that each counts one `pdf_month` and that a `HEAD` counts none. The pivot page names the view, axes,
+  pivot PDFs (`application/pdf`, filename), that each counts one `pdf_month` and that a `HEAD` counts none; a failing
+  one answers `500 pdf_failed` with the hint. The pivot page names the view, axes,
   values and count; the report page has the letterhead.
 - `web/app/test/api.test.js`: `exportList` and `listPageUrl` build the list's query; 501 surfaces as `pdf_unavailable`.
 - `web/app/test_app.py` `test_list_download_pdf`: Unduh on the invoice list offers Excel, CSV and PDF; PDF downloads a

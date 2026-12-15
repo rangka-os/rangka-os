@@ -132,6 +132,20 @@ func TestExportPrintPDF(t *testing.T) {
 	}
 }
 
+// Contract 0148: a Chromium that fails answers 500 pdf_failed with the printed page's address, as a document's print does.
+func TestExportPrintPDFFailed(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "chromium")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\necho boom >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RANGKA_CHROMIUM", p)
+	w := viewsEnv(t)
+	r := w.owner.do("GET", "/api/v1/export/r/crew?format=pdf", nil)
+	if r.Status != 500 || get(r.JSON, "error", "code") != "pdf_failed" || !strings.Contains(fmt.Sprint(get(r.JSON, "error", "hint")), "format=html") {
+		t.Fatalf("failed pdf: %d %s", r.Status, r.Body)
+	}
+}
+
 // Contract 0148: the pivot and report pages carry the letterhead, the axes and filters, the repeated header row.
 func TestExportPivotReportPrint(t *testing.T) {
 	t.Setenv("RANGKA_CHROMIUM", "off")

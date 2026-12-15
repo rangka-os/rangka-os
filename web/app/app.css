@@ -2252,3 +2252,61 @@ body .ap-cal-month .ap-cal-ev-edit, body .ap-cal-daycol .ap-cal-ev-edit { min-he
 @media (max-width: 767px) {
   .ap-tj-acts > .rk-btn { flex: 1 1 auto; justify-content: center; }
 }
+/* ---- Galeri (contract 0146): a grid of card links; photos lazy, far cards skipped by content-visibility */
+.ap-gal-wrap { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ap-gal { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+@media (max-width: 480px) { .ap-gal { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }
+.ap-gal-item { min-width: 0; content-visibility: auto; contain-intrinsic-size: auto 260px; }
+.ap-gal-card { display: flex; flex-direction: column; gap: 2px; height: 100%; padding: 0 0 10px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-lg);
+  background: var(--surface); color: var(--ink); text-decoration: none; }
+.ap-gal-card:hover { border-color: var(--line-strong); }
+.ap-gal-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ap-gal-ph { display: flex; align-items: center; justify-content: center; aspect-ratio: 1 / 1; margin-bottom: 6px; overflow: hidden; background: var(--soft); }
+.ap-gal-ph.t0 { background: color-mix(in srgb, var(--brand) 14%, var(--soft)); } .ap-gal-ph.t1 { background: color-mix(in srgb, var(--info) 14%, var(--soft)); }
+.ap-gal-ph.t2 { background: color-mix(in srgb, var(--ok) 14%, var(--soft)); } .ap-gal-ph.t3 { background: color-mix(in srgb, var(--warn) 14%, var(--soft)); }
+.ap-gal-ph.t4 { background: color-mix(in srgb, var(--bad) 12%, var(--soft)); } .ap-gal-ph.t5 { background: var(--soft); }
+.ap-gal-ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ap-gal-ph i { font: 600 24px/1 var(--font-sans); font-style: normal; color: var(--ink-2); }
+.ap-gal-t, .ap-gal-s { padding: 0 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ap-gal-t { font: 500 14px/20px var(--font-sans); }
+.ap-gal-s { color: var(--muted); font: 400 13px/18px var(--font-sans); }
+.ap-gal-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; min-height: 32px; color: var(--muted); font: 400 13px/18px var(--font-sans); }
+.ap-gal-err { color: var(--bad); }
+.ap-gal-sentinel { height: 1px; }
+
+/* ---- Saring (contract 0147 §1): the filter panel, left of the view from 1024px, above it below */
+.ap-side-wrap { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ap-side-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+@media (min-width: 1024px) { .ap-side-wrap { display: grid; grid-template-columns: 232px minmax(0, 1fr); align-items: start; gap: 16px; } }
+.ap-fp { display: flex; flex-direction: column; gap: 14px; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+@media (max-width: 1023px) { .ap-fp { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); } }
+.ap-fp-sec { min-width: 0; }
+.ap-fp-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.ap-fp-head h3 { margin: 0; color: var(--ink); font: 600 13px/18px var(--font-sans); }
+.ap-fp-list { display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 0; list-style: none; }
+.ap-fp-val, .ap-fp-fixed { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 32px; padding: 4px 8px;
+  border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-2); font: 400 13px/18px var(--font-sans); text-align: left; }
+.ap-fp-val { cursor: pointer; }
+.ap-fp-val:hover { background: var(--soft); color: var(--ink); }
+.ap-fp-val:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.ap-fp-val.on { background: var(--selected); color: var(--selected-ink); font-weight: 500; }
+.ap-fp-fixed { color: var(--muted); }
+.ap-fp-l { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ap-fp-n { flex: none; font-variant-numeric: tabular-nums; }
+.ap-fp-more, .ap-fp-clear { padding: 4px 8px; border: 0; background: none; color: var(--brand); font: 500 13px/18px var(--font-sans); cursor: pointer; border-radius: var(--r-sm); }
+.ap-fp-more:focus-visible, .ap-fp-clear:focus-visible { outline: 2px solid var(--focus); }
+.ap-fp-err { margin: 0; color: var(--bad); font: 400 13px/18px var(--font-sans); }
+.ap-fp-loading { display: flex; flex-direction: column; gap: 6px; padding: 4px 8px; }
+@media (pointer: coarse) { .ap-fp-val, .ap-fp-fixed { min-height: var(--touch); } }
+
+/* ---- Pintasan keyboard (contract 0147 §2) */
+.ap-keys { display: flex; flex-direction: column; gap: 12px; }
+.ap-keys > p { margin: 0; }
+.ap-keys-t { width: 100%; border-collapse: collapse; font: 400 14px/20px var(--font-sans); color: var(--ink); }
+.ap-keys-t th { padding: 6px 8px; border-bottom: 1px solid var(--line); color: var(--muted); font-weight: 500; font-size: 13px; text-align: left; }
+.ap-keys-t td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.ap-keys-t tr.off td { color: var(--muted); }
+.ap-keys-k { white-space: nowrap; }
+.ap-keys-k kbd { display: inline-block; min-width: 22px; padding: 1px 6px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: var(--r-sm);
+  background: var(--soft); color: var(--ink); font: 500 12px/18px var(--font-sans); text-align: center; }
+.ap-keys-off { display: block; color: var(--muted); font-size: 12px; }

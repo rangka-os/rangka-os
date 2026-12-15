@@ -1074,6 +1074,9 @@
         return Object.assign({}, it, { onSelect: function (q) { if (it.hash) RA.navigate(it.hash); else if (p.onAsk) p.onAsk(q); } });
       }) };
     });
+    // the keyboard shortcut map (contract 0147 §2), from ⌘K as well as "?"
+    if (RA.openShortcutMap) groups.push({ label: T("Bantuan"), items: [{ id: "keys", label: T("Pintasan keyboard"), icon: "help", kbd: "?",
+      onSelect: function () { setTimeout(RA.openShortcutMap, 0); } }] });
     return h(R.CommandMenu, { groups: groups, ask: false, onQuery: onQuery, placeholder: T("Cari halaman atau data, atau buat baru…"), onClose: p.onClose });
   }
 
@@ -1866,6 +1869,7 @@
           h("main", { className: "ap-main", key: (me && me.org || "") + JSON.stringify(route) + "#" + rev, "aria-busy": switching ? "true" : undefined }, h(Page, { route: route, meta: meta, features: features, home: home, readOnly: !!previewCs || offline })), tabBar),
         switchAt ? h(SwitcherMenu, { at: switchAt, items: switcherItems(), onClose: function () { setSwitchAt(null); } }) : null,
         noticePanel,
+        RA.ShortcutHost ? h(RA.ShortcutHost, { key: "keys" }) : null, // "?" and its map (contract 0147 §2)
         cmdOpen ? h(CommandPalette, { meta: meta, features: features, nav: sideNavItems, api: api, eng: eng, readOnly: !!previewCs || offline, onAsk: aiOn ? askRaka : null, onClose: function () { setCmdOpen(false); } }) : null,
         aiOn ? h(RA.AssistantRoot, { key: aiKey, api: api, storageKey: aiKey, getContext: aiPage, navigate: RA.navigate, tuckFor: ".ap-counter-bar",
           onPreview: aiPreview, onOpenUbah: aiOpenUbah, blocked: function () { return expiredRef.current; }, control: aiRef }) : null,

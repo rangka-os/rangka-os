@@ -475,6 +475,15 @@
     var u = RA.useUbah ? RA.useUbah() : { on: false };
     var dls = useState(null), ubahDialog = dls[0], setUbahDialog = dls[1]; // "field" | "approval" | "automation" | "message" | "print"
     var tbs = useState(function () { return takeNextTab(m, routeName); }), tab = tbs[0], setTab = tbs[1]; // the form layout's tab on show (null: the first)
+    // keyboard shortcuts (contract 0147 §2): Ctrl/⌘+S and Ctrl/⌘+Enter press Simpan and Ajukan when the form shows them
+    // (keysRef, set with the buttons below), n a new record, j/k the next and previous record of the list
+    var keysRef = useRef({});
+    if (RA.useShortcuts) RA.useShortcuts(function () {
+      var k = keysRef.current || {};
+      return { save: k.save || null, submit: k.submit || null,
+        "new": !p.single && allowed("create") && !ctx.readOnly ? function () { ctx.navigate("#/r/" + m + "/new"); } : null,
+        next: p.single ? null : function () { stepRecord(1); }, prev: p.single ? null : function () { stepRecord(-1); } };
+    });
     var sos = useState({}), secOpen = sos[0], setSecOpen = sos[1]; // sections the person opened (true) or folded (false) by hand
     var fos = useState(false), filesOff = fos[0], setFilesOff = fos[1]; // Attachments found files off: drop "Lampiran"
     var lks = useState(false), linksOff = lks[0], setLinksOff = lks[1]; // nothing visible links to the record: drop "Terkait"
@@ -756,6 +765,15 @@
       }
       if (!routeName) return;
       ctx.api.get(m, routeName).then(accept, function () {});
+    }
+
+    /** j/k: the next or previous record of the list last seen for this model (contract 0147 §2); never over unsaved edits. */
+    function stepRecord(dir) {
+      if (dirtyRef.current) { ctx.toast("warn", T("Simpan dulu perubahanmu")); return; }
+      var cur = recRef.current, r = RA.neighbour(RA.rememberedOrder ? RA.rememberedOrder(ctx, m) : [], (cur && cur.name) || routeName, dir);
+      if (r.name) ctx.navigate("#/r/" + m + "/" + enc(r.name));
+      else if (r.end) ctx.toast("info", r.end === "last" ? T("Ini data terakhir di daftar") : T("Ini data pertama di daftar"));
+      else ctx.toast("info", T("Buka dari daftar dulu"), T("Data berikutnya mengikuti urutan daftar yang terakhir kamu buka."));
     }
 
     function save() {
@@ -1286,6 +1304,14 @@
         title: held ? T("Simpan dulu perubahanmu") : undefined, onClick: function () { pressButton(s); } });
     });
     acts = scriptBtns.concat(acts);
+    // the chords press exactly these buttons, and say so to assistive technology (contract 0147 §2)
+    var hasAct = function (k) { return acts.some(function (a) { return a && a.key === k; }); };
+    keysRef.current = { save: hasAct("save") && !busy ? save : null, submit: hasAct("submit") && !busy ? function () { submit(false); } : null };
+    acts = acts.map(function (a) {
+      if (a && a.key === "save") return React.cloneElement(a, { "aria-keyshortcuts": "Control+S Meta+S" });
+      if (a && a.key === "submit") return React.cloneElement(a, { "aria-keyshortcuts": "Control+Enter Meta+Enter" });
+      return a;
+    });
     if (more.length) acts.unshift(h(MoreMenu, { key: "more", items: more, disabled: !!busy }));
 
     var lockNote = locked && !(own && !bannerOn) ? h("div", { className: "rk-doc-lock" }, h(R.Icon, { name: "lock" }),

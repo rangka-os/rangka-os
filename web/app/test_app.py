@@ -8282,6 +8282,379 @@ def test_field_masking(page, ctx):
         assert "081277778888" not in text and "5250123" not in text, f"a masked value reached the browser: {url}"
 
 
+# ---------------------------------------------------------------------------------------------- gallery, filter panel, shortcuts (0146, 0147)
+PRODUK_GALERI_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: produk_galeri
+label: {id: Produk galeri}
+icon: image
+naming: PG-{#####}
+title_field: nama
+fields:
+  - {name: nama, type: data, label: {id: Nama}, required: true, in_list: true}
+  - {name: gambar, type: url, label: {id: Gambar}}
+  - {name: kategori, type: select, label: {id: Kategori}, in_list: true, options: [{value: minuman, label: {id: Minuman}}, {value: makanan, label: {id: Makanan}}, {value: alat, label: {id: Alat}}]}
+  - {name: harga, type: currency, label: {id: Harga}, in_list: true}
+  - {name: owner, type: link, to: user, label: {id: Penanggung jawab}}
+permissions:
+  - {role: sales_rep, read: true, if: owner == user.name}
+  - {role: sales_manager, read: true, create: true, write: true, delete: true}
+views:
+  default: gallery
+  gallery: {image: gambar, title: nama, sub: harga}
+"""
+
+FOTO_ASET_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: foto_aset
+label: {id: Foto aset}
+icon: image
+naming: AST-{###}
+title_field: nama
+fields:
+  - {name: nama, type: data, label: {id: Nama}, required: true, in_list: true}
+  - {name: foto, type: image, label: {id: Foto}}
+  - {name: lokasi, type: data, label: {id: Lokasi}, in_list: true}
+permissions:
+  - {role: sales_manager, read: true, create: true, write: true}
+views:
+  default: gallery
+  gallery: {image: foto, sub: lokasi}
+"""
+
+GALLERY_N = 200
+GAL_CATS = ("minuman", "makanan", "alat")
+
+
+def enable_gallery_panel(apps):
+    """Contracts 0146 and 0147: a 200-product gallery on url photos (a sales rep reads only their own) and assets with
+    an uploaded photo; no other scenario touches them."""
+    crm = os.path.join(apps, "crm")
+    for rel, text in (("models/produk_galeri.rk", PRODUK_GALERI_RK), ("models/foto_aset.rk", FOTO_ASET_RK)):
+        with open(os.path.join(crm, rel), "w") as f:
+            f.write(text)
+
+
+def gallery_products(ctx):
+    """GALLERY_N products, made once per run: every third without a photo; kategori in turn; one in ten the sales rep's.
+    Returns the counts the panel must show: {"kategori": {...}, "sales_kategori": {...}}."""
+    if "gallery" in ctx.mock_state:
+        return ctx.mock_state["gallery"]
+    h = owner_http(ctx)
+    counts = {"kategori": {}, "sales_kategori": {}}
+    for i in range(GALLERY_N):
+        cat = GAL_CATS[i % 3] if i % 7 else ""
+        body = {"nama": f"Produk {i:03d}", "harga": 1000 * (i + 1), "owner": RECORDS[SALES[0]] if i % 10 == 0 else RECORDS[MANAGER[0]]}
+        if cat:
+            body["kategori"] = cat
+            counts["kategori"][cat] = counts["kategori"].get(cat, 0) + 1
+            if i % 10 == 0:
+                counts["sales_kategori"][cat] = counts["sales_kategori"].get(cat, 0) + 1
+        if i % 3:
+            body["gambar"] = f"{ctx.base}/app/icons/icon-192.png?n={i}"
+        st, b = h.call("POST", "/api/v1/r/produk_galeri", body)
+        assert st == 201, (st, b)
+    ctx.mock_state["gallery"] = counts
+    return counts
+
+
+def phone_page(page, ctx, throttle=4):
+    """A 390x844 touch phone context with the CPU slowed `throttle` times through CDP ("mid-tier mobile"): (context, page)."""
+    c = page.context.browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, device_scale_factor=2,
+                                         locale="id-ID", service_workers="block")
+    p = c.new_page()
+    p.route("**/api/v1/onboarding/tours", lambda r: _json(r, 200, TOURS_SEEN) if r.request.method == "GET" else r.continue_())
+    errs = []
+    p.on("pageerror", lambda e: errs.append(str(e)))
+    p.on("console", lambda m: errs.append(m.text) if m.type == "error" and not m.text.startswith("Failed to load resource") else None)
+    p.errs = errs
+    if throttle:
+        c.new_cdp_session(p).send("Emulation.setCPUThrottlingRate", {"rate": throttle})
+    return c, p
+
+
+SCROLL_GALLERY_JS = """async () => {
+  const gal = document.querySelector('.ap-gal');
+  let sc = gal.parentElement;
+  while (sc && sc !== document.body && !(/(auto|scroll)/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight)) sc = sc.parentElement;
+  if (!sc || sc === document.body) sc = document.scrollingElement;
+  const lt = [];
+  const po = new PerformanceObserver((l) => { for (const e of l.getEntries()) lt.push(Math.round(e.duration)); });
+  po.observe({ entryTypes: ['longtask'] });
+  const gaps = [];
+  let last = performance.now();
+  const t0 = last;
+  while (performance.now() - t0 < 90000) {
+    await new Promise((r) => requestAnimationFrame(r));
+    const now = performance.now();
+    gaps.push(now - last); last = now;
+    sc.scrollTop += 90;  // a steady swipe: 90 px a frame
+    const n = document.querySelectorAll('.ap-gal-card').length;
+    if (n >= %d && sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 2) break;
+  }
+  await new Promise((r) => setTimeout(r, 300));
+  po.disconnect();
+  gaps.shift();
+  const sorted = gaps.slice().sort((a, b) => a - b);
+  return { frames: gaps.length, p95: Math.round(sorted[Math.floor(sorted.length * 0.95)] || 0), worst: Math.round(sorted[sorted.length - 1] || 0),
+    longtasks: lt, cards: document.querySelectorAll('.ap-gal-card').length, ms: Math.round(performance.now() - t0) };
+}""" % GALLERY_N
+
+
+def test_gallery_200_smooth(page, ctx):
+    """Contract 0146 acceptance: 200 products in the gallery on a mid-range phone (390x844 touch, CPU slowed 4x through
+    CDP). Photos load lazily (well under 40 requested before scrolling), pages of 48 append as the end comes near, and
+    scrolling to the last card has no long task over 200 ms and a 95th percentile frame gap under 50 ms. Then Galeri
+    is saved as a view and applied again."""
+    gallery_products(ctx)
+    c, p = phone_page(page, ctx, throttle=4)
+    try:
+        imgs, lists = [], []
+        p.on("request", lambda r: imgs.append(r.url) if "/app/icons/icon-192.png?n=" in r.url else (lists.append(urllib.parse.unquote_plus(r.url)) if "/api/v1/r/produk_galeri?" in r.url else None))
+        open_route(p, ctx, "#/r/produk_galeri")
+        p.locator(".ap-gal-card").nth(47).wait_for(timeout=30000)
+        assert p.locator(".rk-viewswitch").get_by_role("button", name="Galeri").get_attribute("aria-pressed") == "true", "views.default: gallery opens the gallery"
+        p.wait_for_timeout(1500)  # let the first photos settle
+        first = len(set(imgs))
+        assert lists and "limit=48" in lists[0] and "offset=0" in lists[0], f"the first page is 48 cards: {lists}"
+        assert 0 < first < 40, f"photos load lazily: {first} requested before scrolling"
+        assert p.locator(".ap-gal-count").inner_text() == f"Menampilkan 48 dari {GALLERY_N} data"
+        assert re.match(r"^#/r/produk_galeri/PG-\d+$", p.locator(".ap-gal-card").first.get_attribute("href")), "a card links to its record"
+        bare = p.locator(".ap-gal-card:not(:has(img))").first
+        assert re.match(r"^P\d$", bare.locator(".ap-gal-ph i").inner_text()), "a product without a photo shows its initials"
+        assert p.locator(".ap-gal-card img").first.get_attribute("loading") == "lazy"
+        assert p.evaluate("() => getComputedStyle(document.querySelector('.ap-gal')).gridTemplateColumns.split(' ').length") == 2, "two columns on a phone"
+        assert p.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth"), "no sideways scroll on a phone"
+        shot(p, ctx, "gallery-phone")
+        m = p.evaluate(SCROLL_GALLERY_JS)
+        print(f"     gallery scroll at 4x CPU: {m}")
+        assert m["cards"] == GALLERY_N, f"every card reachable by scrolling: {m}"
+        assert max(m["longtasks"] or [0]) <= 200, f"a long task over 200 ms while scrolling: {m}"
+        assert m["p95"] <= 50, f"95th percentile frame gap over 50 ms while scrolling: {m}"
+        offsets = sorted({int(re.search(r"offset=(\d+)", u).group(1)) for u in lists if "limit=48" in u})
+        assert offsets[:5] == [0, 48, 96, 144, 192], f"pages of 48 appended as the end came near: {offsets}"
+        assert len(set(imgs)) < GALLERY_N * 2 // 3 + 1, "no photo is requested twice"
+        assert not p.errs, p.errs
+
+        # Galeri saved as a personal view (as the owner) and picked from the Tampilan picker: the gallery of minuman
+        h = owner_http(ctx)
+        st, v = h.call("POST", "/api/v1/views/produk_galeri", {"name": "Galeri minuman", "view_type": "gallery",
+                                                                "filter_rows": [{"field": "kategori", "op": "in", "value": ["minuman"]}]})
+        assert st == 201 and v["view_type"] == "gallery", (st, v)
+        try:
+            p.reload()
+            p.locator(".ap-gal-card").first.wait_for(timeout=30000)
+            switch_view(p, "Daftar")
+            pick_menu(p, "Galeri minuman")
+            p.wait_for_function("() => (document.querySelector('.rk-viewswitch [aria-pressed=true]') || {}).getAttribute && document.querySelector('.rk-viewswitch [aria-pressed=true]').getAttribute('aria-label') === 'Galeri'", timeout=15000)
+            minuman = gallery_products(ctx)["kategori"]["minuman"]
+            p.wait_for_function("(n) => (document.querySelector('.ap-headcount') || {}).innerText === n + ' data'", arg=str(minuman), timeout=15000)
+        finally:
+            h.call("DELETE", "/api/v1/views/produk_galeri/" + v["id"])
+    finally:
+        c.close()
+
+
+def test_gallery_wide(page, ctx):
+    """Contract 0146 at the suite's width: an asset with an uploaded photo shows it (an attachment by id), one without
+    shows its initials, a card is a link that opens the record by keyboard, and a hidden title falls back to the model's."""
+    h = owner_http(ctx)
+    st, a = h.call("POST", "/api/v1/r/foto_aset", {"nama": "Mesin kopi", "lokasi": "Dapur"})
+    assert st == 201, (st, a)
+    st, b = h.call("POST", "/api/v1/r/foto_aset", {"nama": "Kulkas minuman", "lokasi": "Bar"})
+    assert st == 201, (st, b)
+    att = upload_via_api(ctx, "foto_aset", a["name"], "mesin.png", make_png(64, 64), "image/png")
+    st, _ = h.call("PATCH", "/api/v1/r/foto_aset/" + urllib.parse.quote(a["name"]), {"foto": att["id"]})
+    assert st == 200, st
+    open_route(page, ctx, "#/r/foto_aset")
+    page.locator(".ap-gal-card", has_text="Mesin kopi").wait_for(timeout=15000)
+    with_photo = page.locator(".ap-gal-card", has_text="Mesin kopi")
+    img = with_photo.locator("img")
+    assert "/api/v1/attachments/" + att["id"] in img.get_attribute("src"), img.get_attribute("src")
+    page.wait_for_function("(id) => { const i = document.querySelector(`.ap-gal-card img[src*='${id}']`); return i && i.complete && i.naturalWidth > 0; }", arg=att["id"], timeout=15000)
+    assert with_photo.locator(".ap-gal-s").inner_text() == "Dapur", "the sub line is the lokasi"
+    other = page.locator(".ap-gal-card", has_text="Kulkas minuman")
+    assert other.locator("img").count() == 0 and other.locator(".ap-gal-ph i").inner_text() == "KM"
+    assert page.get_by_role("link", name=re.compile("^Mesin kopi")).count() == 1, "the card is one link named by its title"
+    assert page.locator(".ap-list-tools").get_by_role("button", name="Kolom").count() == 0, "no Kolom in the gallery"
+    assert page.locator(".ap-list-tools").get_by_role("button", name="Urutkan").count() == 1
+    shot(page, ctx, "gallery-wide")
+    with_photo.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_function("(n) => location.hash === '#/r/foto_aset/' + n", arg=a["name"], timeout=10000)
+
+
+def panel_counts(page, field_label):
+    """The panel section of a field as {label: count} for its value buttons."""
+    sec = page.locator(".ap-fp-sec", has=page.get_by_role("heading", name=field_label, exact=True))
+    sec.locator(".ap-fp-val").first.wait_for(timeout=15000)
+    out = {}
+    for b in sec.locator(".ap-fp-val").all():
+        out[b.locator(".ap-fp-l").inner_text()] = int(b.locator(".ap-fp-n").inner_text().replace(".", ""))
+    return out
+
+
+def test_filter_panel_counts(page, ctx):
+    """Contract 0147 §1: Saring opens the panel (remembered); counts come from the list aggregate and match the records;
+    picking a value filters the list and keeps that field's other counts while the other fields narrow; a sales rep's
+    counts cover only their own products (row scope); the selection is saved with a view."""
+    counts = gallery_products(ctx)
+    reqs = watch_requests(page)
+    open_route(page, ctx, "#/r/produk_galeri")
+    page.locator(".ap-gal-card").first.wait_for(timeout=20000)
+    switch_view(page, "Daftar")
+    wait_rows(page)
+    btn = page.locator(".rk-pagehead").get_by_role("button", name="Saring")
+    assert btn.get_attribute("aria-expanded") == "false", "the panel starts closed"
+    btn.click()
+    panel = page.get_by_role("complementary", name="Saring Produk galeri")
+    panel.wait_for(timeout=5000)
+    assert btn.get_attribute("aria-expanded") == "true" and btn.get_attribute("aria-controls") == panel.get_attribute("id")
+    want = {"Minuman": counts["kategori"]["minuman"], "Makanan": counts["kategori"]["makanan"], "Alat": counts["kategori"]["alat"]}
+    assert panel_counts(page, "Kategori") == want, panel_counts(page, "Kategori")
+    assert int(panel.locator(".ap-fp-sec", has_text="Kategori").locator(".ap-fp-fixed", has_text="Kosong").locator(".ap-fp-n").inner_text()) == GALLERY_N - sum(want.values())
+    people = panel_counts(page, "Penanggung jawab")
+    assert sorted(people.values()) == [GALLERY_N // 10, GALLERY_N - GALLERY_N // 10], people
+    rep_name = next(k for k, v in people.items() if v == GALLERY_N // 10)  # the sales rep's user record, by its title
+    aggs = [u for m_, u in reqs if "/api/v1/aggregate/produk_galeri" in u]
+    assert any("group=kategori" in u and "fn=count" in u for u in aggs) and any("group=owner" in u for u in aggs), aggs
+    shot(page, ctx, "filter-panel")
+
+    # picking Minuman: the list narrows, Kategori keeps every count (its own selection is left out), the people narrow
+    panel.get_by_role("button", name=re.compile("^Minuman")).click()
+    page.wait_for_function("() => document.querySelector('.ap-fp-val.on[aria-pressed=true]')", timeout=5000)
+    page.wait_for_function("(n) => (document.querySelector('.ap-headcount') || {}).innerText === n + ' data'", arg=str(counts["kategori"]["minuman"]), timeout=15000)
+    page.wait_for_timeout(800)
+    assert panel_counts(page, "Kategori") == want
+    page.wait_for_function("(n) => { const s = [...document.querySelectorAll('.ap-fp-sec')].find(x => x.innerText.indexOf('Penanggung jawab') === 0);"
+                           " return s && [...s.querySelectorAll('.ap-fp-n')].reduce((a, e) => a + Number(e.innerText.replace(/\\./g, '')), 0) === n; }",
+                           arg=counts["kategori"]["minuman"], timeout=15000)
+    assert any("/api/v1/r/produk_galeri?" in u and "kategori in ['minuman']" in u for m_, u in reqs), "the list filter carries the panel's pick"
+    # the quick filter chip shows the same selection; a view saved now keeps it as an in row; Hapus clears it
+    assert "Kategori: Minuman" in page.locator(".rk-filterbar").inner_text()
+    pick_menu(page, "Simpan tampilan\u2026")
+    vd = page.locator(".ap-view-dialog")
+    vd.get_by_label("Nama tampilan").fill("Panel minuman")
+    vd.get_by_role("button", name="Simpan", exact=True).click()
+    vd.wait_for(state="detached", timeout=5000)
+    _, vs = owner_http(ctx).call("GET", "/api/v1/views/produk_galeri")
+    sv = next(x for x in vs["data"] if x["name"] == "Panel minuman")
+    owner_http(ctx).call("DELETE", "/api/v1/views/produk_galeri/" + sv["id"])
+    assert sv["filter_rows"] == [{"field": "kategori", "op": "in", "value": ["minuman"]}], sv
+    pick_menu(page, "Semua data")
+    page.wait_for_function("() => !document.querySelector('.ap-fp-val.on')", timeout=5000)
+    panel.get_by_role("button", name=re.compile("^Minuman")).click()
+    page.wait_for_function("() => document.querySelector('.ap-fp-val.on')", timeout=5000)
+    panel.get_by_role("button", name="Hapus pilihan Kategori").click()
+    page.wait_for_function("() => !document.querySelector('.ap-fp-val.on')", timeout=5000)
+
+    # remembered: the panel is open after a reload
+    page.reload()
+    page.get_by_role("complementary", name="Saring Produk galeri").wait_for(timeout=20000)
+
+    # a sales rep counts only their own products (row scope through the aggregate)
+    c, p2 = home_as(page, ctx, SALES, page.viewport_size)
+    try:
+        p2.evaluate("() => { location.hash = '#/r/produk_galeri'; }")
+        p2.locator(".ap-gal-card").first.wait_for(timeout=20000)
+        p2.locator(".rk-pagehead").get_by_role("button", name="Saring").click()
+        mine = panel_counts(p2, "Kategori")
+        want_s = {k.capitalize(): v for k, v in counts["sales_kategori"].items()}
+        assert mine == want_s, (mine, want_s)
+        theirs = panel_counts(p2, "Penanggung jawab")
+        assert list(theirs.values()) == [GALLERY_N // 10] and list(theirs)[0] in (rep_name, RECORDS[SALES[0]]), theirs
+    finally:
+        c.close()
+
+
+def test_keyboard_shortcuts(page, ctx):
+    """Contract 0147 §2: ? opens a dialog a screen reader names, focus moves in and back; / focuses the list's search;
+    n typed in the search box is an n, n elsewhere opens a new record; Ctrl+S saves from inside a form field; j and k
+    walk the list's order and stop at its end; Ctrl+Enter submits a draft."""
+    if ctx.args.width < 1024:
+        return  # a phone has no hardware keyboard
+    gallery_products(ctx)
+    open_route(page, ctx, "#/r/produk_galeri")
+    page.locator(".ap-gal-card").first.wait_for(timeout=20000)
+    switch_view(page, "Daftar")
+    wait_rows(page)
+    switch_btn = page.locator(".rk-viewswitch").get_by_role("button", name="Daftar")
+    switch_btn.focus()
+    page.keyboard.press("Shift+Slash")
+    dlg = page.get_by_role("dialog", name="Pintasan keyboard")
+    dlg.wait_for(timeout=5000)
+    assert dlg.get_attribute("aria-modal") == "true"
+    page.wait_for_function("() => document.activeElement && document.activeElement.closest('[role=dialog]')", timeout=5000)
+    assert dlg.get_by_role("row").count() == 8, "a header and seven shortcuts"
+    assert dlg.get_by_label("Ctrl plus S").count() == 1, "keys are read as words"
+    page.keyboard.press("n")  # under the dialog nothing fires
+    assert "/new" not in page.evaluate("() => location.hash")
+    page.keyboard.press("Escape")
+    dlg.wait_for(state="detached", timeout=5000)
+    page.wait_for_function("() => document.activeElement && document.activeElement.getAttribute('aria-label') === 'Daftar'", timeout=5000)
+
+    # / puts the cursor in the search; an n typed there is text
+    page.keyboard.press("/")
+    search = page.locator(".ap-head-search input")
+    page.wait_for_function("() => document.activeElement === document.querySelector('.ap-head-search input')", timeout=5000)
+    assert search.get_attribute("aria-keyshortcuts") == "/"
+    page.keyboard.type("n")
+    assert search.input_value() == "n" and "/new" not in page.evaluate("() => location.hash")
+    search.fill("")
+    page.wait_for_timeout(500)
+    wait_rows(page)
+    names = page.evaluate("() => JSON.parse(sessionStorage.getItem('rk.order.' + %s + '.produk_galeri') || '[]')" % json.dumps(ORG))
+    assert len(names) == 20, names
+
+    # n opens a new record; Ctrl+S inside its first field saves it
+    page.locator("body").click(position={"x": 5, "y": 300})
+    page.keyboard.press("n")
+    page.wait_for_function("() => location.hash === '#/r/produk_galeri/new'", timeout=5000)
+    wait_form(page, "Simpan")
+    assert page.get_by_role("button", name="Simpan", exact=True).get_attribute("aria-keyshortcuts") == "Control+S Meta+S"
+    page.get_by_label("Nama").fill("Produk pintasan")
+    with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/v1/r/produk_galeri")) as resp:
+        page.keyboard.press("Control+s")
+    assert resp.value.status == 201
+    page.wait_for_function("() => /^#\\/r\\/produk_galeri\\/PG-/.test(location.hash)", timeout=10000)
+
+    # j and k walk the remembered order: open the second row, k to the first, k again stops, j moves on
+    blur = "() => document.activeElement && document.activeElement.blur && document.activeElement.blur()"
+    page.evaluate("(n) => { location.hash = '#/r/produk_galeri/' + n; }", names[1])
+    wait_form(page, "Simpan")
+    page.evaluate(blur)
+    page.keyboard.press("k")
+    page.wait_for_function("(n) => location.hash === '#/r/produk_galeri/' + n", arg=names[0], timeout=5000)
+    wait_form(page, "Simpan")
+    page.wait_for_timeout(300)
+    page.evaluate(blur)
+    page.keyboard.press("k")
+    page.get_by_text("Ini data pertama di daftar").first.wait_for(timeout=5000)
+    assert page.evaluate("() => location.hash") == "#/r/produk_galeri/" + names[0]
+    page.keyboard.press("j")
+    page.wait_for_function("(n) => location.hash === '#/r/produk_galeri/' + n", arg=names[1], timeout=8000)
+    wait_form(page, "Simpan")
+    page.wait_for_timeout(300)
+    page.evaluate(blur)
+    page.keyboard.press("j")
+    page.wait_for_function("(n) => location.hash === '#/r/produk_galeri/' + n", arg=names[2], timeout=8000)
+    # an unsaved edit keeps j on the record
+    wait_form(page, "Simpan")
+    page.get_by_label("Nama").fill("Belum disimpan")
+    page.evaluate(blur)
+    page.keyboard.press("j")
+    page.get_by_text("Simpan dulu perubahanmu").first.wait_for(timeout=5000)
+    assert page.evaluate("() => location.hash") == "#/r/produk_galeri/" + names[2]
+
+    # Ctrl+Enter submits a draft (the form's Ajukan, approvals included)
+    draft = draft_invoice(ctx)
+    ctx.allow_http(422, r"/api/v1/r/sales_invoice/.*/submit")
+    page.evaluate("(n) => { location.hash = '#/r/sales_invoice/' + n; }", draft)
+    wait_form(page)
+    assert page.get_by_role("button", name="Ajukan", exact=True).get_attribute("aria-keyshortcuts") == "Control+Enter Meta+Enter"
+    page.evaluate(blur)
+    with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/submit"), timeout=10000):
+        page.keyboard.press("Control+Enter")
+
+
 def main():
     global CTX
     ap = argparse.ArgumentParser()
@@ -8290,7 +8663,7 @@ def main():
     ap.add_argument("--require-all", action="store_true", help="fail when any pilot feature ran on a contract mock")
     ap.add_argument("--shots", help="save a screenshot per scenario here")
     ap.add_argument("--keep", action="store_true", help="keep the temp dir (kernel log, workspace)")
-    ap.add_argument("-k", dest="filter", help="run only scenarios whose name contains this")
+    ap.add_argument("-k", dest="filter", help="run only scenarios whose name contains this (several, comma-separated)")
     args = ap.parse_args()
 
     def skip(why):
@@ -8309,7 +8682,7 @@ def main():
         skip("playwright not installed (pip install playwright && playwright install chromium)")
     scenarios = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     if args.filter:
-        scenarios = [(n, f) for n, f in scenarios if args.filter in n]
+        scenarios = [(n, f) for n, f in scenarios if any(x and x in n for x in args.filter.split(","))]
     if not scenarios:
         print("no scenario matches", args.filter)
         sys.exit(1)
@@ -8358,6 +8731,7 @@ def main():
         enable_form_scripts(APPS, SITE)
         enable_tree_single(APPS)
         enable_calendar_gantt(APPS)
+        enable_gallery_panel(APPS)
         enable_queue_dashboard(APPS)
         enable_chart_dashboard(APPS)
         enable_messages(APPS)

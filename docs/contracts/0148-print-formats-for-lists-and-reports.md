@@ -107,6 +107,8 @@ Exactly those of the CSV, because the page is built from the same call:
   past the limit `429 pdf_slowed` with `Retry-After`; the HTML page is never limited.
 - Without Chromium (or `RANGKA_CHROMIUM=off`), `format=pdf` answers `501 pdf_unavailable` with `hint`, the same
   request with `format=html` (0120 §6), before counting a PDF.
+- `HEAD` with `format=pdf` answers the PDF's headers without starting Chromium or counting a PDF (as a document's
+  print, 0008).
 
 ### 6. Web app
 
@@ -161,12 +163,13 @@ browser). This is the list button 0024 §7 left for later.
   (Under heavy machine load a cold Chromium can take most of its 60 s timeout; rerun alone before calling it a fail.)
 - `kernel/internal/api/printsheet_test.go`: filter wording for every clause shape, view rows, what falls back to the
   written filter, the 300-character cut; the list table (labels, the 10 000-row cut, totals over every row, no
-  totals without number columns or rows, a summed first column).
+  totals without number columns or rows, a summed first column); cells (a phone number in a text column is not
+  grouped, money with Rp, percent with %).
 - `kernel/internal/server/export_print_test.go` (DB): the printed list with letterhead, worded filters (select labels,
   a link's title), sort, money cells and totals; a filter printed as written; outlet staff see only their outlet and
   no hidden pay column or total; head office without the export grant gets 403 for html and pdf; `format=doc` 400;
   501 with the `format=html` hint; a saved view's name and rows; CSV unchanged. A fake Chromium checks the list and
-  pivot PDFs (`application/pdf`, filename) and that each counts one `pdf_month`. The pivot page names the view, axes,
+  pivot PDFs (`application/pdf`, filename), that each counts one `pdf_month` and that a `HEAD` counts none. The pivot page names the view, axes,
   values and count; the report page has the letterhead.
 - `web/app/test/api.test.js`: `exportList` and `listPageUrl` build the list's query; 501 surfaces as `pdf_unavailable`.
 - `web/app/test_app.py` `test_list_download_pdf`: Unduh on the invoice list offers Excel, CSV and PDF; PDF downloads a

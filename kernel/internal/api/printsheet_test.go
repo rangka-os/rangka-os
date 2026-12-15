@@ -19,6 +19,7 @@ func printModel() *meta.Model {
 		{Name: "disc", Type: "percent", Label: meta.Label{"id": "Diskon"}},
 		{Name: "rating", Type: "rating", Label: meta.Label{"id": "Nilai"}},
 		{Name: "note", Type: "data", Label: meta.Label{"id": "Catatan"}},
+		{Name: "phone", Type: "data", Label: meta.Label{"id": "Telepon"}},
 		{Name: "lunas", Type: "check", Label: meta.Label{"id": "Lunas?"}},
 		{Name: "items", Type: "table", Of: "sales_invoice_item"},
 	}}
@@ -101,5 +102,19 @@ func TestListTable(t *testing.T) {
 	// a number in the first column: the label leaves it its cell
 	if tb := listTable("x", nil, m, []*meta.Field{m.Field("grand_total")}, rows[:2]); tb.foot[0] != "2000" {
 		t.Fatalf("first-column sum: %v", tb.foot)
+	}
+}
+
+// A text column keeps its digits as written (a phone number is not grouped); number columns are grouped, money with Rp.
+func TestPrintSheetCells(t *testing.T) {
+	m := printModel()
+	cols := []*meta.Field{m.Field("phone"), m.Field("grand_total"), m.Field("disc"), m.Field("qty")}
+	tb := listTable("x", nil, m, cols, []store.Record{{"phone": "08123456789", "grand_total": int64(1250000), "disc": 12.5, "qty": int64(1500)}})
+	s := sheetCells(tb)
+	if got := strings.Join(s.Body[0], "|"); got != "08123456789|Rp 1.250.000|12,50%|1.500" {
+		t.Fatalf("cells %s", got)
+	}
+	if got := strings.Join(s.Foot, "|"); got != "Total semua 1 baris|Rp 1.250.000|12,50%|1.500" {
+		t.Fatalf("foot %s", got)
 	}
 }

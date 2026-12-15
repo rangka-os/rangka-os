@@ -123,6 +123,10 @@ func TestExportPrintPDF(t *testing.T) {
 			t.Fatalf("%s: %v %q", path, r.Header, r.Body)
 		}
 	}
+	// HEAD: the headers, no PDF counted
+	if r := w.owner.do("HEAD", "/api/v1/export/r/crew?format=pdf", nil); r.Status != 200 || r.Header.Get("Content-Type") != "application/pdf" || len(r.Body) != 0 {
+		t.Fatalf("HEAD: %d %v", r.Status, r.Header)
+	}
 	if after, _ := plan.PDFUsed(ctx, w.owner.s.DB, period); after != before+2 {
 		t.Fatalf("pdf used %d → %d, want +2", before, after)
 	}

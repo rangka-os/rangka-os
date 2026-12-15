@@ -27,26 +27,39 @@ const ListPrintMax = 10000
 // maxFilterText cuts a filter printed as written.
 const maxFilterText = 300
 
-// printSheet turns t into the printed page's input: cells grouped the Indonesian way, Rp on money columns.
-func (s *Server) printSheet(c *caller, t table, filters [][2]string, notes []string) docprint.Sheet {
+// sheetCells turns t into the printed page's rows: number columns grouped the Indonesian way, Rp on money columns, %
+// on a list's percent columns; a text column (a phone number, a code) stays as written.
+func sheetCells(t table) docprint.Sheet {
 	fmtLine := func(line []string) []string {
 		out := make([]string, len(line))
 		for i, x := range line {
-			out[i] = grouped(x, i < len(t.money) && t.money[i] && i < len(t.numeric) && t.numeric[i])
+			out[i] = x
+			if i >= len(t.numeric) || !t.numeric[i] {
+				continue
+			}
+			out[i] = grouped(x, i < len(t.money) && t.money[i])
 			if i < len(t.percent) && t.percent[i] && out[i] != "" {
 				out[i] += "%"
 			}
 		}
 		return out
 	}
-	sh := docprint.Sheet{Title: t.title, Filters: filters, Notes: notes, Head: t.head, Numeric: t.numeric,
-		Letterhead: s.Engine.Reg().Letterhead(c.actor.Org), Printed: s.Engine.Now().In(s.Engine.Location())}
+	sh := docprint.Sheet{Title: t.title, Head: t.head, Numeric: t.numeric}
 	for _, line := range t.body {
 		sh.Body = append(sh.Body, fmtLine(line))
 	}
 	if t.foot != nil {
 		sh.Foot = fmtLine(t.foot)
 	}
+	return sh
+}
+
+// printSheet is t as the caller's printed page: its cells, the filters and notes, the org's letterhead, now.
+func (s *Server) printSheet(c *caller, t table, filters [][2]string, notes []string) docprint.Sheet {
+	sh := sheetCells(t)
+	sh.Filters, sh.Notes = filters, notes
+	sh.Letterhead = s.Engine.Reg().Letterhead(c.actor.Org)
+	sh.Printed = s.Engine.Now().In(s.Engine.Location())
 	return sh
 }
 
@@ -70,6 +83,13 @@ func (s *Server) writeSheet(w http.ResponseWriter, r *http.Request, c *caller, s
 	if docprint.FindChromium() == "" {
 		writeJSON(w, http.StatusNotImplemented, map[string]any{"error": map[string]any{"code": "pdf_unavailable",
 			"message": "PDF belum tersedia di server ini. Buka versi HTML lalu cetak dari browser (Ctrl+P → Simpan sebagai PDF).", "hint": hint}})
+		return
+	}
+	if r.Method == http.MethodHead { // the headers only: no browser started, no PDF counted (as a document's print)
+		w.Header().Set("Content-Type", "application/pdf")
+		w.Header().Set("Content-Disposition", `attachment; filename="`+base+`.pdf"`)
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
 		return
 	}
 	if perr := s.takePDF(r.Context(), s.Engine.Reg()); perr != nil {

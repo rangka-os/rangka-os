@@ -462,6 +462,9 @@ func TestDataStepRenameModelKernelRows(t *testing.T) {
 	mustExec(t, ctx, db, "insert into rk_view_defaults (org_id, model, role, view_id) values ('o1', 'activity', 'sales', 'vw1')")
 	mustExec(t, ctx, db, `insert into rk_delivery_schedules (id, org_id, owner, name, kind, source, model, cron, channel, format)
 		values ('dlv1', 'o1', 'u', 'Senin', 'view', 'vw1', 'activity', '0 7 * * 1', 'email', 'xlsx')`) // contract 0121
+	mustExec(t, ctx, db, "insert into rk_repeats (id, org_id, model, record, owner, frequency, start_on) values ('rpt1', 'o1', 'activity', 'A-1', 7, 'monthly', '2027-01-31')") // contract 0144
+	mustExec(t, ctx, db, "insert into rk_repeat_runs (org_id, repeat, seq, model, run_on, state) values ('o1', 'rpt1', 1, 'activity', '2027-02-28', 'made')")
+	mustExec(t, ctx, db, "insert into rk_reminders (id, org_id, model, record, member, remind_at, timezone) values ('rem1', 'o1', 'activity', 'A-1', 7, now(), 'Asia/Jakarta')") // contract 0145
 	if _, err := MigrateWith(ctx, db, pkgRegistry(t, pipelineV2, false, pipelineSteps[1:2], nil), MigrateOpts{}); err != nil {
 		t.Fatal(err)
 	}

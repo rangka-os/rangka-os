@@ -407,6 +407,8 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.Sched.Orgs = s.listOrgs
 	s.Sched.DigestDue = e.ExceptionDigestDue
 	s.Sched.Deliveries = true // contract 0121 §6
+	s.Sched.Repeats = true    // contract 0144 §5
+	s.Sched.Reminders = true  // contract 0145 §5
 	e.NextRun = jobs.NextRun(loc)
 	s.Sched.AuditPurge = true // rangka-os#418
 	s.Sched.Stagger = time.Duration(intCfg(reg, "scheduler.stagger_s", 300)) * time.Second
@@ -592,6 +594,8 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.Queue.Handlers["call"] = s.runCallJob
 	s.Queue.Handlers[engine.NotifyEmailJob] = s.runNotifyEmailJob
 	s.Queue.Handlers[engine.DeliveryJob] = s.runDeliveryJob // contract 0121 §6
+	s.Queue.Handlers[engine.RepeatJob] = s.runRepeatJob     // contract 0144 §5
+	s.Queue.Handlers[engine.ReminderJob] = s.runReminderJob // contract 0145 §5
 	s.mailControl = egress.Control()
 	s.Push = newPush(cfg, reg, egress) // contract 0098
 	if c := meta.AsMap(reg.SystemConfig("notify.sms")); (c["driver"] != nil && c["driver"] != "log") || c["api_key"] != nil {
@@ -936,6 +940,10 @@ func (s *Server) noticeChores(ctx context.Context) {
 		s.Cfg.Logf("assignments: overdue notices: %v", err)
 	} else if n > 0 {
 		s.Cfg.Logf("assignments: %d overdue", n)
+	}
+	// reminders that fired or were cancelled 90 days ago (contract 0145 §2)
+	if err := s.Engine.PruneReminders(ctx); err != nil && ctx.Err() == nil {
+		s.Cfg.Logf("reminders: prune: %v", err)
 	}
 	// paired devices silent while a shift was open or events waited (contract 0058 §11)
 	if n, err := store.RaiseOfflineDevices(ctx, s.DB, now); err != nil && ctx.Err() == nil {

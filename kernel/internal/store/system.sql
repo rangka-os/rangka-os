@@ -1522,3 +1522,76 @@ alter table rk_script_state enable row level security;
 alter table rk_script_state force row level security;
 drop policy if exists rk_org on rk_script_state;
 create policy rk_org on rk_script_state using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- auto-repeat on a record (contract 0144 §2): a submittable record copied on a calendar cycle by the scheduler, as
+-- its owner (a user id, so an e-mail change needs no move). One repeat per record; model-keyed for rename_model and
+-- purges. A run row claims one copy in the transaction that makes it.
+create table if not exists rk_repeats (
+  id          text primary key,              -- rpt_<random>
+  org_id      text not null,
+  model       text not null,
+  record      text not null,
+  owner       bigint not null,
+  frequency   text not null,                 -- daily | weekly | monthly | quarterly | half_yearly | yearly
+  start_on    date not null,
+  end_on      date,
+  submit      boolean not null default false,
+  notify      boolean not null default true,
+  enabled     boolean not null default true,
+  seq         int not null default 1,
+  next_on     date,
+  next_at     timestamptz,
+  failures    int not null default 0,
+  last_run_at timestamptz,
+  last_result jsonb not null default '{}',
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+create unique index if not exists rk_repeats_record_uq on rk_repeats (org_id, model, record);
+create index if not exists rk_repeats_due_idx on rk_repeats (next_at) where enabled;
+create index if not exists rk_repeats_owner_idx on rk_repeats (org_id, owner);
+create table if not exists rk_repeat_runs (
+  org_id  text not null,
+  repeat  text not null,
+  seq     int not null,
+  model   text not null,
+  run_on  date not null,
+  state   text not null,                     -- made | failed | skipped
+  record  text not null default '',
+  reason  text not null default '',
+  at      timestamptz not null default now(),
+  primary key (org_id, repeat, seq)
+);
+alter table rk_repeats enable row level security;
+alter table rk_repeats force row level security;
+drop policy if exists rk_org on rk_repeats;
+create policy rk_org on rk_repeats using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+alter table rk_repeat_runs enable row level security;
+alter table rk_repeat_runs force row level security;
+drop policy if exists rk_org on rk_repeat_runs;
+create policy rk_org on rk_repeat_runs using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- personal reminders on records (contract 0145 §2): one member's own time and note on a record, fired once by the
+-- scheduler (pending -> queued with the job's enqueue, queued -> sent with the notice). member is a user id.
+create table if not exists rk_reminders (
+  id         text primary key,                -- rem_<random>
+  org_id     text not null,
+  model      text not null,
+  record     text not null,
+  member     bigint not null,
+  remind_at  timestamptz not null,
+  timezone   text not null,
+  note       text not null default '',
+  whatsapp   boolean not null default false,
+  state      text not null default 'pending', -- pending | queued | sent | skipped | cancelled
+  reason     text not null default '',
+  job        bigint,
+  created_at timestamptz not null default now(),
+  sent_at    timestamptz,
+  seq        bigserial
+);
+create index if not exists rk_reminders_due_idx on rk_reminders (remind_at) where state = 'pending';
+create index if not exists rk_reminders_mine_idx on rk_reminders (org_id, member, state, remind_at);
+create index if not exists rk_reminders_record_idx on rk_reminders (org_id, model, record);
+alter table rk_reminders enable row level security;
+alter table rk_reminders force row level security;
+drop policy if exists rk_org on rk_reminders;
+create policy rk_org on rk_reminders using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));

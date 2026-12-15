@@ -291,7 +291,7 @@ var assistantTools = map[string]bool{
 	"rangka_changeset_preview": true, "rangka_changeset_status": true, "rangka_approvals_list": true,
 	"rangka_catalogue": true, "rangka_skills": true, "rangka_skill": true, "rangka_skill_file": true,
 	"rangka_onboarding": true, "rangka_notices": true, "rangka_comments": true, "rangka_comment_add": true, "rangka_tasks": true, "rangka_assign": true, "rangka_task_done": true, "rangka_transitions": true, "rangka_views": true, "rangka_packages": true, "rangka_patches": true, "rangka_scripts": true, "rangka_pivot": true, "rangka_report": true,
-	"rangka_message_preview": true, "rangka_schedules": true,
+	"rangka_message_preview": true, "rangka_schedules": true, "rangka_repeats": true, "rangka_reminders": true, "rangka_remind": true,
 }
 
 // ToolNames returns the names of every tool this server lists (rangka skills check rejects others).
@@ -374,6 +374,14 @@ func tools() []any {
 			"annotations": map[string]any{"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}},
 		map[string]any{"name": "rangka_task_done", "title": "Mark a task done", "description": "Mark an open assignment done (contract 0113): the assignee, the person who assigned it or the owner may. id is the assignment id (asg_…) from rangka_tasks.",
 			"inputSchema": obj(map[string]any{"model": strp("model name"), "name": strp("record name"), "id": strp("assignment id")}, "model", "name", "id"),
+			"annotations": map[string]any{"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}},
+		map[string]any{"name": "rangka_repeats", "title": "Auto-repeats", "description": "The auto-repeats the caller may list (contract 0144): their own, every one for the owner. Each copies one submittable record (the template) on a cycle (daily, weekly, monthly, quarterly, half_yearly, yearly) anchored to start_on, so a 31st stays the 31st, as its owner, submitting each copy or keeping it a draft; with next_on, upcoming days and the last outcome. Read only: a person sets a repeat up in the app (Ulangi on the record).",
+			"inputSchema": obj(map[string]any{}), "annotations": ro},
+		map[string]any{"name": "rangka_reminders", "title": "My reminders", "description": "The caller's own reminders on records (contract 0145), state pending (soonest first) or done (newest first), each with model, record, at (UTC), local (the wall time in its timezone), note, whatsapp and state, plus the kernel's now, the caller's timezone and whether WhatsApp can be sent. Read only.",
+			"inputSchema": obj(map[string]any{"state": map[string]any{"enum": []string{"pending", "done"}}}), "annotations": ro},
+		map[string]any{"name": "rangka_remind", "title": "Remind me", "description": "Set a reminder for the caller themselves on a record they may read (contract 0145): at is a wall time YYYY-MM-DDTHH:MM read in the caller's own time zone (rangka_reminders answers it and the kernel's now) or an RFC 3339 instant, after now and at most a year ahead; note up to 500 characters of plain text; whatsapp also sends it to the WhatsApp number of their member record. At that time they get a notice once. It can only ever remind the person the assistant acts for, so set one only when the user asks for it.",
+			"inputSchema": obj(map[string]any{"model": strp("model name"), "name": strp("record name"), "at": strp("when: YYYY-MM-DDTHH:MM in the caller's zone, or RFC 3339"),
+				"note": strp("what to remember, plain text"), "whatsapp": map[string]any{"type": "boolean", "description": "also send it on WhatsApp"}}, "model", "name", "at"),
 			"annotations": map[string]any{"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}},
 		map[string]any{"name": "rangka_catalogue", "title": "Catalogue", "description": "Every app, module and connector this site can use, with state (installed, available, not_in_plan); per app the installed modules it shares and the modules it adds. Read it before naming an app (contract 0035).", "inputSchema": obj(map[string]any{}), "annotations": ro},
 		map[string]any{"name": "rangka_packages", "title": "App packages", "description": "Installed and detached app packages (version, source, signing key, cache check, rows kept), the updates the index offers (major when the config range must move) and the index line (GET /api/v1/packages, contract 0004). Read only: no tool plans, refreshes or purges packages; the owner does that in the Console.", "inputSchema": obj(map[string]any{}), "annotations": ro},
@@ -724,6 +732,13 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 		return e.Assign(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), in, engine.AssignOpts{Assistant: c.Change.Assistant})
 	case "rangka_task_done":
 		return e.CloseAssignment(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), sarg(args, "id"), true)
+	case "rangka_repeats":
+		return e.ListRepeats(ctx, c.Actor)
+	case "rangka_reminders":
+		return e.MyReminders(ctx, c.Actor, sarg(args, "state"), 50, 0)
+	case "rangka_remind":
+		wa, _ := args["whatsapp"].(bool)
+		return e.SetReminder(ctx, c.Actor, sarg(args, "model"), sarg(args, "name"), engine.ReminderInput{At: sarg(args, "at"), Note: sarg(args, "note"), WhatsApp: wa})
 	case "rangka_message_preview":
 		in := engine.MessagePreviewInput{Record: sarg(args, "record"), Subject: meta.MessageText(args["subject"]), Body: meta.MessageText(args["body"]),
 			Language: sarg(args, "language")}

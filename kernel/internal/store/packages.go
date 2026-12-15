@@ -219,12 +219,13 @@ func checkStepRegistry(reg *meta.Registry, unit string, s meta.DataStep) error {
 
 // modelKeyed are the kernel tables whose rows name a model in their model column (attachments, approvals, portal
 // links, record history, Sampah entries, comments, assignments, bulk edits, saved views and their role defaults, and the
-// delivery schedules of saved views, contract 0121 §3): rename_model moves those rows
+// delivery schedules of saved views, contract 0121 §3; repeats and their runs, 0144 §2; reminders, 0145 §2): rename_model moves those rows
 // with the table, and a purge deletes them. Other kernel rows that mention a model keep the old name on purpose:
 // rk_audit (the audit log), rk_idempotency and rk_flow_keys (short-lived dedupe keys of <model>/<name>), rk_notices
 // (links already sent).
 var modelKeyed = []string{"rk_approvals", "rk_attachments", "rk_portal_links", "rk_record_versions", "rk_deleted_records",
-	"rk_comments", "rk_assignments", "rk_bulk_edits", "rk_views", "rk_view_defaults", "rk_delivery_schedules"}
+	"rk_comments", "rk_assignments", "rk_bulk_edits", "rk_views", "rk_view_defaults", "rk_delivery_schedules",
+	"rk_repeats", "rk_repeat_runs", "rk_reminders"}
 
 // modelRenamed are modelKeyed plus the tables a rename_model moves but a purge keeps: the register of personal data
 // requests (contract 0128 §2) is kept for good, whatever happens to the model.

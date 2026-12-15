@@ -115,4 +115,20 @@ var english = map[string]string{
 	"Buka di aplikasi: {link}":                    "Open in the app: {link}",
 	"File terlalu besar untuk dilampirkan (lebih dari 10 MB). Buka atau unduh dari aplikasi.":       "The file is too large to attach (over 10 MB). Open or download it in the app.",
 	"Kamu menerima ini karena terdaftar di kiriman terjadwal \"{name}\". Berhenti menerima: {link}": "You get this because you are a recipient of the scheduled delivery \"{name}\". Stop receiving it: {link}",
+
+	// auto-repeat on a record (contract 0144 §5)
+	"{name} dibuat otomatis":                                                                "{name} was made automatically",
+	"Salinan {template} untuk {day}.":                                                       "A copy of {template} for {day}.",
+	"Salinan otomatis {template} gagal":                                                     "The automatic copy of {template} failed",
+	"Pembuat pengulangan sudah tidak di tim ini; pengulangan dimatikan.":                    "The person who set up the repeat is no longer on this team; the repeat is turned off.",
+	"Dokumen sumbernya sudah tidak ada; pengulangan dimatikan.":                             "Its source document no longer exists; the repeat is turned off.",
+	"Dokumen sumbernya dibatalkan; pengulangan dimatikan.":                                  "Its source document was cancelled; the repeat is turned off.",
+	"Pembuat pengulangan tidak bisa lagi membuka dokumen sumbernya; pengulangan dimatikan.": "The person who set up the repeat can no longer open its source document; the repeat is turned off.",
+	"Jadwal usaha sedang dijeda.":                                                           "The business's schedules are paused.",
+
+	// personal reminders (contract 0145 §6)
+	"Pengingat: {record}":                         "Reminder: {record}",
+	"Kamu minta diingatkan tentang {record}.":     "You asked to be reminded about {record}.",
+	"Pengingat Rangka: {record}\n{link}":          "Rangka reminder: {record}\n{link}",
+	"Pengingat Rangka: {record} — {note}\n{link}": "Rangka reminder: {record} — {note}\n{link}",
 }

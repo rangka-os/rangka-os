@@ -861,6 +861,9 @@ func (e *Engine) NoticeKinds() []NoticeKind {
 		"kernel.webhook.disabled":            {Kind: "kernel.webhook.disabled", Label: "Webhook keluar dimatikan", Severity: "high", Mail: true},
 		PortalSubmittedKind:                  {Kind: PortalSubmittedKind, Label: "Formulir publik masuk", Severity: "info", Mail: true},
 		"kernel.webhook.declaration_changed": {Kind: "kernel.webhook.declaration_changed", Label: "Deklarasi webhook keluar berubah", Severity: "high", Mail: true},
+		RepeatMadeKind:                       {Kind: RepeatMadeKind, Label: "Salinan otomatis dibuat", Severity: "info"},              // contract 0144 §5
+		RepeatFailedKind:                     {Kind: RepeatFailedKind, Label: "Salinan otomatis gagal", Severity: "warn", Mail: true}, // contract 0144 §5
+		ReminderDueKind:                      {Kind: ReminderDueKind, Label: "Pengingat", Severity: "info", Mail: true},               // contract 0145 §6
 	}
 	for _, a := range reg.Apps {
 		if a.Kind != meta.KindModule || !reg.IsInstalled(a.Name) {

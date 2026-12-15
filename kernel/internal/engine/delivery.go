@@ -896,6 +896,12 @@ func (e *Engine) auditSchedule(ctx context.Context, a Actor, kind string, s stor
 // in the job's args (delivery: <schedule id>); msgID, when notify.<ch>.ref names the action's message id input, is the
 // id it carries, so a retried run of the same slot sends the message once.
 func (e *Engine) QueueDeliveryText(ctx context.Context, ch, org, phone, text, ref, msgID string) (job int64, ok bool, err error) {
+	return e.queueText(ctx, nil, ch, org, phone, text, map[string]any{"delivery": ref}, msgID, "")
+}
+
+// queueText is QueueDeliveryText in q's transaction (nil: on its own), with by naming the sender in the job's args;
+// unique, when the action sets no key of its own, is the call job's unique key (a reminder's, contract 0145 §5).
+func (e *Engine) queueText(ctx context.Context, q pg.Querier, ch, org, phone, text string, by map[string]any, msgID, unique string) (job int64, ok bool, err error) {
 	reg := e.Reg()
 	cfg := meta.AsMap(reg.SystemConfig("notify." + ch))
 	call := str(cfg["call"])
@@ -919,11 +925,20 @@ func (e *Engine) QueueDeliveryText(ctx context.Context, ch, org, phone, text, re
 	}
 	if opts.UniqueKey != "" {
 		opts.UniqueKey = "call:" + org + ":" + c + "." + act + ":" + opts.UniqueKey
+	} else if unique != "" {
+		opts.UniqueKey = unique
 	}
-	args := map[string]any{"connector": c, "action": act, "input": input, "delivery": ref}
+	args := map[string]any{"connector": c, "action": act, "input": input}
+	for k, v := range by {
+		args[k] = v
+	}
 	ctx = pg.WithOrg(ctx, org)
 	if e.CallEnvironment != nil {
-		env, err := e.CallEnvironment(ctx, e.DB, reg, org, c)
+		var rq pg.Querier = e.DB
+		if q != nil { // never a second connection while q's transaction holds locks
+			rq = q
+		}
+		env, err := e.CallEnvironment(ctx, rq, reg, org, c)
 		if err != nil {
 			return 0, false, err
 		}
@@ -931,7 +946,7 @@ func (e *Engine) QueueDeliveryText(ctx context.Context, ch, org, phone, text, re
 			args["environment"] = env
 		}
 	}
-	id, err := e.Queue.Enqueue(ctx, nil, "call", org, args, opts)
+	id, err := e.Queue.Enqueue(ctx, q, "call", org, args, opts)
 	if err != nil {
 		return 0, false, fmt.Errorf("notify.%s: queue call: %w", ch, err)
 	}

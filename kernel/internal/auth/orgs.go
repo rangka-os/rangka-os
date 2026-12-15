@@ -107,6 +107,13 @@ func RemoveMember(ctx context.Context, q pg.Querier, org string, userID int64) e
 	if err := store.CancelMemberAssignments(ctx, q, org, userID, time.Now()); err != nil {
 		return err
 	}
+	// their repeats are turned off (contract 0144 §7) and their reminders deleted (contract 0145 §7)
+	if err := store.DisableMemberRepeats(ctx, q, org, userID); err != nil {
+		return err
+	}
+	if err := store.DeleteMemberReminders(ctx, q, org, userID); err != nil {
+		return err
+	}
 	// and so does their inbox there (contract 0066 §4.1)
 	if err := store.DeleteMemberNotices(ctx, q, org, userID); err != nil {
 		return err

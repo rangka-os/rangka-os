@@ -44,6 +44,9 @@ type Scheduler struct {
 	DigestDue func(ctx context.Context, org string, now time.Time) bool
 	// Deliveries makes each tick enqueue the delivery schedules that came due (contract 0121 §6, delivery.go).
 	Deliveries bool
+	// Repeats and Reminders make each tick enqueue the record copies (contract 0144 §5) and the reminders (contract
+	// 0145 §5) that came due (repeats.go).
+	Repeats, Reminders bool
 	// AuditPurge enqueues the hourly audit log purge (auditpurge.go, rangka-os#418); auditPurgeLast is the last hour
 	// slot enqueued. false = never (tests, tools).
 	AuditPurge     bool
@@ -360,6 +363,8 @@ func (s *Scheduler) Tick(ctx context.Context) {
 	s.refreshOrgs(ctx, now)
 	s.digestTick(ctx, now, pause)
 	s.deliveryTick(ctx, now, pause)
+	s.repeatTick(ctx, now, pause)
+	s.reminderTick(ctx, now, pause)
 	s.auditPurgeTick(ctx, now, pause)
 	s.mu.Lock()
 	items := append([]*Schedule{}, s.items...)

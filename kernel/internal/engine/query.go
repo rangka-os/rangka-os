@@ -67,7 +67,7 @@ func (e *Engine) List(ctx context.Context, a Actor, model string, opts ListOpts)
 	if err != nil {
 		return nil, 0, err
 	}
-	hidden := e.hiddenFields(a, m)
+	hidden := e.concealedFields(a, m) // a masked field's order tells its values too (contract 0143)
 	if sf := m.Field(strings.TrimPrefix(opts.Sort, "-")); sf != nil && sf.IsPassword() {
 		opts.Sort = "" // contract 0111 §2: the order of password hashes means nothing and tells something
 	}
@@ -177,8 +177,8 @@ func (e *Engine) matchingIn(ctx context.Context, q pg.Querier, a Actor, m *meta.
 	var out []store.Record
 	text := strings.ToLower(strings.TrimSpace(opts.Q))
 	rs := e.RowScope(a)
-	hidden := e.hiddenFields(a, m) // q never matches the text of a field hidden from the actor
-	var spent int64                // one budget for the filter over every row of this request (contract 0088)
+	hidden := e.concealedFields(a, m) // q never matches the text of a field hidden from the actor, or masked (0143)
+	var spent int64                   // one budget for the filter over every row of this request (contract 0088)
 	budget := FilterBudget + FilterRowSteps*int64(len(all))
 	for _, r := range all {
 		if opts.Filter != "" {
@@ -385,7 +385,7 @@ func (e *Engine) title(ctx context.Context, a Actor, rs *RowScope, model string,
 		return ""
 	}
 	tf := m.TitleField
-	if tf == "" || e.FieldHidden(a, m, m.Field(tf)) { // a hidden title field: the code is the title (contract 0027)
+	if tf == "" || e.FieldConcealed(a, m, m.Field(tf)) { // a hidden or masked title field: the code is the title (contracts 0027, 0143)
 		return str(rec["name"])
 	}
 	f := m.Field(tf)

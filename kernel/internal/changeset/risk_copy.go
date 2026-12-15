@@ -71,7 +71,7 @@ func linkPart(v absVal) absVal {
 }
 
 // copyScan follows an expression's reads (audit flow-locked F2, copy-hidden G1-G4): every field read that has
-// hidden_for is collected; a record used whole, indexed by a computed key, or an expression that does not parse
+// hidden_for (or mask_for, contract 0143: a copy would show the masked roles the whole value) is collected; a record used whole, indexed by a computed key, or an expression that does not parse
 // counts as reading all of its hidden fields, so the scan errs towards high.
 type copyScan struct {
 	env  Env
@@ -109,7 +109,7 @@ func (c *copyScan) leak(path string, hidden []string) {
 func (c *copyScan) leakAll(v absVal, why string) {
 	for m := range v.models {
 		for name, fd := range c.fields(m) {
-			if h := meta.StrList(fd["hidden_for"]); len(h) > 0 {
+			if h := concealedFor(fd); len(h) > 0 {
 				c.leak(m+"."+name+" ("+why+")", h)
 			}
 		}
@@ -132,7 +132,7 @@ func (c *copyScan) field(v absVal, name string) absVal {
 			}
 			continue
 		}
-		if h := meta.StrList(fd["hidden_for"]); len(h) > 0 {
+		if h := concealedFor(fd); len(h) > 0 {
 			c.leak(m+"."+name, h)
 			continue
 		}
@@ -320,4 +320,10 @@ func modelsOf(expr string, vars map[string]map[string]bool, env Env) map[string]
 		return nil
 	}
 	return c.eval(x, scope).models
+}
+
+// concealedFor is the roles a field is kept from, whole or in part: hidden_for and mask_for (contract 0143). A copy of
+// a masked value into a field those roles see whole leaks it like a copy of a hidden one.
+func concealedFor(fd map[string]any) []string {
+	return append(meta.StrList(fd["hidden_for"]), meta.StrList(fd["mask_for"])...)
 }

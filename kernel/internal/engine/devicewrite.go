@@ -189,7 +189,7 @@ func (o *op) visiblePins(m *meta.Model, pins map[string]any) map[string]any {
 	var out map[string]any
 	for k, v := range pins {
 		f := m.Field(k)
-		if f == nil || o.e.FieldHidden(o.actor, m, f) {
+		if f == nil || o.e.FieldConcealed(o.actor, m, f) { // a masked figure the device holds is its masked form (0143)
 			continue
 		}
 		if f.Type == "table" {

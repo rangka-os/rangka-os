@@ -389,7 +389,7 @@ func (b *oaBuilder) fieldEnum(m *meta.Model, desc bool) map[string]any {
 		names = append(names, "docstatus")
 	}
 	for _, f := range m.Fields {
-		if f.Type == "table" || f.Type == "multilink" || f.IsPassword() || b.e.FieldHidden(b.a, m, f) {
+		if f.Type == "table" || f.Type == "multilink" || f.IsPassword() || b.e.FieldConcealed(b.a, m, f) {
 			continue
 		}
 		names = append(names, f.Name)
@@ -426,7 +426,7 @@ func (b *oaBuilder) recordSchema(m *meta.Model) map[string]any {
 		if b.e.FieldHidden(b.a, m, f) {
 			continue
 		}
-		p := b.fieldSchema(m, f, false)
+		p := b.maskedSchema(m, f, b.fieldSchema(m, f, false), false)
 		if f.ReadOnly || f.Compute != "" || b.e.FieldReadOnlyFor(b.a, m, f) {
 			p["readOnly"] = true
 		}
@@ -453,7 +453,7 @@ func (b *oaBuilder) inputSchema(m *meta.Model, single, update bool) map[string]a
 		if b.e.FieldHidden(b.a, m, f) || f.ReadOnly || f.Compute != "" || b.e.FieldReadOnlyFor(b.a, m, f) {
 			continue
 		}
-		p := b.fieldSchema(m, f, true)
+		p := b.maskedSchema(m, f, b.fieldSchema(m, f, true), true)
 		if update && f.SetOnce {
 			p["description"] = joinDesc(p["description"], "Set once: a value already stored is kept.")
 		}
@@ -629,7 +629,7 @@ func (b *oaBuilder) tableSchema(f *meta.Field, input bool) map[string]any {
 		if input && ro {
 			continue
 		}
-		p := b.fieldSchema(child, cf, input)
+		p := b.maskedSchema(child, cf, b.fieldSchema(child, cf, input), input)
 		if ro {
 			p["readOnly"] = true
 		}

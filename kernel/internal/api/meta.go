@@ -110,13 +110,19 @@ func (s *Server) metaFor(ctx context.Context, e *engine.Engine, a engine.Actor, 
 				if f != nil && e.FieldHidden(a, m, f) {
 					continue
 				}
-				// read_only_for: the field is shown read-only to the caller, so a form does not offer what is dropped
-				if fm := meta.AsMap(x); f != nil && fm != nil && e.FieldReadOnlyFor(a, m, f) {
+				// read_only_for: the field is shown read-only to the caller, so a form does not offer what is dropped;
+				// mask_for: masked: true, so a form shows the masked text and does not send it back (contract 0143)
+				if fm := meta.AsMap(x); f != nil && fm != nil && (e.FieldReadOnlyFor(a, m, f) || e.FieldMasked(a, m, f)) {
 					cp := make(map[string]any, len(fm)+1)
 					for k, v := range fm {
 						cp[k] = v
 					}
-					cp["read_only"] = true
+					if e.FieldReadOnlyFor(a, m, f) {
+						cp["read_only"] = true
+					}
+					if e.FieldMasked(a, m, f) {
+						cp["masked"] = true
+					}
 					x = cp
 				}
 				kept = append(kept, x)

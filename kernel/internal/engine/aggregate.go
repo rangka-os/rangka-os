@@ -76,8 +76,8 @@ func (e *Engine) Aggregate(ctx context.Context, a Actor, model string, opts List
 	if err := checkAggregate(m, group, fns); err != nil {
 		return AggResult{}, err
 	}
-	// contract 0027: no group or total over a field hidden from the caller
-	hidden := e.hiddenFields(a, m)
+	// contract 0027: no group or total over a field hidden from the caller (nor masked for them, contract 0143)
+	hidden := e.concealedFields(a, m)
 	if hidden[group] {
 		return AggResult{}, &StatusError{Status: 403, Code: "field_hidden", Msg: "Kolom " + group + " tidak bisa kamu lihat"}
 	}

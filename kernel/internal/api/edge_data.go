@@ -36,8 +36,9 @@ import (
 //
 // What the rows carry. Rows are read through the engine as the system actor, then: a model with an outlet scope
 // field (outlet, or a role's scope field, 0010 §5) keeps the device outlet's rows only; a field hidden_for (0027) any
-// staff role is dropped, inside table rows too. Hiding for any role, not every role, is stricter than a member's own
-// reads: the device is shared, so what one staff role may not see never reaches it. staff carries {id, name, role} of
+// staff role is dropped, inside table rows too, and a field mask_for (0143) any staff role arrives masked. Hiding for
+// any role, not every role, is stricter than a member's own reads: the device is shared, so what one staff role may
+// not see never reaches it. staff carries {id, name, role} of
 // the members who can unlock the device (auth.PinStaff): no e-mail, no PIN material.
 
 const (
@@ -428,7 +429,8 @@ func (s *Server) edgeRows(ctx context.Context, d *auth.Device, roles []string, m
 	return out, nil
 }
 
-// edgeRedact drops from rec the fields hidden from any of roles (contract 0027).
+// edgeRedact drops from rec the fields hidden from any of roles (contract 0027) and masks those masked for any of
+// them (contract 0143; masking a masked value again changes nothing).
 func edgeRedact(e *engine.Engine, d *auth.Device, roles []string, m *meta.Model, rec store.Record) {
 	for _, r := range roles {
 		e.Redact(engine.Actor{Org: d.Org, Roles: []string{r}}, m, rec)

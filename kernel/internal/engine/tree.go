@@ -221,7 +221,7 @@ func (e *Engine) AggregateTree(ctx context.Context, a Actor, model string, opts 
 	if tm == nil {
 		return AggResult{}, &StatusError{Status: 400, Code: "not_a_tree", Msg: "rollup: " + group + " is not a link to a tree model (contract 0112 §4)"}
 	}
-	hidden := e.hiddenFields(a, m)
+	hidden := e.concealedFields(a, m) // nor a field masked for the caller (contract 0143)
 	if hidden[group] {
 		return AggResult{}, &StatusError{Status: 403, Code: "field_hidden", Msg: "Kolom " + group + " tidak bisa kamu lihat"}
 	}

@@ -79,6 +79,13 @@ func toRat(v any) (*big.Rat, bool) {
 	return r, true
 }
 
+// maskedText is v when it is the masked form of a value (contract 0143: it holds ****): a format prints it as it is,
+// not as the blank of a value it cannot read.
+func maskedText(v any) (string, bool) {
+	s, ok := v.(string)
+	return s, ok && strings.Contains(s, "****")
+}
+
 // orZero is toRat with missing or unparseable values counted as 0, for arithmetic.
 func orZero(v any) *big.Rat {
 	if r, ok := toRat(v); ok {
@@ -138,6 +145,9 @@ func Rupiah(v any) string {
 // Money formats an amount with a currency code: IDR is whole rupiah, anything else has two decimals. The code
 // is trimmed and upper-cased; an empty code is IDR.
 func Money(v any, code string) string {
+	if m, ok := maskedText(v); ok {
+		return m
+	}
 	r, ok := toRat(v)
 	if !ok {
 		return ""
@@ -157,6 +167,9 @@ func Money(v any, code string) string {
 // Number formats with Indonesian separators. Without decimals the fraction is exact with trailing
 // zeros dropped; with decimals it is rounded to that many digits.
 func Number(v any, decimals ...int) string {
+	if m, ok := maskedText(v); ok {
+		return m
+	}
 	r, ok := toRat(v)
 	if !ok {
 		return ""
@@ -204,6 +217,15 @@ func Date(v any, style ...string) string {
 		return ""
 	case time.Time:
 		t = x
+	case string:
+		if m, ok := maskedText(x); ok {
+			return m
+		}
+		d, ok := parseDay(x)
+		if !ok {
+			return ""
+		}
+		t = d
 	default:
 		d, ok := parseDay(fmt.Sprint(v))
 		if !ok {
@@ -273,6 +295,9 @@ func withRest(head string, rest int64) string {
 // Terbilang spells an amount in Indonesian rupiah: "satu juta dua ratus lima puluh ribu rupiah".
 // The amount is rounded to whole rupiah first, like Rupiah. Amounts beyond int64 give "".
 func Terbilang(v any) string {
+	if m, ok := maskedText(v); ok {
+		return m
+	}
 	r, ok := toRat(v)
 	if !ok {
 		return ""

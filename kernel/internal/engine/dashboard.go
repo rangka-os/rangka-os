@@ -402,13 +402,16 @@ func (dc *dashCtx) widgetBody(w *meta.Widget) (map[string]any, error) {
 	if err := dc.e.Authorize(dc.ctx, dc.a, m.Name, "read", nil); err != nil {
 		return map[string]any{"error": map[string]any{"code": "permission_denied", "message": err.Error(), "model": m.Name, "action": "read"}}, nil
 	}
-	// contract 0027: a widget that totals, groups or lists a field hidden from the actor is not shown to them
-	if hidden := dc.e.hiddenFields(dc.a, m); hidden != nil {
+	// contract 0027: a widget that totals, groups or lists a field hidden from the actor is not shown to them; one that
+	// totals, groups or sorts by a field masked for them neither (contract 0143), while a list column of a masked field
+	// shows its masked form
+	if concealed := dc.e.concealedFields(dc.a, m); concealed != nil {
 		// a chart sorts its groups by their aggregate or label ('value', 'label'), never by a field of the model: only a
 		// list's sort names a field
-		if hidden[w.Field] || hidden[w.GroupBy] || hidden[w.StackBy] || (w.Type == "list" && hidden[strings.TrimPrefix(w.Sort, "-")]) {
+		if concealed[w.Field] || concealed[w.GroupBy] || concealed[w.StackBy] || (w.Type == "list" && concealed[strings.TrimPrefix(w.Sort, "-")]) {
 			return map[string]any{"hidden": true}, nil
 		}
+		hidden := dc.e.hiddenFields(dc.a, m)
 		for _, c := range w.Columns {
 			if hidden[c] {
 				return map[string]any{"hidden": true}, nil

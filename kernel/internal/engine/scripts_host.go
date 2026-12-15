@@ -211,7 +211,7 @@ func (h *scriptHost) find(model, filter string, opts map[string]any) (any, error
 	if err != nil {
 		return nil, err
 	}
-	hidden := o.e.hiddenFields(o.actor, m)
+	hidden := o.e.concealedFields(o.actor, m) // no order by a hidden or masked field (contracts 0027, 0143)
 	if order, _ := opts["order"].(string); order != "" {
 		key := strings.TrimPrefix(order, "-")
 		if f := m.Field(key); (f != nil || key == "name") && !hidden[key] && (f == nil || !f.IsPassword()) {

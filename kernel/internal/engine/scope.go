@@ -125,7 +125,7 @@ func (s *scope) env() *cel.Env {
 		Loc:   s.e.Location(),
 		Option: func(field, attr string) (any, error) {
 			f := s.m.Field(field)
-			if f == nil || s.client && s.e.FieldHidden(s.actor, s.m, f) {
+			if f == nil || s.client && s.e.FieldConcealed(s.actor, s.m, f) {
 				return nil, nil
 			}
 			o := f.Option(str(s.rec[field]))
@@ -158,8 +158,8 @@ func (s *scope) budgetCtx() context.Context {
 
 func (s *scope) lookup(name string) (any, bool) {
 	if f := s.m.Field(name); f != nil {
-		if s.client && f.Type != "table" && (f.IsPassword() || s.e.FieldHidden(s.actor, s.m, f)) {
-			return store.Zero(f), true // contract 0027: a filter cannot test a field hidden from its caller (nor a password, 0111 §2)
+		if s.client && f.Type != "table" && (f.IsPassword() || s.e.FieldConcealed(s.actor, s.m, f)) {
+			return store.Zero(f), true // contract 0027: a filter cannot test a field hidden from its caller (nor a password, 0111 §2, nor a masked field, 0143)
 		}
 		v := s.rec[name]
 		switch f.Type {
@@ -305,7 +305,7 @@ func (s *scope) link(model, name string) *cel.Link {
 // clientRows is a client filter's view of table field f's rows: fields hidden from the actor, and passwords, read as zero.
 func (s *scope) clientRows(f *meta.Field, l []any) []any {
 	cm := s.e.Reg().Model(f.Of)
-	hidden := s.e.hiddenFields(s.actor, cm)
+	hidden := s.e.concealedFields(s.actor, cm)
 	if cm != nil {
 		for _, cf := range cm.Fields {
 			if cf.IsPassword() { // contract 0111 §2: a filter never tests a password's hash

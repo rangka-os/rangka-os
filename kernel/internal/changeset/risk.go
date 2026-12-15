@@ -558,6 +558,10 @@ func assessFields(a *Assessment, p string, old, nw map[string]any, submittable b
 			!reflect.DeepEqual(normalize(o["hidden_for"]), normalize(f["hidden_for"])):
 			// who may change or see the field is a permission (contract 0027), like the model's permissions
 			a.raise("high", fmt.Sprintf("changes who may change or see field %s of %s (read_only_for/hidden_for)", name, p))
+		case !reflect.DeepEqual(normalize(o["mask_for"]), normalize(f["mask_for"])) ||
+			!reflect.DeepEqual(normalize(o["mask"]), normalize(f["mask"])):
+			// who sees the field masked, and how much of it, is a permission too (contract 0143)
+			a.raise("high", fmt.Sprintf("changes who sees field %s of %s masked, or how much of it (mask_for/mask)", name, p))
 		case o["set_once"] == true && f["set_once"] != true:
 			// a value written once (clock-in time, position, a signature) becomes editable: evidence could be rewritten
 			a.raise("high", fmt.Sprintf("drops set_once from field %s of %s (a value meant to be written once becomes editable)", name, p))

@@ -231,7 +231,7 @@ func (o *op) checkExpect(m *meta.Model, cur store.Record) error {
 	sort.Strings(keys)
 	for _, k := range keys {
 		f := m.Field(k)
-		if f == nil || o.e.FieldHidden(o.actor, m, f) {
+		if f == nil || o.e.FieldConcealed(o.actor, m, f) { // a masked value cannot be compared either (contract 0143)
 			return badRequest("_if: " + k + " is not a field of " + m.Name + " the caller can compare")
 		}
 		if f.Type == "table" { // contract 0077 §1: {row name: {child field: value}}
@@ -286,7 +286,7 @@ func (o *op) checkExpectRows(f *meta.Field, stored any, want any) error {
 		sort.Strings(ks)
 		for _, k := range ks {
 			cf := cm.Field(k)
-			if cf == nil || cf.Type == "table" || o.e.FieldHidden(o.actor, cm, cf) {
+			if cf == nil || cf.Type == "table" || o.e.FieldConcealed(o.actor, cm, cf) {
 				return badRequest("_if: " + f.Name + "." + k + " is not a field of " + cm.Name + " the caller can compare")
 			}
 			got, want := row[k], fields[k]

@@ -653,7 +653,8 @@ func (e *Engine) columnState(a Actor, m *meta.Model, name string, docstatus bool
 	if f == nil || f.Type == "table" {
 		return refMissing
 	}
-	if e.FieldHidden(a, m, f) {
+	// a masked column shows its masked form; a row filter cannot test a masked field (contract 0143)
+	if e.FieldHidden(a, m, f) || docstatus && e.FieldMasked(a, m, f) {
 		return refHidden
 	}
 	return refOK
@@ -1291,7 +1292,7 @@ func (e *Engine) checkView(a Actor, m *meta.Model, v *store.View, chk viewCheck)
 		}
 		if chk.filter {
 			for _, r := range refs {
-				if f := r.model.Field(r.field); f == nil || e.FieldHidden(a, r.model, f) {
+				if f := r.model.Field(r.field); f == nil || e.FieldConcealed(a, r.model, f) {
 					bad("filter", "unknown_field", msgFilterUnavailable)
 					break
 				}
@@ -1358,7 +1359,7 @@ func (e *Engine) shareWarnings(a Actor, m *meta.Model, v *store.View, rows []Fil
 			}
 		}
 		for _, r := range refs {
-			if f := r.model.Field(r.field); f != nil && e.FieldHidden(ra, r.model, f) {
+			if f := r.model.Field(r.field); f != nil && e.FieldConcealed(ra, r.model, f) {
 				hidden = true
 			}
 		}
@@ -1463,7 +1464,7 @@ func (e *Engine) resolveView(a Actor, m *meta.Model, v store.View, defaults map[
 			switch {
 			case f == nil:
 				missing = append(missing, r.path)
-			case e.FieldHidden(a, r.model, f):
+			case e.FieldConcealed(a, r.model, f):
 				hidden = true
 			}
 		}

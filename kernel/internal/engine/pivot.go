@@ -92,7 +92,7 @@ func (e *Engine) axisState(a Actor, m *meta.Model, axis string) int {
 	if !ok || (grain != "" && (!contains(meta.ReportGrains, grain) || t != "date" && t != "datetime")) {
 		return refMissing
 	}
-	if f != nil && e.FieldHidden(a, m, f) {
+	if f != nil && e.FieldConcealed(a, m, f) { // nor masked (contract 0143)
 		return refHidden
 	}
 	return refOK
@@ -110,7 +110,7 @@ func (e *Engine) valueState(a Actor, m *meta.Model, value string) int {
 	if f == nil || !meta.ReportValueTypes[f.Type] {
 		return refMissing
 	}
-	if e.FieldHidden(a, m, f) {
+	if e.FieldConcealed(a, m, f) {
 		return refHidden
 	}
 	return refOK

@@ -78,7 +78,8 @@ func (e *Engine) editableFromList(a Actor, m *meta.Model, f *meta.Field) bool {
 	if f.Compute != "" || f.ReadOnly || f.Name == workflowField(m) || m.IsDynamicModelField(f.Name) {
 		return false
 	}
-	return !e.FieldHidden(a, m, f) && !e.FieldReadOnlyFor(a, m, f)
+	// a masked field is not edited from a list: its stored value stays (contract 0143)
+	return !e.FieldConcealed(a, m, f) && !e.FieldReadOnlyFor(a, m, f)
 }
 
 // BulkEditInput is a request to start a bulk edit: Names, or the list query of Where.

@@ -301,7 +301,7 @@ func (e *Engine) reportView(a Actor, m *meta.Model, schema string, rs *RowScope,
 			cols = append(cols, col("t.docstatus", "docstatus"), col("t.amended_from", "amended_from"))
 		}
 	}
-	hidden := e.hiddenFields(a, m)
+	hidden := e.concealedFields(a, m) // a masked column is null too: a statement could group or total it (contract 0143)
 	for _, f := range m.Fields {
 		typ := store.ColumnType(f)
 		switch {

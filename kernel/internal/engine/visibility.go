@@ -102,8 +102,8 @@ func (e *Engine) hiddenFields(a Actor, m *meta.Model) map[string]bool {
 	return out
 }
 
-// Redact removes from rec, in place, the fields of m hidden from a, also inside the rows of its table fields, and
-// returns rec. Records leaving the kernel to a caller (Get, List, export, the result of a write) go through it.
+// Redact removes from rec, in place, the fields of m hidden from a and masks those masked for a (contract 0143),
+// also inside the rows of its table fields, and returns rec. Records leaving the kernel to a caller (Get, List, export, the result of a write) go through it.
 //
 // The row's incarnation id (store.RIDKey) never leaves the kernel, and password fields are "" for every caller. A table field hidden from a goes whole (its rows
 // with it), like any other hidden field.
@@ -138,6 +138,7 @@ func (e *Engine) Redact(a Actor, m *meta.Model, rec store.Record) store.Record {
 			delete(rec, f.Name)
 		}
 	}
+	e.maskRecord(a, m, rec) // contract 0143: a masked field reaches a as its masked form
 	return rec
 }
 
@@ -157,7 +158,7 @@ func (e *Engine) dropHidden(a Actor, m *meta.Model, input map[string]any) map[st
 
 // dropHiddenIn is dropHidden against reg (a unit of work's pinned registry).
 func (e *Engine) dropHiddenIn(reg *meta.Registry, a Actor, m *meta.Model, input map[string]any) map[string]any {
-	if input == nil || m == nil || unrestricted(a) || len(e.lockedFields(a, m)) == 0 && !hasTable(m) {
+	if input == nil || m == nil || unrestricted(a) || len(e.lockedFields(a, m)) == 0 && len(e.maskedFields(a, m)) == 0 && !hasTable(m) {
 		return input
 	}
 	out := make(map[string]any, len(input))
@@ -184,11 +185,17 @@ func (e *Engine) dropHiddenIn(reg *meta.Registry, a Actor, m *meta.Model, input 
 			}
 			continue
 		}
-		if e.clientLocked(a, m, f) {
-			delete(out, f.Name)
+		if e.clientLocked(a, m, f) || e.FieldMasked(a, m, f) && maskedInput(out[f.Name]) {
+			delete(out, f.Name) // contract 0143: a masked form sent back is not a value
 		}
 	}
 	return out
+}
+
+// maskKept reports whether an update by a keeps the stored value cur of field f of m whatever the patch says: f is
+// masked for a and holds a value (contract 0143). An empty masked field may be filled, as on create.
+func (e *Engine) maskKept(a Actor, m *meta.Model, f *meta.Field, cur any) bool {
+	return !maskEmpty(cur) && e.FieldMasked(a, m, f)
 }
 
 func hasTable(m *meta.Model) bool {
@@ -242,7 +249,7 @@ func (e *Engine) keepHiddenIn(reg *meta.Registry, a Actor, m *meta.Model, patch 
 			}
 			cm := reg.Model(f.Of)
 			l, ok := out[f.Name].([]any)
-			if !ok || cm == nil || e.lockedFields(a, cm) == nil {
+			if !ok || cm == nil || e.lockedFields(a, cm) == nil && e.maskedFields(a, cm) == nil {
 				continue
 			}
 			stored := map[string]map[string]any{}
@@ -259,7 +266,7 @@ func (e *Engine) keepHiddenIn(reg *meta.Registry, a Actor, m *meta.Model, patch 
 				nr := e.dropHiddenIn(reg, a, cm, row)
 				if old := stored[str(row["name"])]; old != nil && str(row["name"]) != "" {
 					for _, cf := range cm.Fields {
-						if e.clientLocked(a, cm, cf) {
+						if e.clientLocked(a, cm, cf) || e.maskKept(a, cm, cf, old[cf.Name]) {
 							if v, ok := old[cf.Name]; ok {
 								nr[cf.Name] = v
 							}
@@ -271,7 +278,7 @@ func (e *Engine) keepHiddenIn(reg *meta.Registry, a Actor, m *meta.Model, patch 
 			out[f.Name] = kept
 			continue
 		}
-		if e.clientLocked(a, m, f) {
+		if e.clientLocked(a, m, f) || e.maskKept(a, m, f, cur[f.Name]) || e.FieldMasked(a, m, f) && maskedInput(out[f.Name]) {
 			delete(out, f.Name) // the merge keeps the stored value
 		}
 	}

@@ -722,6 +722,9 @@ func (e *Engine) maskFields(a Actor, m *meta.Model, in map[string]*fieldChange) 
 		vf := VersionField{Field: k, Label: historyLabel(f, k), Changed: c.Changed, Truncated: c.Truncated}
 		if values && !c.Changed {
 			vf.Old, vf.New = c.Old, c.New
+			if e.FieldMasked(a, m, f) { // contract 0143: a masked field's versions show its masked form
+				vf.Old, vf.New = maskRaw(m, f, c.Old), maskRaw(m, f, c.New)
+			}
 		} else {
 			vf.Changed, vf.Truncated = true, false
 		}
@@ -730,13 +733,32 @@ func (e *Engine) maskFields(a Actor, m *meta.Model, in map[string]*fieldChange) 
 	return out
 }
 
+// maskRaw is a stored JSON value of field f as an actor for whom f is masked sees it (contract 0143).
+func maskRaw(m *meta.Model, f *meta.Field, raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		v = string(raw)
+	}
+	out, err := json.Marshal(MaskValue(m, f, v))
+	if err != nil {
+		return json.RawMessage(`"` + MaskFill + `"`)
+	}
+	return out
+}
+
 // maskValues keeps the values of a row a may see.
 func (e *Engine) maskValues(a Actor, m *meta.Model, in map[string]json.RawMessage) map[string]json.RawMessage {
 	var out map[string]json.RawMessage
 	for k, v := range in {
-		if _, visible, values := e.fieldFor(a, m, k); visible && values {
+		if f, visible, values := e.fieldFor(a, m, k); visible && values {
 			if out == nil {
 				out = map[string]json.RawMessage{}
+			}
+			if e.FieldMasked(a, m, f) { // contract 0143
+				v = maskRaw(m, f, v)
 			}
 			out[k] = v
 		}

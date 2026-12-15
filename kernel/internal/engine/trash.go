@@ -152,7 +152,7 @@ func (e *Engine) issueField(reg *meta.Registry, a Actor, m *meta.Model, rec map[
 	if f == nil {
 		return nil, nil, false, path
 	}
-	if e.FieldHidden(a, m, f) {
+	if e.FieldConcealed(a, m, f) { // a masked value is not named either (contract 0143)
 		return f, rec[parts[0]], true, "record"
 	}
 	if len(parts) < 3 || f.Type != "table" {
@@ -345,7 +345,7 @@ func (e *Engine) trashItem(ctx context.Context, a Actor, reg *meta.Registry, ent
 		// the title by the model's title_field now, from the stored record; one the caller cannot see is neither shown
 		// nor searched (the stored title column only serves models the site no longer has)
 		item.Title = ""
-		if f := m.Field(m.TitleField); f != nil && !e.FieldHidden(a, m, f) && rec[f.Name] != nil {
+		if f := m.Field(m.TitleField); f != nil && !e.FieldConcealed(a, m, f) && rec[f.Name] != nil {
 			item.Title = str(rec[f.Name])
 		}
 		if !trashMatches(q, entry.Name, item.Title) {

@@ -257,7 +257,7 @@ func (o *op) recordTitle(m *meta.Model, rec store.Record) string {
 		return ""
 	}
 	f := m.Field(m.TitleField)
-	if f == nil || o.e.FieldHidden(o.actor, m, f) || rec[f.Name] == nil {
+	if f == nil || o.e.FieldConcealed(o.actor, m, f) || rec[f.Name] == nil {
 		return ""
 	}
 	return fmt.Sprint(rec[f.Name])

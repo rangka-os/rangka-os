@@ -584,9 +584,9 @@ func (s *Server) portalViewed(ctx context.Context, r *http.Request, hit *portalH
 }
 
 // portalHiddenField: a field no page shows, whatever the page lists (contract 0073 §2, defence in depth behind the
-// validator): any hidden_for, hidden: true, or a type pages never show.
+// validator): any hidden_for or mask_for (contract 0143), hidden: true, or a type pages never show.
 func portalHiddenField(m *meta.Model, f *meta.Field) bool {
-	if f == nil || len(meta.StrList(f.Raw["hidden_for"])) > 0 {
+	if f == nil || roleLimited(f) {
 		return true
 	}
 	if base := f.MoneyOf(); base != "" && m != nil { // an IDR twin is hidden when its money field is
@@ -834,9 +834,10 @@ func portalNumber(v any) (float64, bool) {
 	return 0, false
 }
 
-// portalForbidden: a hidden_for field, or the IDR twin of one. A customer holds none of the roles it names.
+// portalForbidden: a hidden_for or mask_for field (contract 0143), or the IDR twin of one. A customer holds none of
+// the roles it names, and a page has no masked form to show.
 func portalForbidden(m *meta.Model, f *meta.Field) bool {
-	if len(meta.StrList(f.Raw["hidden_for"])) > 0 {
+	if roleLimited(f) {
 		return true
 	}
 	if base := f.MoneyOf(); base != "" {

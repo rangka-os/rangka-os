@@ -76,7 +76,7 @@ func TestReportsREST(t *testing.T) {
 		t.Fatalf("report xlsx: %v", x.Header)
 	}
 	h := owner.must(200, "GET", "/api/v1/export/reports/umur_piutang?p.per_tanggal=2027-12-31&format=html", nil)
-	if !strings.Contains(string(h.Body), "<h1>Umur piutang</h1>") || !strings.Contains(string(h.Body), "Rp ") || !strings.Contains(string(h.Body), "Per tanggal: 2027-12-31") {
+	if !strings.Contains(string(h.Body), "<h1>Umur piutang</h1>") || !strings.Contains(string(h.Body), "Rp ") || !strings.Contains(string(h.Body), "<dt>Per tanggal</dt><dd>2027-12-31</dd>") {
 		t.Fatalf("report page: %s", h.Body)
 	}
 	pdf := owner.do("GET", "/api/v1/export/reports/penjualan_bulanan?format=pdf", nil)

@@ -77,8 +77,8 @@ func TestExportXLSX(t *testing.T) {
 	}
 	// the same grants as CSV, and an unknown format is refused
 	want403(t, clerkA.do("GET", "/api/v1/export/r/voucher?format=xlsx", nil), "clerk xlsx", "voucher", "export")
-	if r := owner.do("GET", "/api/v1/export/r/voucher?format=pdf", nil); r.Status != 400 {
-		t.Fatalf("format=pdf: %d", r.Status)
+	if r := owner.do("GET", "/api/v1/export/r/voucher?format=doc", nil); r.Status != 400 { // pdf and html print the list (contract 0148)
+		t.Fatalf("format=doc: %d", r.Status)
 	}
 
 	// dashboard as a workbook: the same blocks, the KPI value a number

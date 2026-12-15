@@ -1,7 +1,6 @@
 package api
 
 import (
-	"errors"
 	"fmt"
 	"html"
 	"math"
@@ -9,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/rangka-os/rangka-os/kernel/internal/docprint"
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 )
@@ -33,22 +31,22 @@ func reportsMeta(list []engine.ReportInfo) map[string]any {
 
 // pivotQuery reads a pivot request: the list options (with a saved view applied) and the spec, the view's spec when
 // the request names none (§4).
-func (s *Server) pivotQuery(w http.ResponseWriter, r *http.Request, c *caller) (engine.ListOpts, engine.PivotSpec, bool) {
+func (s *Server) pivotQuery(w http.ResponseWriter, r *http.Request, c *caller) (engine.ListOpts, engine.PivotSpec, *engine.ViewOut, bool) {
 	q := r.URL.Query()
 	opts, view, ok := s.withView(w, r, c, engine.ListOpts{Filter: q.Get("filter"), Q: q.Get("q"), AssignedTo: q.Get("assigned_to"),
 		DescendantsOf: q.Get("descendants_of"), AncestorsOf: q.Get("ancestors_of")}, false)
 	if !ok {
-		return opts, engine.PivotSpec{}, false
+		return opts, engine.PivotSpec{}, nil, false
 	}
 	spec := engine.ParsePivotSpec(q.Get("rows"), q.Get("cols"), q.Get("values"))
 	if spec.Empty() && view != nil {
 		spec = view.Pivot
 	}
-	return opts, spec, true
+	return opts, spec, view, true
 }
 
 func (s *Server) pivotRecords(w http.ResponseWriter, r *http.Request, c *caller) {
-	opts, spec, ok := s.pivotQuery(w, r, c)
+	opts, spec, _, ok := s.pivotQuery(w, r, c)
 	if !ok {
 		return
 	}
@@ -160,6 +158,7 @@ type table struct {
 	foot    []string
 	numeric []bool
 	money   []bool
+	percent []bool // printed with % (a printed list, contract 0148)
 	total   int    // lines the source had, when body holds only the first ones (a delivery's summary, contract 0121)
 	lang    string // the reader's language for the summary's own words (a delivery, contract 0125); "" = Indonesian
 }
@@ -402,35 +401,12 @@ thead{display:table-header-group}tr{page-break-inside:avoid}</style></head><body
 	return []byte(b.String())
 }
 
-// writeTable sends t in the request's format as a download named base.
-func (s *Server) writeTable(w http.ResponseWriter, r *http.Request, t table, base, sub, hint string) {
+// writeTable sends t in the request's format as a download named base: CSV and XLSX with sub as their second line,
+// html and pdf as the printed sheet with the filters and notes under the title (contract 0148).
+func (s *Server) writeTable(w http.ResponseWriter, r *http.Request, c *caller, t table, base, sub, hint string, filters [][2]string, notes []string) {
 	format, _ := reportFormat(r)
-	switch format {
-	case "html", "pdf":
-		page := t.page(sub)
-		if format == "html" {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Header().Set("Cache-Control", "no-store")
-			w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
-			w.WriteHeader(http.StatusOK)
-			w.Write(page)
-			return
-		}
-		body, err := docprint.PDF(r.Context(), page)
-		if errors.Is(err, docprint.ErrNoChromium) {
-			writeJSON(w, http.StatusNotImplemented, map[string]any{"error": map[string]any{"code": "pdf_unavailable",
-				"message": "PDF belum tersedia di server ini. Buka versi HTML lalu cetak dari browser (Ctrl+P → Simpan sebagai PDF).", "hint": hint}})
-			return
-		}
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "export_failed", "PDF gagal dibuat.")
-			return
-		}
-		w.Header().Set("Content-Type", "application/pdf")
-		w.Header().Set("Content-Disposition", `attachment; filename="`+base+`.pdf"`)
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusOK)
-		w.Write(body)
+	if format == "html" || format == "pdf" {
+		s.writeSheet(w, r, c, s.printSheet(c, t, filters, notes), base, format, hint)
 		return
 	}
 	cw := sheetOut(w, r, base)
@@ -488,7 +464,7 @@ func (s *Server) exportPivot(w http.ResponseWriter, r *http.Request, c *caller) 
 	if s.exportDenied(w, c, model) {
 		return
 	}
-	opts, spec, ok := s.pivotQuery(w, r, c)
+	opts, spec, view, ok := s.pivotQuery(w, r, c)
 	if !ok {
 		return
 	}
@@ -508,7 +484,20 @@ func (s *Server) exportPivot(w http.ResponseWriter, r *http.Request, c *caller) 
 	if res.Truncated {
 		sub += " · sebagian baris atau kolom tidak ditampilkan"
 	}
-	s.writeTable(w, r, pivotTable(title, m, res), exportFile(model+"-pivot", s.Engine.Today()), sub, htmlHint(r))
+	titles := s.Engine.Titles(r.Context(), c.actor)
+	var filters [][2]string
+	if view != nil {
+		filters = append(filters, [2]string{"Tampilan", view.Name})
+		if len(view.FilterRows) > 0 {
+			filters = append(filters, filterLines(m, titles, rowsFilter(view.FilterRows))...)
+		}
+		if view.Filter != "" {
+			filters = append(filters, filterLines(m, titles, view.Filter)...)
+		}
+	}
+	filters = append(filters, commonFilters(r, titles, m)...)
+	s.writeTable(w, r, c, pivotTable(title, m, res), exportFile(model+"-pivot", s.Engine.Today()), sub, htmlHint(r),
+		append(filters, pivotAxes(m, res)...), pivotNotes(s.Engine.Today(), res))
 }
 
 func (s *Server) exportReport(w http.ResponseWriter, r *http.Request, c *caller) {
@@ -545,9 +534,13 @@ func (s *Server) exportReport(w http.ResponseWriter, r *http.Request, c *caller)
 		if x.Truncated {
 			sub += " · sebagian baris atau kolom tidak ditampilkan"
 		}
-		s.writeTable(w, r, pivotTable(title, s.Engine.Reg().Model(rep.Model), x), base, sub, htmlHint(r))
+		m := s.Engine.Reg().Model(rep.Model)
+		filters := commonFilters(r, s.Engine.Titles(r.Context(), c.actor), m)
+		s.writeTable(w, r, c, pivotTable(title, m, x), base, sub, htmlHint(r), filters, pivotNotes(s.Engine.Today(), x))
 	case *engine.QueryResult:
 		var parts []string
+		var filters [][2]string
+		var notes []string
 		for _, p := range rep.Params {
 			if v := x.Params[p.Name]; v != nil {
 				label := p.Label.Text()
@@ -555,11 +548,13 @@ func (s *Server) exportReport(w http.ResponseWriter, r *http.Request, c *caller)
 					label = p.Name
 				}
 				parts = append(parts, label+": "+cell(nil, v))
+				filters = append(filters, [2]string{label, cut(cell(nil, v), maxFilterText)})
 			}
 		}
 		if x.Truncated {
 			parts = append(parts, fmt.Sprintf("hanya %d baris pertama", engine.ReportMaxRows))
+			notes = append(notes, "Hanya "+grouped(strconv.Itoa(engine.ReportMaxRows), false)+" baris pertama")
 		}
-		s.writeTable(w, r, queryTable(title, x), base, strings.Join(parts, " · "), htmlHint(r))
+		s.writeTable(w, r, c, queryTable(title, x), base, strings.Join(parts, " · "), htmlHint(r), filters, notes)
 	}
 }

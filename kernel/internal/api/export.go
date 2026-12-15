@@ -310,8 +310,9 @@ func exportFile(name, today string) string {
 }
 
 func (s *Server) exportRecords(w http.ResponseWriter, r *http.Request, c *caller) {
-	if _, ok := exportFormat(r); !ok {
-		writeError(w, http.StatusBadRequest, "bad_request", "format harus csv atau xlsx")
+	format, ok := reportFormat(r) // csv, xlsx, or the printed list: html, pdf (contract 0148)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "bad_request", "format harus csv, xlsx, html atau pdf")
 		return
 	}
 	opts, view, ok := s.withView(w, r, c, listOptsOf(r), false)
@@ -338,7 +339,6 @@ func (s *Server) exportRecords(w http.ResponseWriter, r *http.Request, c *caller
 		}
 	}
 	cols = shown
-	format, _ := exportFormat(r)
 	colNames := make([]string, len(cols))
 	for i, f := range cols {
 		colNames[i] = f.Name
@@ -350,6 +350,10 @@ func (s *Server) exportRecords(w http.ResponseWriter, r *http.Request, c *caller
 	}
 	if more {
 		w.Header().Set("X-Export-Truncated", strconv.Itoa(len(rows)))
+	}
+	if format == "html" || format == "pdf" {
+		s.printList(w, r, c, m, cols, rows, more, view, format)
+		return
 	}
 	cw := sheetOut(w, r, exportFile(m.Name, s.Engine.Today()))
 	if cw == nil {

@@ -17,7 +17,7 @@ RANGKA_AI_DIR ?= $(WS)/rangka-ai
 AI_PORT ?= 8787
 MODULE  ?=
 
-.PHONY: build test test-unit vet validate compare-python run-demo sync-schemas proto-expected rename-module check-rkqjs clean
+.PHONY: build test test-unit vet validate compare-python compare-scaffold run-demo sync-schemas proto-expected rename-module check-rkqjs clean
 
 build:
 	$(GO) build -o $(BIN) ./cmd/rangka
@@ -52,7 +52,7 @@ validate: build
 # processes (contract 0014: the canvas snapshot and a broken set), declared stock moves (contract 0021), valid and broken, work screens (contract 0030), valid and broken, the catalogue keys (contract 0036), valid and broken, and config.modules (contract 0032), valid and broken, kernel notices (contract 0066), valid and broken, system.rk maps (contract 0072), valid and broken, portal pages (contract 0073, booking pages 0130), valid and broken, connector field mappings (contract 0081), valid and broken, reports (contract 0120; valid in the catalogue, broken), outbound webhooks (contract 0092), valid and broken, every field type and check (contract 0111; broken in broken-apps and broken-site), calendar and Gantt views (contract 0118), valid and broken, dashboard chart types and filters (contract 0122), valid and broken, and app tests (contract 0137), valid and broken.
 # template_error (a template Go's html/template cannot parse) is kernel only: Python has no Go template parser,
 # so the broken print input has no such template.
-compare-python: build
+compare-python: build compare-scaffold
 	@D=$$(mktemp -d); rc=0; \
 	for args in "$(APPS) --site $(SITE) --connectors $(CONN)" "$(APPS) --site testdata/overlay-site --connectors $(CONN)" \
 	            "$(APPS) --site testdata/numbering-site --connectors $(CONN)" "testdata/broken-apps" \
@@ -134,6 +134,10 @@ compare-python: build
 	  set -- $$args; a=$$1; shift; $(BIN) validate --apps $$a "$$@" > $$D/go.txt; \
 	  if diff $$D/py.txt $$D/go.txt; then echo "identical ($$(tail -1 $$D/go.txt)): $$args"; else rc=1; fi; \
 	done; rm -rf $$D; exit $$rc
+
+# rangka new (contract 0149): each generator's output validates with 0 errors and 0 warnings in both validators.
+compare-scaffold: build
+	@scripts/compare-scaffold.sh $(BIN)
 
 # Temp Postgres → migrate → seed (org kopi-senja, ceo@saga.co.id / rangka-demo) → serve on :8080 with
 # --dev-open. When rangka-ai is built ($(RANGKA_AI_DIR)/dist/cli.js; set RANGKA_AI_DIR when the workspace has no

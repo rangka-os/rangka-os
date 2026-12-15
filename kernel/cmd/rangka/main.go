@@ -19,7 +19,8 @@ Usage:
   rangka seed     --apps <dir> [--site <dir>] --db <url> [--fixtures <dir>] [--org kopi-senja]
   rangka test     --apps <dir> [--site <dir>] [--db <server url>] [--junit <file>] [--run <text>] [--timeout 10m] [-v] [unit ...]
     (runs the tests/<name>.rk of the installed modules, apps and the site, each on a throwaway database, contract 0137)
-  rangka serve    --apps <dir> [--site <dir>] --db <url> [--addr :8080] [--web <dir>] [--dev-open [--today YYYY-MM-DD]]
+  rangka serve    --apps <dir> [--site <dir>] --db <url> [--addr :8080] [--web <dir>] [--dev-open [--today YYYY-MM-DD]] [--watch]
+    (--watch: deploy target dev only; reloads the metadata when a file changes, keeps the last good one on errors, contract 0149)
   rangka backup   [--apps <dir>] [--site <dir>] --db <url> [--out file | --to s3 [--keep N] [--keep-days D]] [--org id] [--files dir]
   rangka backup list [--org id] [--json]
     (archives in the backup bucket, contract 0097)
@@ -69,6 +70,8 @@ Usage:
   rangka connector test <dir> [<dir> ...] [--fixture <file>] [--auth <field>=<value>] [--json] [-q]
   rangka connector pack <dir> [-o <file.tar.gz>] | pack --verify <file.tar.gz>
     (connector SDK, contract 0089: scaffold a connector, check its fixtures with the kernel's own code, archive it)
+  rangka new module <name> | new model <name> [--module <m>] | new flow <name> --on <model>.<event> | new report <name> --model <m>
+    (starting .rk files that validate, every key commented, contract 0149; rangka new help lists the options)
   rangka keygen
     (prints a new key-encryption key for RANGKA_MASTER_KEY: the db secrets driver, contract 0017)
   rangka secrets rewrap --new-key-file <file> [--db <url>]
@@ -149,6 +152,8 @@ func main() {
 		code = cmdPackage(os.Args[2:])
 	case "connector":
 		code = cmdConnector(os.Args[2:])
+	case "new":
+		code = cmdNew(os.Args[2:])
 	case "skills":
 		code = cmdSkills(os.Args[2:])
 	case "keygen":

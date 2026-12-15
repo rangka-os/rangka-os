@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: faktur_jual
+label: {id: Faktur penjualan}
+naming: FJ-{#####}
+is_submittable: true
+title_field: pelanggan
+fields:
+  - {name: pelanggan, type: data, label: {id: Pelanggan}, required: true}
+  - {name: tanggal, type: date, label: {id: Tanggal}}
+  - {name: total, type: currency, label: {id: Total}}
+  - {name: baris, type: table, of: faktur_baris, label: {id: Baris}}

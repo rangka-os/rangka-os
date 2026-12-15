@@ -851,7 +851,7 @@
         },
         "model_field": {
           "$ref": "#/$defs/name",
-          "description": "dynamic_link only: the select or data field of this model holding the name of the model the link points at, so a rename or merge can follow it (contract 0124)"
+          "description": "dynamic_link only: the select or data field of this model holding the name of the model the link points at, so a rename or merge can follow it (contract 0124). With a select, each option value names a document model; the link is then checked, peeked and opened in the model each row picks (contract 0142)"
         },
         "relative_to": {
           "$ref": "#/$defs/name"

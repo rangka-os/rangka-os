@@ -529,6 +529,47 @@ def check_rename(rep, p, m, fields):
             rep.add("error", p, where, "dynamic_model_field", f'"{n}" must be a select or data field of this model that holds the name of the linked model')
 
 
+
+def check_dynamic_link(rep, p, m, fields, visible):
+    """Contract 0142 §1: a dynamic_link whose model_field is a select lists real document models, and each peek is a
+    field of at least one of them (validate_dynlink.go validateDynamicLink). A data model_field stays as in 0124."""
+    for i, f in enumerate(m.get("fields", [])):
+        if not isinstance(f, dict) or f.get("type") != "dynamic_link" or "model_field" not in f:
+            continue
+        mf = pystr(f["model_field"])
+        sel = fields.get(mf)
+        if sel is None or sel.get("type") != "select":
+            continue
+        at = f"fields/{i}"
+        targets = []
+        for o in sel.get("options") if isinstance(sel.get("options"), list) else []:  # the schema requires one
+            if not isinstance(o, dict):
+                continue
+            t = pystr(o.get("value"))
+            if t not in visible:
+                rep.add("error", p, f"{at}/model_field", "dynamic_model_option", f'option "{t}" of {mf} is not a model in this app or its dependencies{suggest(t, visible)}')
+            elif visible[t][2].get("is_child") is True:
+                rep.add("error", p, f"{at}/model_field", "dynamic_model_option", f'option "{t}" of {mf} is a child model: its rows belong to their document and cannot be linked')
+            else:
+                targets.append(t)
+        if not targets:
+            continue
+        for pk in f.get("peek", []) if isinstance(f.get("peek"), list) else []:
+            ps = pystr(pk)
+            found, reported = ps in SYSTEM_FIELDS, False
+            for t in targets:
+                tm = visible[t][2]
+                names = {pystr(x["name"]) for x in tm.get("fields", []) if isinstance(x, dict) and "name" in x} if isinstance(tm.get("fields"), list) else set()
+                if ps not in names:
+                    continue
+                found = True
+                ft = field_type_in(tm, ps)
+                if not reported and no_value_type(ft):
+                    reported = True
+                    rep.add("error", p, f"{at}/peek", "no_value_field", no_value_msg(f"{t}.{ps}", ft))
+            if not found:
+                rep.add("error", p, f"{at}/peek", "unknown_field", f'"{ps}" is not a field of any model {mf} lists')
+
 def check_settings_refs(rep, p, where, expr, fields, visible):
     """Contract 0112 §6: settings.<model>.<field> names a visible single model and one of its fields that holds a value,
     not a heading or a password (validate_tree.go settingsRefs). A field named settings wins, as at run time."""
@@ -1297,6 +1338,7 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
             check_workflow(rep, p, m, fields, visible)
             check_tree_single(rep, p, mname, m, fields, visible)
             check_rename(rep, p, m, fields)
+            check_dynamic_link(rep, p, m, fields, visible)
             approval_names = set()
             for i, am in enumerate(m.get("approvals", [])):
                 if not isinstance(am, dict):

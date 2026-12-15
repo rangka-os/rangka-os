@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# options that are not models (a typo, a child model), and peeks no listed model has or may show
+name: lampiran_rusak
+label: {id: Lampiran rusak}
+fields:
+  - {name: jenis, type: select, label: {id: Untuk}, options: [{value: faktur_jual, label: {id: Faktur}}, {value: pesanan_beli, label: {id: Pesanan}}, {value: faktur_jaul, label: {id: Salah ketik}}, {value: faktur_baris, label: {id: Baris}}]}
+  - {name: dokumen, type: dynamic_link, label: {id: Dokumen}, model_field: jenis, peek: [tanggal, ongkir, sandi_portal]}

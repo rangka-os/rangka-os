@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: pesanan_beli
+label: {id: Pesanan pembelian}
+naming: PO-{#####}
+is_submittable: true
+title_field: pemasok
+fields:
+  - {name: pemasok, type: data, label: {id: Pemasok}, required: true}
+  - {name: tanggal, type: date, label: {id: Tanggal}}
+  - {name: sandi_portal, type: password, label: {id: Sandi portal pemasok}}

@@ -528,6 +528,7 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 	validateWorkflow(v.rep.add, p, m, fields, visible)
 	validateTreeSingle(v.rep.add, p, m, fields, visible)
 	validateRename(v.rep.add, p, m, fields)
+	validateDynamicLink(v.rep.add, p, m, fields, visible)
 	approvalNames := map[string]bool{}
 	for i, av := range asList(m.Raw["approvals"]) {
 		am := asMap(av)

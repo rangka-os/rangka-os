@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/app.json
+# A dynamic link whose model field is a select of real models (contract 0142).
+name: arsip
+version: 1.0.0
+title: {id: Arsip}
+rangka: '>=0.5'
+summary: {id: App uji lampiran untuk faktur atau pesanan pembelian.}
+modules: {berkas: ^1.0}

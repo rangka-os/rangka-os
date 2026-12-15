@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# a data model field may name any model (contract 0124): nothing to check here, even with a peek
+name: lampiran_data
+label: {id: Lampiran bebas}
+fields:
+  - {name: model_dokumen, type: data, label: {id: Model}}
+  - {name: dokumen, type: dynamic_link, label: {id: Dokumen}, model_field: model_dokumen}

@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# an attachment that belongs to a sales invoice or a purchase order: jenis says which, dokumen names the record
+name: lampiran
+label: {id: Lampiran}
+naming: LMP-{#####}
+title_field: judul
+fields:
+  - {name: judul, type: data, label: {id: Judul}, required: true}
+  - {name: jenis, type: select, label: {id: Untuk}, required: true, options: [{value: faktur_jual, label: {id: Faktur penjualan}}, {value: pesanan_beli, label: {id: Pesanan pembelian}}]}
+  - {name: dokumen, type: dynamic_link, label: {id: Dokumen}, model_field: jenis, required: true, peek: [tanggal, total, pelanggan, pemasok, status]}
+  - {name: berkas, type: attach, label: {id: Berkas}}

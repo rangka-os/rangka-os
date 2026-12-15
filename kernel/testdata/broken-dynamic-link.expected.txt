@@ -1,0 +1,6 @@
+../modules/berkas/models/lampiran_rusak.rk:7:76  error  dynamic_model_option  fields/1/model_field  option "faktur_jaul" of jenis is not a model in this app or its dependencies; did you mean "faktur_jual"?
+../modules/berkas/models/lampiran_rusak.rk:7:76  error  dynamic_model_option  fields/1/model_field  option "faktur_baris" of jenis is a child model: its rows belong to their document and cannot be linked
+../modules/berkas/models/lampiran_rusak.rk:7:89  error  unknown_field  fields/1/peek  "ongkir" is not a field of any model jenis lists
+../modules/berkas/models/lampiran_rusak.rk:7:89  error  no_value_field  fields/1/peek  `pesanan_beli.sandi_portal` is a password field: it holds a hash nobody reads back (contract 0111)
+
+4 error(s), 0 warning(s)

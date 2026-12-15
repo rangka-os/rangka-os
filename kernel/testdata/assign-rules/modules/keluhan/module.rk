@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/module.json
+name: keluhan
+version: 1.0.0
+title: {id: Keluhan}
+requires: {rangka: '>=0.5'}
+summary: {id: Modul uji aturan penugasan.}

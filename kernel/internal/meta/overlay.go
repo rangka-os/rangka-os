@@ -79,6 +79,9 @@ func (r *Registry) applyOverlays() {
 		if extra := asList(o["approvals"]); len(extra) > 0 {
 			raw["approvals"] = append(asList(raw["approvals"]), deepCopy(extra).([]any)...)
 		}
+		if extra := asList(o["assign"]); len(extra) > 0 { // contract 0150 §1: the company's rules after the app's
+			raw["assign"] = append(asList(raw["assign"]), deepCopy(extra).([]any)...)
+		}
 		addOptions(fields, asMap(o["options"]))
 		addChecks(fields, asMap(o["checks"]))
 		views := asMap(raw["views"])

@@ -409,6 +409,28 @@ def implicit_calendar_field(m):
     return ""
 
 
+def check_assign_rules(rep, p, rules, child, names, expr, roles):
+    """assign: on a model or an overlay (contract 0150 section 5; meta.validateAssignRules)."""
+    for i, r in enumerate(rules):
+        if not isinstance(r, dict):
+            continue
+        at = f"assign/{i}"
+        if child:
+            rep.add("error", p, at, "assign_child", "a child model's rows are assigned with their document: put assign: on the document model (contract 0150)")
+        n = pystr(r.get("name"))
+        if n in names:
+            rep.add("error", p, f"{at}/name", "duplicate_assign_rule", f'"{n}" is declared twice')
+        else:
+            names.add(n)
+        if ("role" in r) == ("members" in r):
+            rep.add("error", p, at, "assign_target", "an assignment rule names exactly one of role or members (contract 0150)")
+        if "role" in r and pystr(r.get("role")) not in roles:
+            rep.add("warn", p, f"{at}/role", "unknown_role", f'role "{pystr(r.get("role"))}" has no file in roles/ (it must exist at install)')
+        for k in ("if", "unassign_if"):
+            if k in r:
+                expr(f"{at}/{k}", r[k])
+
+
 def check_cal_gantt(rep, p, mname, m, fields):
     """Contract 0118 §3: views.calendar, views.gantt and a views.default naming them (validate_calgantt.go)."""
     views = m.get("views")
@@ -1393,6 +1415,8 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                 for j, r in enumerate(am.get("approvers", [])):
                     if r not in roles:
                         rep.add("warn", p, f"approvals/{i}/approvers/{j}", "unknown_role", f'role "{r}" has no file in roles/ (it must exist at install)')
+            check_assign_rules(rep, p, m.get("assign") if isinstance(m.get("assign"), list) else [], m.get("is_child") is True, set(),
+                               lambda where, e: check_expr(rep, p, where, e, m, fields, visible), roles)  # contract 0150
             views = m.get("views", {})
             for i, c in enumerate(views.get("list", {}).get("columns", [])):
                 if c not in known:
@@ -6629,6 +6653,9 @@ def check_overlays(rep, V, apps, allmodels, overlays):
             for j, r in enumerate(am.get("approvers", [])):
                 if r not in app_roles:
                     rep.add("warn", p, f"approvals/{i}/approvers/{j}", "unknown_role", f'role "{r}" has no file in roles/ (it must exist at install)')
+        assign_names = {pystr(r.get("name")) for r in (m.get("assign") if isinstance(m.get("assign"), list) else []) if isinstance(r, dict)}
+        check_assign_rules(rep, p, o.get("assign") if isinstance(o.get("assign"), list) else [], m.get("is_child") is True, assign_names,
+                           lambda where, e: check_expr(rep, p, where, e, m, merged, visible), app_roles)  # contract 0150
         views = m.get("views", {})
         oviews = o.get("views") if isinstance(o.get("views"), dict) else {}
         # add applies after a replacing layout or column list (contract 0015 section 3), so `after` names what is left in it

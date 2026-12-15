@@ -116,6 +116,14 @@
         "$ref": "#/$defs/approval"
       }
     },
+    "assign": {
+      "type": "array",
+      "maxItems": 20,
+      "description": "Assignment rules (contract 0150): on every write to a stored record each rule whose if: starts holding hands the record to the next member of a role or of a list of addresses (round_robin or least_open) who may read it, inside the write's transaction; unassign_if cancels the rule's open assignment. Not on a child model.",
+      "items": {
+        "$ref": "#/$defs/assign_rule"
+      }
+    },
     "workflow": {
       "type": "object",
       "required": [
@@ -1232,6 +1240,57 @@
         "monthly",
         "never"
       ]
+    },
+    "assign_rule": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "if": {
+          "$ref": "#/$defs/cel",
+          "description": "The rule assigns when this starts holding on a write (absent = always, so on create)"
+        },
+        "role": {
+          "$ref": "#/$defs/name",
+          "description": "The members holding this role, in the order they joined; give role or members, not both"
+        },
+        "members": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true,
+          "description": "E-mail addresses of members, in turn order; an address that is not a member is skipped",
+          "items": {
+            "type": "string",
+            "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+          }
+        },
+        "strategy": {
+          "enum": [
+            "round_robin",
+            "least_open"
+          ],
+          "description": "round_robin (default): the next candidate after the last one picked; least_open: the fewest open assignments on this model, ties in turn"
+        },
+        "unassign_if": {
+          "$ref": "#/$defs/cel",
+          "description": "When this holds after a write, the rule's open assignments on the record are cancelled"
+        },
+        "due_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 365,
+          "description": "The due date is today plus this many days; absent = no due date"
+        }
+      }
     },
     "approval": {
       "type": "object",

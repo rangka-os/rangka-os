@@ -1,0 +1,15 @@
+../modules/keluhan/models/k_dup.rk:9:38  error  schema  assign/1/strategy  'random' is not one of ['round_robin', 'least_open']
+../modules/keluhan/models/k_dup.rk:10:53  error  schema  assign/2/due_days  400 is greater than the maximum of 365
+../modules/keluhan/models/k_dup.rk:10:28  error  schema  assign/2/members/0  'bukan-alamat' does not match '^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$'
+../modules/keluhan/models/k_child.rk:9:5  error  assign_child  assign/0  a child model's rows are assigned with their document: put assign: on the document model (contract 0150)
+../modules/keluhan/models/k_dup.rk:9:12  error  duplicate_assign_rule  assign/1/name  "sama" is declared twice
+../modules/keluhan/models/k_target.rk:8:5  error  assign_target  assign/0  an assignment rule names exactly one of role or members (contract 0150)
+../modules/keluhan/models/k_target.rk:9:5  error  assign_target  assign/1  an assignment rule names exactly one of role or members (contract 0150)
+../modules/keluhan/models/k_target.rk:10:32  warn   unknown_role  assign/2/role  role "kasir" has no file in roles/ (it must exist at install)
+../modules/keluhan/models/k_target.rk:11:40  error  unknown_field  assign/3/if  `jduul` in `jduul != ''` is not a field; did you mean "judul"?
+../modules/keluhan/models/k_target.rk:11:66  error  unknown_field  assign/3/unassign_if  `selesai` in `selesai == true` is not a field
+../site/custom/k_dup.rk:5:12  error  duplicate_assign_rule  assign/0/name  "sama" is declared twice
+../site/custom/k_dup.rk:6:5  error  assign_target  assign/1  an assignment rule names exactly one of role or members (contract 0150)
+../site/custom/k_dup.rk:6:24  error  unknown_field  assign/1/if  `jdul` in `jdul != ''` is not a field; did you mean "judul"?
+
+12 error(s), 1 warning(s)

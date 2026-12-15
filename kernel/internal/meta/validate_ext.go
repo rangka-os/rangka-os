@@ -1384,6 +1384,12 @@ func (v *validator) overlays(all map[string]vis) {
 				}
 			}
 		}
+		assignNames := map[string]bool{}
+		for _, rv := range asList(own.Raw["assign"]) {
+			assignNames[pyStr(asMap(rv)["name"])] = true
+		}
+		validateAssignRules(v.rep.extra, p, asList(o["assign"]), boolean(own.Raw, "is_child"), assignNames,
+			func(where string, e any) { v.exprTo(true, p, where, e, merged, visible) }, roles) // contract 0150
 		views := asMap(own.Raw["views"])
 		var placed, cols []string
 		// add applies after a replacing layout or column list (contract 0015 §3), so `after` names what is left in it

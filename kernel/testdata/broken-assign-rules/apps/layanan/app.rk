@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/app.json
+# Assignment rules (contract 0150).
+name: layanan
+version: 1.0.0
+title: {id: Layanan}
+rangka: '>=0.5'
+summary: {id: App uji aturan penugasan.}
+modules: {keluhan: ^1.0}

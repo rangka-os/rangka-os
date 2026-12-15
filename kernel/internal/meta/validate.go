@@ -559,6 +559,8 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 			}
 		}
 	}
+	validateAssignRules(v.rep.add, p, asList(m.Raw["assign"]), boolean(m.Raw, "is_child"), map[string]bool{},
+		func(where string, e any) { v.expr(p, where, e, fields, visible) }, roles) // contract 0150
 	views := asMap(m.Raw["views"])
 	for i, c := range asList(asMap(views["list"])["columns"]) {
 		cs := pyStr(c)

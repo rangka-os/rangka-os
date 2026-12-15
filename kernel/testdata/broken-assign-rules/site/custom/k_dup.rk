@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/overlay.json
+# the overlay repeats an app rule's name, names no target and reads a field that does not exist
+model: k_dup
+assign:
+  - {name: sama, members: [budi@toko.id]}
+  - {name: kosong, if: jdul != ''}

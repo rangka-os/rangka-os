@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# assign_target twice (neither, both), unknown_role, unknown_field in if and unassign_if
+name: k_target
+label: {id: Target rusak}
+fields:
+  - {name: judul, type: data, label: {id: Judul}}
+assign:
+  - {name: tanpa_target, if: judul != ''}
+  - {name: dua_target, role: cs, members: [budi@toko.id]}
+  - {name: peran_hilang, role: kasir}
+  - {name: isian_hilang, role: cs, if: jduul != '', unassign_if: selesai == true}

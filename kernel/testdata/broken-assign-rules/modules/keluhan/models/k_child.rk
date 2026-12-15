@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# assign_child
+name: k_child
+label: {id: Baris}
+is_child: true
+fields:
+  - {name: catatan, type: data, label: {id: Catatan}}
+assign:
+  - {name: baris, role: cs}

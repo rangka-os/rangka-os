@@ -166,6 +166,14 @@
         "$ref": "model.json#/$defs/approval"
       }
     },
+    "assign": {
+      "type": "array",
+      "maxItems": 20,
+      "description": "Assignment rules (contract 0150), appended after the app's",
+      "items": {
+        "$ref": "model.json#/$defs/assign_rule"
+      }
+    },
     "views": {
       "type": "object",
       "additionalProperties": false,

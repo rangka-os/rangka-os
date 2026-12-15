@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: k_doc
+label: {id: Dokumen}
+fields:
+  - {name: judul, type: data, label: {id: Judul}}
+  - {name: baris, type: table, of: k_child, label: {id: Baris}}

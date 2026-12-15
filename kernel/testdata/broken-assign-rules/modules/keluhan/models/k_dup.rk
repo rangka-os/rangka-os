@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# duplicate_assign_rule; schema: a strategy, due_days and an address that are not allowed
+name: k_dup
+label: {id: Nama ganda}
+fields:
+  - {name: judul, type: data, label: {id: Judul}}
+assign:
+  - {name: sama, role: cs}
+  - {name: sama, role: cs, strategy: random}
+  - {name: jauh, members: [bukan-alamat], due_days: 400}

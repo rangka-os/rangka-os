@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: keluhan_baris
+label: {id: Rincian keluhan}
+is_child: true
+fields:
+  - {name: catatan, type: data, label: {id: Catatan}}

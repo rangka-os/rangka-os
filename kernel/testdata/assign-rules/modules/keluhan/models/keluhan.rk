@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: keluhan
+label: {id: Keluhan}
+naming: KLH-{#####}
+title_field: judul
+fields:
+  - {name: judul, type: data, label: {id: Judul}, required: true}
+  - name: jenis
+    type: select
+    label: {id: Jenis}
+    options:
+      - {value: keluhan, label: {id: Keluhan}}
+      - {value: saran, label: {id: Saran}}
+  - name: status
+    type: select
+    label: {id: Status}
+    default: "'baru'"
+    options:
+      - {value: baru, label: {id: Baru}}
+      - {value: selesai, label: {id: Selesai}}
+  - {name: baris, type: table, of: keluhan_baris, label: {id: Rincian}}
+assign:
+  - name: ke_cs
+    label: {id: Keluhan ke tim CS}
+    if: jenis == 'keluhan'
+    role: cs
+    unassign_if: status == 'selesai'
+    due_days: 2
+  - name: saran
+    if: jenis == 'saran'
+    role: cs
+    strategy: least_open
+permissions:
+  - {role: cs, read: true, create: true, write: true}

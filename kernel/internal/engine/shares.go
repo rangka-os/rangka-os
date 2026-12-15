@@ -48,11 +48,13 @@ type ShareOut struct {
 	CanRevoke bool            `json:"can_revoke"`
 }
 
-// ShareList is a record's live shares for who may share it; Mine is the caller's own live share's access, or nil.
+// ShareList is a record's live shares for who may share it; Mine is the caller's own live share's access, or nil,
+// and MineID its id (to give it back).
 type ShareList struct {
 	Data     []ShareOut `json:"data"`
 	CanShare bool       `json:"can_share"`
 	Mine     *string    `json:"mine"`
+	MineID   *string    `json:"mine_id"`
 }
 
 // SharedPage is a page of what is shared with the caller.
@@ -174,19 +176,18 @@ func (e *Engine) ListShares(ctx context.Context, a Actor, model, name string) (*
 			return err
 		}
 		out = &ShareList{Data: []ShareOut{}, CanShare: o.mayShare(m, rec)}
-		if self != 0 {
-			if acc, err := store.UserShareAccess(o.ctx, o.tx, a.Org, m.Name, name, self); err != nil {
-				return err
-			} else if acc != "" {
-				out.Mine = &acc
+		rows, err := store.LiveShares(o.ctx, o.tx, a.Org, m.Name, name)
+		if err != nil {
+			return err
+		}
+		for i := range rows {
+			if self != 0 && rows[i].User == self {
+				acc, id := rows[i].Access, rows[i].ID
+				out.Mine, out.MineID = &acc, &id
 			}
 		}
 		if !out.CanShare {
 			return nil
-		}
-		rows, err := store.LiveShares(o.ctx, o.tx, a.Org, m.Name, name)
-		if err != nil {
-			return err
 		}
 		names, err := o.shareNames(rows)
 		if err != nil {

@@ -84,7 +84,7 @@ func TestShareExactRecord(t *testing.T) {
 	rep2.must(200, "GET", deal11+"/comments", nil)
 	rep2.must(201, "POST", deal11+"/comments", map[string]any{"body": "Saya bantu cek."})
 	rep2.must(200, "GET", deal11+"/tags", nil)
-	if l := rep2.must(200, "GET", deal11+"/shares", nil).JSON; len(l["data"].([]any)) != 0 || l["can_share"] != false || l["mine"] != "read" {
+	if l := rep2.must(200, "GET", deal11+"/shares", nil).JSON; len(l["data"].([]any)) != 0 || l["can_share"] != false || l["mine"] != "read" || l["mine_id"] != id {
 		t.Fatalf("holder's shares view: %v", l)
 	}
 	if r := rep2.do("POST", deal11+"/shares", map[string]any{"user": userID(t, e, "manager@kopisenja.id"), "access": "read"}); r.Status != 403 {

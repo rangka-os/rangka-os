@@ -519,6 +519,15 @@
     api.exportReport = function (name, o, format, sep) {
       return exportFile("/api/v1/export/reports/" + enc(name) + qs(reportPairs(o || {}).concat([["format", format], ["sep", sep]])), format);
     };
+    /** A list's file (contract 0024; format pdf and the printed page: contract 0148): the list's q, filter, sort,
+     *  columns and assigned_to → {blob, filename}; 501 pdf_unavailable without Chromium. */
+    function listPairs(o) {
+      return [["q", o.q], ["filter", o.filter], ["sort", o.sort], ["columns", (o.columns || []).join(",")], ["assigned_to", o.assignedTo]];
+    }
+    api.exportList = function (model, o, format, sep) {
+      return exportFile("/api/v1/export/r/" + enc(model) + qs(listPairs(o || {}).concat([["format", format], ["sep", sep]])), format);
+    };
+    api.listPageUrl = function (model, o) { return "/api/v1/export/r/" + enc(model) + qs(listPairs(o || {}).concat([["format", "html"]])); };
     /** The printable page of a pivot or report (format=html), for "Cetak" when the server has no PDF. */
     api.pivotPageUrl = function (model, o) { return "/api/v1/export/pivot/" + enc(model) + qs(pivotPairs(o || {}).concat([["format", "html"]])); };
     api.reportPageUrl = function (name, o) { return "/api/v1/export/reports/" + enc(name) + qs(reportPairs(o || {}).concat([["format", "html"]])); };

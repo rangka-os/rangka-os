@@ -1067,6 +1067,8 @@
     var sideBtn = RA.FilterPanel && !ctx.readOnly && pfields.length ? h(R.Button, { key: "side", icon: "filter", className: "ap-side-btn",
       variant: panelOn ? "primary" : undefined, "aria-expanded": panelOn ? "true" : "false", "aria-controls": panelOn ? panelId : undefined,
       onClick: function () { setPrefs({ side: !panelOn }); } }, T("Saring")) : null;
+    var canExport = !!(mm.can && mm.can.export) && !ctx.readOnly && !!RA.DownloadMenu && !!ctx.api.exportList;
+    var listFile = { q: dq || undefined, filter: filter || undefined, sort: sortParam(sort), columns: (columns || []).map(colName), assignedTo: assignedTo };
     var tools = h("div", { className: "ap-list-tools" },
       ctx.features && ctx.features.tasks ? h(R.Button, { key: "mine", size: "sm", icon: "user", variant: mine ? "primary" : undefined, className: "ap-list-mine",
         "aria-pressed": mine ? "true" : "false", onClick: function () { setPrefs({ mine: !mine }); setPage(1); } }, T("Ditugaskan ke saya")) : null,
@@ -1074,7 +1076,10 @@
       board && bfields.length > 1 ? h(ToolMenu, { key: "b", icon: "group", label: "Papan: " + colLabel(eng, m, spec.group_by), items: boardItems }) : null,
       view === "gantt" ? h(ToolMenu, { key: "l", icon: "group", label: T("Kelompok: {field}", { field: lane ? colLabel(eng, m, lane) : T("tidak ada") }), items: laneItems }) : null,
       board || view === "tree" || view === "calendar" || view === "gantt" || view === "pivot" ? null : h(ToolMenu, { key: "s", icon: "sort", label: T("Urutkan"), title: sort ? "Diurutkan menurut " + colLabel(eng, m, sort.key) : undefined, items: sortItems }),
-      board || view === "tree" || view === "calendar" || view === "gantt" || view === "pivot" || gallery ? null : h(ToolMenu, { key: "c", icon: "table", label: T("Kolom"), items: columnItems }));
+      board || view === "tree" || view === "calendar" || view === "gantt" || view === "pivot" || gallery ? null : h(ToolMenu, { key: "c", icon: "table", label: T("Kolom"), items: columnItems }),
+      // "Unduh" (contract 0024 §7, PDF with the letterhead: contract 0148): the rows on screen, every page of them
+      canExport && (view === "list" || view === "report") ? h("span", { key: "dl", className: "ap-list-dl" }, h(RA.DownloadMenu, { toast: ctx.toast,
+        fetch: function (format, sep) { return ctx.api.exportList(m, listFile, format, sep); }, page: ctx.api.listPageUrl(m, listFile) })) : null);
     // the pivot sits under the Laporan tab as its second form (contract 0120 §10), so the bar keeps one row
     var viewTabs = h(R.ViewSwitcher, { value: view === "pivot" ? "report" : view, label: T("Tampilan"),
       options: viewIds.filter(function (v) { return v !== "pivot"; }).map(function (v) { return { id: v, label: VIEW_LABEL[v], icon: VIEW_ICON[v] }; }),

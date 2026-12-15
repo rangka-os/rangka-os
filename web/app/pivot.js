@@ -242,6 +242,8 @@
     } });
   }
 
+  RA.DownloadMenu = DownloadMenu; // the list's "Unduh" too (contract 0148)
+
   /** The pivot table: headers, row labels, cells, row totals, the totals line. */
   function PivotTable(p) {
     var mm = p.mm, res = p.result, vals = res.values || [], cols = res.cols || [];

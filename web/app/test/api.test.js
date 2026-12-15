@@ -878,3 +878,21 @@ test("messages and messagePreview (contract 0116 §9)", async () => {
   assert.strictEqual(f.calls[1].init.method, "POST");
   assert.deepStrictEqual(JSON.parse(f.calls[1].init.body), { record: "DEAL-1", body: "x" });
 });
+
+test("exportList: the list's query as a file; listPageUrl is the printed page (contract 0148)", async () => {
+  const calls = [];
+  const f = (url) => {
+    calls.push(url);
+    return Promise.resolve(new Response("%PDF", { status: 200, headers: { "content-type": "application/pdf", "content-disposition": 'attachment; filename="crew-2026-12-16.pdf"' } }));
+  };
+  const api = RA({ fetch: f });
+  const o = { q: "ani", filter: "shift == 'pagi'", sort: "-pay", columns: ["name", "pay"], assignedTo: "me" };
+  const r = await api.exportList("crew", o, "pdf");
+  assert.strictEqual(calls[0], "/api/v1/export/r/crew?q=ani&filter=shift+%3D%3D+'pagi'&sort=-pay&columns=name%2Cpay&assigned_to=me&format=pdf");
+  assert.strictEqual(r.filename, "crew-2026-12-16.pdf");
+  assert.strictEqual(api.listPageUrl("crew", { columns: [] }), "/api/v1/export/r/crew?format=html");
+  const no = stub([json(501, { error: { code: "pdf_unavailable", message: "PDF belum tersedia", hint: "/x" } })]);
+  const e = await rejected(RA({ fetch: no }).exportList("crew", {}, "pdf"));
+  assert.strictEqual(e.status, 501);
+  assert.strictEqual(e.code, "pdf_unavailable");
+});

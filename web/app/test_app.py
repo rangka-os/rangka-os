@@ -1837,6 +1837,51 @@ def test_saved_views(page, ctx):
         h.call("DELETE", "/api/v1/views/sales_invoice/" + v["id"])
 
 
+def test_list_download_pdf(page, ctx):
+    """Contract 0148 at the person's width: the list's "Unduh" offers Excel, CSV and PDF; the PDF is the list printed by
+    the kernel (a real PDF when the server has Chromium); without Chromium the printed page opens instead, with the
+    header row repeated per page and the totals line."""
+    open_route(page, ctx, "#/r/sales_invoice")
+    wait_rows(page)
+    btn = page.locator(".ap-list-dl .ap-toolmenu > .rk-btn")
+    btn.click()
+    pop = page.locator(".ap-list-dl .ap-toolmenu-pop")
+    for item in ("Excel (.xlsx)", "CSV", "PDF"):
+        assert pop.get_by_text(item, exact=True).count() == 1, item
+    downloads = []
+    page.on("download", lambda d: downloads.append(d))
+    with page.expect_response(lambda r: "/api/v1/export/r/sales_invoice" in r.url and "format=pdf" in r.url, timeout=60000) as ri:
+        pop.get_by_text("PDF", exact=True).click()
+    if ri.value.status == 200:
+        assert ri.value.headers["content-type"] == "application/pdf", ri.value.headers
+        for _ in range(50):
+            if downloads:
+                break
+            page.wait_for_timeout(100)
+        assert downloads and downloads[0].suggested_filename.startswith("sales_invoice-") and downloads[0].suggested_filename.endswith(".pdf"), downloads
+        with open(downloads[0].path(), "rb") as f:
+            assert f.read(5) == b"%PDF-"
+        print("     list pdf: real PDF (server has Chromium)")
+    # no Chromium (forced here): the printed page opens in a new tab
+    ctx.allow_http(501, r"/export/r/")
+    page.route(re.compile(r".*/export/r/sales_invoice\?.*format=pdf.*"), lambda route: _json(route, 501, {"error": {"code": "pdf_unavailable",
+               "message": "PDF belum tersedia di server ini.", "hint": "/x"}}))
+    try:
+        btn.click()
+        with page.expect_popup(timeout=15000) as pp:
+            pop.get_by_text("PDF", exact=True).click()
+        tab = pp.value
+        tab.wait_for_load_state()
+        assert "format=html" in tab.url, tab.url
+        assert tab.locator("h1").inner_text() == "Faktur penjualan", tab.locator("h1").inner_text()
+        assert tab.locator("thead th").count() > 1 and tab.locator("tbody tr").count() > 0
+        assert tab.evaluate("() => getComputedStyle(document.querySelector('thead')).display") == "table-header-group"
+        tab.close()
+    finally:
+        page.unroute(re.compile(r".*/export/r/sales_invoice\?.*format=pdf.*"))
+    shot(page, ctx, "list-download")
+
+
 def test_pivot_and_reports(page, ctx):
     """Contract 0120 §10 at the person's width: the list's Pivot view groups invoices by customer and month with totals,
     Baris changes to Outlet, the pivot is saved as a view and comes back from the picker; Laporan lists the demo

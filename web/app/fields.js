@@ -301,6 +301,10 @@
     }).map(function (f) { return f.name; });
   }
   RA.dynStale = dynStale;
+  /** Whether v is the masked form the kernel sends for field f (contract 0143: GET /meta marks the field masked for
+   *  this person and the value holds ****). It is shown as it is and never sent back. */
+  function maskedValue(f, v) { return !!f && !!f.masked && typeof v === "string" && v.indexOf("****") >= 0; }
+  RA.maskedValue = maskedValue;
 
   /* ================================================================ browser only from here */
   var React = global.React, R = global.Rangka;
@@ -315,9 +319,19 @@
   function numeric(f) { return ["int", "float", "currency", "percent"].indexOf(f.type) >= 0; }
   function enc(s) { return encodeURIComponent(s); }
 
+  /** A masked value as text: the stars are not read out; a screen reader hears "disamarkan" and the readable part. */
+  function maskedText(v) {
+    var shown = v.replace(/\*+/g, " ").trim();
+    return h("span", { className: "ap-masked", title: T("Disamarkan untuk peranmu") },
+      h("span", { "aria-hidden": "true" }, v),
+      h("span", { className: "rk-sr" }, shown ? T("Disamarkan, terlihat {part}", { part: shown }) : T("Disamarkan")));
+  }
+  RA.maskedText = maskedText;
+
   /** A value as text for read-only places (Descriptions, peek cards). Links become anchors to the record. */
   function fieldText(ctx, f, v) {
     if (!f) return v == null || v === "" ? "—" : String(v);
+    if (maskedValue(f, v)) return maskedText(v);
     if (f.type === "check") return v ? T("Ya") : T("Tidak");
     // a password is never read back (contract 0111 §2): the form only says one is kept
     if (f.type === "password") return h("span", { className: "ap-pw" }, h("span", { "aria-hidden": "true" }, "••••••"), h("small", { className: "ap-pw-note" }, T("Disimpan tersembunyi")));
@@ -698,7 +712,8 @@
       return h("div", { className: "ap-fhead" }, h("h3", { className: "ap-fhead-t" }, label), f.help ? h("p", { className: "ap-fhead-help" }, L(f.help)) : null);
     }
     if (f.type === "table") return h(Grid, { ctx: ctx, model: m, field: f, rec: rec, readOnly: p.readOnly, lockText: p.lockText, error: p.error, hint: p.hint, onChange: p.onChange });
-    if (p.readOnly || f.read_only || f.compute) {
+    // a masked value (contract 0143) is shown, not edited: the kernel keeps the stored value; an empty one may be filled
+    if (p.readOnly || f.read_only || f.compute || maskedValue(f, v)) {
       if (f.type === "geo" && RA.MapThumb && RA.mapsUrl && v && typeof v.lat === "number" && typeof v.lng === "number") {
         // a saved point shows where it is (rangka-os#248): a one-tile preview, the coordinates, and the full map outside
         return h("div", { className: "rk-field" }, h("label", null, label),

@@ -258,3 +258,13 @@ test("dynLink: a dynamic link with a select model field is a link into the model
   assert.deepStrictEqual([...A.dynStale(lampiran, "jenis", { jenis: "faktur_jual", dokumen: "" })], []);
   assert.deepStrictEqual([...A.dynStale(lampiran, "model_lain", { rujukan: "X" })], [], "a data model field keeps its link");
 });
+
+test("maskedValue (contract 0143): only a value holding **** of a field GET /meta marks masked", () => {
+  const A = load();
+  assert.strictEqual(A.maskedValue({ name: "telepon", masked: true }, "****0001"), true);
+  assert.strictEqual(A.maskedValue({ name: "gaji", masked: true }, "****"), true);
+  assert.strictEqual(A.maskedValue({ name: "telepon", masked: true }, "081211110001"), false, "a value the person typed");
+  assert.strictEqual(A.maskedValue({ name: "telepon", masked: true }, null), false);
+  assert.strictEqual(A.maskedValue({ name: "catatan" }, "****"), false, "stars in a field that is not masked are its value");
+  assert.strictEqual(A.maskedValue(null, "****"), false);
+});

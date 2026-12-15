@@ -362,3 +362,20 @@ test("scriptHints: a script's error under a field on screen without a hint, the 
     { kota: 1, nama: 1 }, { nama: "Nama minimal 3 karakter" });
   assert.deepStrictEqual(plain(out), { hints: { kota: "Kota huruf besar" }, rest: ["Nama dobel", "Tersembunyi", "Umum"] });
 });
+
+test("writableBody (contract 0143): a masked form is never sent back, a typed value in a masked field is", () => {
+  const A = load();
+  const models = {
+    staf: { fields: [
+      { name: "nama", type: "data" },
+      { name: "telepon", type: "phone", masked: true },
+      { name: "gaji", type: "currency", masked: true },
+      { name: "rekening", type: "table", of: "staf_rek" }
+    ] },
+    staf_rek: { fields: [{ name: "bank", type: "data" }, { name: "nomor", type: "data", masked: true }] }
+  };
+  const rec = { name: "S-1", nama: "Budi", telepon: "****0001", gaji: "****", rekening: [{ name: "r1", bank: "BCA", nomor: "****7890" }, { bank: "BRI", nomor: "1234" }] };
+  assert.deepStrictEqual(plain(A.writableBody(models, "staf", rec)), { nama: "Budi", rekening: [{ bank: "BCA", name: "r1" }, { bank: "BRI", nomor: "1234" }] });
+  assert.deepStrictEqual(plain(A.writableBody(models, "staf", { nama: "Eka", telepon: "081255556666" })), { nama: "Eka", telepon: "081255556666" },
+    "an empty masked field the person fills is sent");
+});

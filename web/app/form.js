@@ -69,6 +69,7 @@
       if (f.compute || f.read_only || f.type === "heading" || !(f.name in rec) || rec[f.name] === undefined) return;
       var v = rec[f.name];
       if (f.type === "password" && (v == null || v === "")) return;
+      if (f.masked && typeof v === "string" && v.indexOf("****") >= 0) return; // a masked form is never sent back (contract 0143)
       if (f.type === "table") {
         v = (v || []).map(function (row) {
           var r = writableBody(models, f.of, row);

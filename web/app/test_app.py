@@ -5563,6 +5563,34 @@ def enable_sensitive(apps):
         f.write(SLIP_GAJI_RK)
 
 
+# Contract 0143: a model no other scenario touches, whose phone and salary a sales rep sees masked.
+KONTAK_STAF_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: kontak_staf
+label: {id: Kontak staf}
+naming: KST-{####}
+title_field: nama
+fields:
+  - {name: nama, type: data, label: {id: Nama}, required: true, in_list: true}
+  - {name: telepon, type: phone, label: {id: Telepon}, in_list: true, mask_for: [sales_rep]}
+  - {name: gaji, type: currency, label: {id: Gaji}, in_list: true, mask_for: [sales_rep]}
+  - {name: kota, type: data, label: {id: Kota}, in_list: true}
+permissions:
+  - {role: owner, read: true, create: true, write: true, delete: true, export: true}
+  - {role: sales_rep, read: true, create: true, write: true, export: true}
+"""
+
+
+def enable_field_masking(apps):
+    """When the schema knows mask_for (contract 0143), add kontak_staf to the temp catalogue's crm app. Returns True when
+    written; test_field_masking returns at once without it."""
+    schema = os.path.join(ROOT, "schema", "0.5", "model.json")
+    if not os.path.exists(schema) or "mask_for" not in open(schema).read():
+        return False
+    with open(os.path.join(apps, "crm", "models", "kontak_staf.rk"), "w") as f:
+        f.write(KONTAK_STAF_RK)
+    return True
+
+
 # Contract 0111: one model with every new field type and every check key, next to the crm models (no other scenario
 # touches it). kode, pin and profil lock once the stored status is final (read_only_if); npwp_toko is required for a
 # company (required_if).
@@ -8096,6 +8124,68 @@ def test_audit_log(page, ctx):
     assert mgr.call("GET", "/api/v1/audit")[0] == 403
 
 
+def test_field_masking(page, ctx):
+    """Contract 0143 in the browser: a sales rep opens a staff contact whose phone and salary are mask_for [sales_rep].
+    No answer the browser gets holds either value; the form shows the masked text read-only, the list shows it in the
+    row, and saving another field keeps the stored values. A new record still takes a phone, which then reads masked."""
+    schema = os.path.join(ROOT, "schema", "0.5", "model.json")
+    if "mask_for" not in open(schema).read():
+        return
+    owner = Http(ctx.base).login(*ctx.owner)
+    st, rec = owner.call("POST", "/api/v1/r/kontak_staf", {"nama": "Budi Santoso", "telepon": "081277778888", "gaji": 5250123, "kota": "Depok"})
+    assert st == 201, (st, rec)
+    name = rec["name"]
+    bodies = []
+
+    def keep(r):
+        if "/api/v1/" in r.url and r.request.resource_type in ("fetch", "xhr"):
+            try:
+                bodies.append((r.url, r.text()))
+            except Exception:
+                pass
+    page.on("response", keep)
+    open_route(page, ctx, "#/r/kontak_staf/" + urllib.parse.quote(name), SALES)
+    wait_form(page, "Simpan")
+    tel = field_box(page, "Telepon")
+    tel.get_by_text("****8888").wait_for(timeout=10000)
+    assert tel.locator("input").count() == 0, "a masked value is shown, not edited"
+    assert tel.locator(".rk-sr", has_text="Disamarkan, terlihat 8888").count() == 1, "a screen reader hears it is masked"
+    gaji = field_box(page, "Gaji")
+    assert gaji.get_by_text("****", exact=True).count() == 1 and gaji.locator("input").count() == 0, gaji.inner_text()
+    by_label(page, "Kota").fill("Bogor")
+    page.get_by_role("button", name="Simpan", exact=True).click()
+    page.wait_for_function("(n) => location.hash === '#/r/kontak_staf/' + n", arg=urllib.parse.quote(name), timeout=10000)
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        st, full = owner.call("GET", "/api/v1/r/kontak_staf/" + urllib.parse.quote(name))
+        if full.get("kota") == "Bogor":
+            break
+        time.sleep(0.3)
+    assert full["kota"] == "Bogor" and full["telepon"] == "081277778888" and full["gaji"] == 5250123, full
+    shot(page, ctx, "field-masking-form")
+
+    page.evaluate("() => { location.hash = '#/r/kontak_staf'; }")
+    row = main_area(page).locator("tr", has_text="Budi Santoso")
+    row.wait_for(timeout=10000)
+    assert "****8888" in row.inner_text() and "5.250.123" not in row.inner_text(), row.inner_text()
+    shot(page, ctx, "field-masking-list")
+
+    # a new record takes the phone the rep types; the answer and every later read are masked
+    page.evaluate("() => { location.hash = '#/r/kontak_staf/new'; }")
+    wait_form(page, "Simpan")
+    by_label(page, "Nama").fill("Citra Lestari")
+    by_label(page, "Telepon").fill("081299990000")
+    page.get_by_role("button", name="Simpan", exact=True).click()
+    field_box(page, "Telepon").get_by_text("****0000").wait_for(timeout=10000)
+    st, rows = owner.call("GET", "/api/v1/r/kontak_staf?filter=" + urllib.parse.quote("nama == 'Citra Lestari'"))
+    data = rows.get("data") if isinstance(rows, dict) else rows
+    assert st == 200 and data and data[0]["telepon"] == "081299990000", (st, rows)
+
+    page.remove_listener("response", keep)
+    for url, text in bodies:
+        assert "081277778888" not in text and "5250123" not in text, f"a masked value reached the browser: {url}"
+
+
 def main():
     global CTX
     ap = argparse.ArgumentParser()
@@ -8167,6 +8257,7 @@ def main():
         enable_rename(APPS)
         enable_workflow(APPS)
         enable_sensitive(APPS)
+        enable_field_masking(APPS)
         enable_field_types(APPS)
         enable_form_scripts(APPS, SITE)
         enable_tree_single(APPS)

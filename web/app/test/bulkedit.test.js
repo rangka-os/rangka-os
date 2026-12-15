@@ -92,3 +92,10 @@ test("a dynamic link's select model field is edited in the form only (contract 0
   assert.deepStrictEqual(B.listEditableFields(mm).map((f) => f.name), ["tahap", "model_lain"]);
   assert.deepStrictEqual(B.bulkEditableFields(mm).map((f) => f.name), ["tahap", "model_lain"]);
 });
+
+test("a masked field (contract 0143) is edited neither in the list nor by Ubah kolom", () => {
+  const mm = { can: { write: true }, fields: [{ name: "telepon", type: "data", masked: true }, { name: "nama", type: "data" }] };
+  assert.strictEqual(B.isListEditable(mm, mm.fields[0]), false);
+  assert.strictEqual(B.isBulkEditable(mm, mm.fields[0]), false);
+  assert.strictEqual(B.isListEditable(mm, mm.fields[1]), true);
+});

@@ -94,6 +94,7 @@
     if (f && f.type === "check") return v ? T("Ya") : T("Tidak");
     if (v == null || v === "") return "kosong";
     if (!f) return typeof v === "object" ? JSON.stringify(v) : String(v);
+    if (f.masked && typeof v === "string" && v.indexOf("****") >= 0) return v; // the kernel sent the masked form (contract 0143)
     switch (f.type) {
       case "select":
         var o = (f.options || []).filter(function (x) { return x.value === v; })[0];

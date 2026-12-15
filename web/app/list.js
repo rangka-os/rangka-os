@@ -403,6 +403,7 @@
     if (!fd) return v == null ? "" : String(v);
     if (RA.dynLink) fd = RA.dynLink(ctx.meta.models, mm, fd, rec); // contract 0142: a link into the model the row picks
     if (fd.type === "password") return "••••••";
+    if (RA.maskedValue && RA.maskedValue(fd, v)) return RA.maskedText(v); // contract 0143
     if (v == null || v === "") return fd.type === "check" ? h("span", { style: { color: "var(--faint)" } }, "—") : "";
     if (fd.type === "select") return optChip(fd, v);
     if (fd.type === "check") return v ? h(R.Icon, { name: "check", label: T("Ya") }) : h("span", { style: { color: "var(--faint)" } }, "—");
@@ -986,7 +987,8 @@
     /* ---- toolbar: search and quick filters, then Urutkan, Kolom, Kelompok and the view switcher */
     var allCols = ["name"].concat(mm.is_submittable ? ["status"] : [], (mm.fields || []).filter(function (f) { return f.type !== "table"; }).map(function (f) { return f.name; }));
     function sortItems() {
-      var items = [{ heading: T("Urutkan menurut") }].concat(columns.map(function (c) {
+      // a masked field (contract 0143) is not offered: the kernel ignores a sort by it
+      var items = [{ heading: T("Urutkan menurut") }].concat(columns.filter(function (c) { var fd = eng.field(m, c); return !(fd && fd.masked); }).map(function (c) {
         return { label: colLabel(eng, m, c), checked: !!sort && sort.key === c, onSelect: function () { setSortTo({ key: c, dir: sort && sort.key === c ? sort.dir : "asc" }); } };
       }));
       return items.concat(["-",

@@ -117,6 +117,8 @@ test("docPanelSections: info, attachments, comments, approvals, print in that or
   assert.strictEqual(ids({}, { links: true }, {}), "info", "a new record has no Terkait");
   assert.strictEqual(ids(saved, { tasks: true, approvals: true }, {}), "info,attachments,comments,tasks,approvals", "Tugas after Komentar (contract 0113 §8)");
   assert.strictEqual(ids({}, { tasks: true }, {}), "info", "a new record has no Tugas");
+  assert.strictEqual(ids(saved, { tasks: true, follow: true, approvals: true }, {}), "info,attachments,comments,tasks,share,approvals", "Bagikan after Tugas (contract 0151 §6)");
+  assert.strictEqual(ids({}, { follow: true }, {}), "info", "a new record has no Bagikan");
 });
 
 test("withHistoryTab: Riwayat comes last; a form without tabs gets Rincian with every section first (contract 0101 §9)", () => {

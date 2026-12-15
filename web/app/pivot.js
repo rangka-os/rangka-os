@@ -318,8 +318,8 @@
     var rs = useState(null), res = rs[0], setRes = rs[1];
     var es = useState(null), err = es[0], setErr = es[1];
     var seq = useRef(0);
-    var key = JSON.stringify([m, pv, p.q || "", p.filter || "", p.assignedTo || "", p.reload || 0]);
-    var opts = { rows: pv.rows, cols: pv.cols, values: pv.values, q: p.q || undefined, filter: p.filter || undefined, assignedTo: p.assignedTo };
+    var key = JSON.stringify([m, pv, p.q || "", p.filter || "", p.assignedTo || "", p.tag || "", p.reload || 0]);
+    var opts = { rows: pv.rows, cols: pv.cols, values: pv.values, q: p.q || undefined, filter: p.filter || undefined, assignedTo: p.assignedTo, tag: p.tag };
     useEffect(function () {
       var mine = ++seq.current;
       setErr(null);

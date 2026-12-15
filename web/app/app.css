@@ -1888,6 +1888,27 @@ button.ap-qrow:hover .ap-qrow-verb { background: var(--neutral); }
   .ap-task-acts .rk-btn, .ap-task-new, .ap-task-closed > .rk-btn, .ap-list-mine { min-height: 40px; }
 }
 
+/* Follow, tags and shares (follow.js, contract 0151 §6) */
+.ap-recbar { display: flex; flex-direction: column; gap: 8px; margin: 0 0 12px; min-width: 0; }
+.ap-recbar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.ap-follow-n { font-variant-numeric: tabular-nums; }
+.ap-tags { list-style: none; margin: 0; padding: 0; display: inline-flex; flex-wrap: wrap; gap: 4px; min-width: 0; vertical-align: middle; }
+td > .ap-tags, .ap-lc-title > .ap-tags { margin-left: 6px; }
+.ap-tag { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 0 8px; border-radius: var(--r-pill); background: var(--neutral);
+  color: var(--ink-2); font-size: 12px; line-height: 20px; overflow-wrap: anywhere; }
+.ap-tag-x { border: 0; background: none; color: inherit; font: inherit; font-size: 15px; line-height: 1; min-width: 28px; min-height: 28px; margin-right: -6px;
+  border-radius: var(--r-pill); cursor: pointer; }
+.ap-tag-x:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.ap-tag-form { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.ap-tag-form .ap-tag { font-size: 13px; line-height: 24px; }
+.ap-shares { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ap-shares > p { margin: 0; }
+.ap-share-l { display: block; font-weight: 500; margin-bottom: 4px; }
+.ap-share-form .rk-seg button { min-height: 32px; }
+@media (max-width: 600px) {
+  .ap-follow, .ap-tag-edit, .ap-share-form .rk-seg button, .ap-shares .rk-btn { min-height: 40px; }
+}
+
 /* Linimasa: the record's timeline on the form (timeline.js, contract 0105 §7) */
 .ap-tl { padding: 4px 0 16px; min-width: 0; }
 .ap-tl-list { list-style: none; margin: 0; padding: 0; position: relative; }

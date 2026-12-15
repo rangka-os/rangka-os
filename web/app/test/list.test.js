@@ -375,3 +375,14 @@ test("routePrefs starts a drilled list on Semua data and routeSaveable keeps the
   // without a route filter nothing is held back
   assert.strictEqual(A.routeSaveable(next, { sort: "name" }, null), next);
 });
+
+test("the Label filter is kept with the list's preferences only when picked (contract 0151 §6)", () => {
+  const A = load();
+  const st = memStorage();
+  A.saveListPrefs(st, "kopi", "deal", { view: "list", columns: ["name"], tag: "vip" });
+  assert.strictEqual(JSON.parse(st.data["rk.list.kopi.deal"]).tag, "vip");
+  assert.strictEqual(A.loadListPrefs(st, "kopi", "deal", META).tag, "vip");
+  A.saveListPrefs(st, "kopi", "deal", { view: "list", columns: ["name"], tag: null });
+  assert.strictEqual("tag" in JSON.parse(st.data["rk.list.kopi.deal"]), false);
+  assert.strictEqual("tag" in A.loadListPrefs(st, "kopi", "deal", META), false);
+});

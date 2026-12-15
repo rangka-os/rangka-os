@@ -386,7 +386,8 @@
     api.list = function (model, o) {
       o = o || {};
       return json("GET", rec(model) + qs([["q", o.q], ["filter", o.filter], ["sort", o.sort], ["limit", o.limit], ["offset", o.offset], ["children", o.children ? 1 : null],
-        ["assigned_to", o.assignedTo], ["descendants_of", o.descendantsOf], ["ancestors_of", o.ancestorsOf]]));
+        ["assigned_to", o.assignedTo], ["descendants_of", o.descendantsOf], ["ancestors_of", o.ancestorsOf],
+        ["tag", o.tag], ["tags", o.withTags ? 1 : null]])); // contract 0151 §3
     };
     api.get = function (model, name) { return json("GET", rec(model, name)); };
     /** A single (settings) model's one record (contract 0112 §5): GET /r/<model> → the record, with _unsaved: true and its
@@ -480,12 +481,12 @@
       if (previewing) return Promise.resolve(null);
       var fns = o.fns && o.fns.length ? o.fns : ["count"];
       return json("GET", "/api/v1/aggregate/" + enc(model) + qs([["q", o.q], ["filter", o.filter], ["group", o.group], ["fn", fns.join(",")], ["assigned_to", o.assignedTo],
-        ["rollup", o.rollup ? 1 : null], ["descendants_of", o.descendantsOf], ["ancestors_of", o.ancestorsOf]]));
+        ["rollup", o.rollup ? 1 : null], ["descendants_of", o.descendantsOf], ["ancestors_of", o.ancestorsOf], ["tag", o.tag]]));
     };
     /* ----- pivots and reports (contract 0120); no preview variant: they resolve null while a change set is previewed */
     function pivotPairs(o) {
       return [["rows", (o.rows || []).join(",")], ["cols", (o.cols || []).join(",")], ["values", (o.values || []).join(",")], ["q", o.q],
-        ["filter", o.filter], ["view", o.view], ["assigned_to", o.assignedTo]];
+        ["filter", o.filter], ["view", o.view], ["assigned_to", o.assignedTo], ["tag", o.tag]];
     }
     function reportPairs(o) {
       var out = [["filter", o.filter], ["q", o.q]];
@@ -747,6 +748,20 @@
     /** GET /api/v1/reminders {state: pending|done, limit, offset} → {data, next, now, timezone, whatsapp_available, has_phone}. */
     api.reminders = function (o) { o = o || {}; return json("GET", "/api/v1/reminders" + qs([["state", o.state], ["limit", o.limit], ["offset", o.offset]])); };
     api.cancelReminder = function (id) { return json("DELETE", "/api/v1/reminders/" + enc(id)); };
+    /* ----- follow, tags and shares (contract 0151) */
+    api.follow = function (model, name) { return json("GET", wrec(model, name) + "/follow"); };
+    api.setFollow = function (model, name, on) { return json(on ? "PUT" : "DELETE", wrec(model, name) + "/follow"); };
+    api.tags = function (model, name) { return json("GET", wrec(model, name) + "/tags"); };
+    api.setTags = function (model, name, tags) { return json("PUT", wrec(model, name) + "/tags", { tags: tags }); };
+    /** GET /api/v1/tags {model, q} → {data: ["vip"]}: the organisation's tags for suggestions */
+    api.orgTags = function (o) { o = o || {}; return json("GET", "/api/v1/tags" + qs([["model", o.model], ["q", o.q]])); };
+    api.shares = function (model, name) { return json("GET", wrec(model, name) + "/shares"); };
+    /** {user, access: read|write} → the share (201 new, 200 access changed) */
+    api.share = function (model, name, body) { return json("POST", wrec(model, name) + "/shares", body); };
+    api.revokeShare = function (model, name, id) { return json("DELETE", wrec(model, name) + "/shares/" + enc(id)); };
+    api.shareCandidates = function (model, name, q) { return json("GET", wrec(model, name) + "/shares/candidates" + qs([["q", q]])); };
+    /** GET /api/v1/shared {limit, offset} → {data: [share], next}: what is shared with the caller */
+    api.shared = function (o) { o = o || {}; return json("GET", "/api/v1/shared" + qs([["limit", o.limit], ["offset", o.offset]])); };
 
     /* ----- scheduled delivery (contract 0121 §7) */
     /** GET /api/v1/schedules → {data: [schedule], can_send_to_others}. */
@@ -967,6 +982,7 @@
         processes: false,
         catalogue: false,
         tasks: false, // Tugas saya (contract 0113): on when GET /api/v1/assignments answers
+        follow: false, // follow, tags and shares (contract 0151): on when GET /api/v1/shared answers
         schedules: false, // Kiriman terjadwal (contract 0121): on when GET /api/v1/schedules answers
         // Ulangi and Ingatkan saya, Terjadwal (contracts 0144, 0145): on when GET /api/v1/reminders answers
         repeats: false,
@@ -994,6 +1010,10 @@
         // Tugas saya: an older kernel answers 404 and the entry, the form's Tugas and the list toggle stay off
         return Promise.resolve().then(function () { return api.myTasks({ limit: 1 }); }).then(function (r) { f.tasks = true; f.taskCount = (r && r.open) || 0; },
           function (e) { f.tasks = !isMissingRoute(e); });
+      }).then(function () {
+        // follow, tags and Dibagikan denganku (contract 0151): an older kernel answers 404 and they stay off
+        return Promise.resolve().then(function () { return api.shared({ limit: 1 }); }).then(function () { f.follow = true; },
+          function (e) { f.follow = !isMissingRoute(e); });
       }).then(function () {
         // the badge counts requests due within 24 hours or overdue; an older kernel answers 404 and the entry stays off
         if (!owner || !personal || !api.dataRequests) return;

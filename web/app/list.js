@@ -260,7 +260,7 @@
     if (!saved || typeof saved !== "object") saved = {};
     var cols = Array.isArray(saved.columns) ? saved.columns.filter(function (c) { return typeof c === "string" && knownColumn(mm, c); }) : [];
     var sort = typeof saved.sort === "string" && saved.sort && knownColumn(mm, saved.sort.replace(/^-/, "")) ? saved.sort : (lv.sort || null);
-    return {
+    var out = {
       view: availableViews(meta, model).indexOf(saved.view) >= 0 ? saved.view : defaultView(mm),
       sort: sort,
       columns: cols.length ? cols : listColumns(mm).map(colName),
@@ -275,6 +275,8 @@
       side: saved.side === true, // the filter panel "Saring" is open (contract 0147 §1)
       pivot: saved.pivot && typeof saved.pivot === "object" && RA.cleanPivot ? RA.cleanPivot(mm, saved.pivot) : null // contract 0120 §10
     };
+    if (typeof saved.tag === "string" && saved.tag) out.tag = saved.tag; // the Label filter (contract 0151 §6), only when picked
+    return out;
   }
 
   /** A list opened from a dashboard drill or Terkait (#/r/<model>?filter=…, contracts 0122 §3, 0106 §9) shows exactly
@@ -296,9 +298,11 @@
 
   function saveListPrefs(storage, org, model, prefs) {
     try {
-      if (storage) storage.setItem(prefsKey(org, model), JSON.stringify({ view: prefs.view, sort: prefs.sort || null, columns: prefs.columns || [], group: prefs.group || null, board: prefs.board || null,
+      var out = { view: prefs.view, sort: prefs.sort || null, columns: prefs.columns || [], group: prefs.group || null, board: prefs.board || null,
         saved: typeof prefs.saved === "string" ? prefs.saved : null, mine: prefs.mine === true, cal: prefs.cal || "month", scale: prefs.scale || "week",
-        lane: typeof prefs.lane === "string" ? prefs.lane : null, inline: prefs.inline === true, pivot: prefs.pivot || null, side: prefs.side === true }));
+        lane: typeof prefs.lane === "string" ? prefs.lane : null, inline: prefs.inline === true, pivot: prefs.pivot || null, side: prefs.side === true };
+      if (prefs.tag) out.tag = prefs.tag; // contract 0151 §6: only when a label is picked
+      if (storage) storage.setItem(prefsKey(org, model), JSON.stringify(out));
     } catch (e) { /* private window or full storage: the settings last for this visit only */ }
   }
 
@@ -625,7 +629,7 @@
         return h("li", { key: r.name, className: "ap-lc-item" },
           h("a", { className: "ap-lc-link", href: "#/r/" + m + "/" + encodeURIComponent(r.name) },
             h("span", { className: "ap-lc-top" },
-              h("span", { className: "ap-lc-title" }, cell(s.title, r)),
+              h("span", { className: "ap-lc-title" }, cell(s.title, r), p.tags && p.tags[r.name] && RA.TagChips ? h(RA.TagChips, { tags: p.tags[r.name] }) : null),
               s.amount ? h("span", { className: "ap-lc-amt" }, h("span", { className: "rk-sr" }, colLabel(ctx.eng, m, s.amount) + " "), cell(s.amount, r)) : null),
             metaCells.length || s.status ? h("span", { className: "ap-lc-sub" },
               h("span", { className: "ap-lc-meta" }, metaCells.map(function (x, i) { return h("span", { key: i }, x); })),
@@ -687,7 +691,10 @@
             }
             return h("tr", { key: r.name, tabIndex: 0, className: on ? "rk-checked" : undefined, onClick: function () { open(r); }, onKeyDown: function (e) { if (e.key === "Enter" && e.target === e.currentTarget) open(r); } },
               pick ? h("td", { className: "rk-cb-cell", onClick: stop }, h(R.Checkbox, { checked: on, "aria-label": "Pilih " + r.name, onChange: function () { p.onSelect([r.name], !on); } })) : null,
-              cols.map(function (c) { return h("td", { key: c.key, className: c.numeric ? "rk-num" : undefined }, cellFor(m, c.key, r, ctx)); }));
+              cols.map(function (c, ci) {
+                return h("td", { key: c.key, className: c.numeric ? "rk-num" : undefined }, cellFor(m, c.key, r, ctx),
+                  ci === 0 && p.tags && p.tags[r.name] && RA.TagChips ? h(RA.TagChips, { tags: p.tags[r.name] }) : null); // contract 0151 §6
+              }));
           })))),
       p.loading ? h("span", { className: "rk-sr", role: "status" }, T("Memuat data…"))
         : p.rows.length ? null : h("div", { className: "rk-cmd-empty" }, p.emptyText || T("Tidak ada data yang cocok dengan filter")),
@@ -846,6 +853,16 @@
     // "Ditugaskan ke saya" (contract 0113 §8): assigned_to=me, kept with the list's preferences
     var mine = !!(prefs.mine && ctx.features && ctx.features.tasks);
     var assignedTo = mine ? "me" : undefined;
+    // the Label filter (contract 0151 §6): tag=, kept with the list's preferences; rows show their tags as chips
+    var follow = !!(ctx.features && ctx.features.follow);
+    var tag = follow && prefs.tag ? prefs.tag : undefined;
+    var ots = useState([]), orgTags = ots[0], setOrgTags = ots[1];
+    useEffect(function () {
+      var dead = false;
+      setOrgTags([]);
+      if (follow && ctx.api.orgTags) ctx.api.orgTags({ model: m }).then(function (r) { if (!dead) setOrgTags((r && r.data) || []); }, function () {});
+      return function () { dead = true; };
+    }, [m, follow, ctx.me && ctx.me.org]);
     var board = view === "kanban";
 
     function setPrefs(patch) {
@@ -932,12 +949,13 @@
       var timeline = view === "calendar" || view === "gantt", whole = board || view === "tree" || timeline;
       // the gallery's first page; it appends the next ones itself (gallery.js, contract 0146 §3)
       ctx.api.list(m, { q: dq || undefined, filter: andFilter(filter, calClause) || undefined, sort: whole ? (view === "calendar" ? cspec.start : undefined) : sortParam(sort),
-        assignedTo: assignedTo, limit: view === "tree" ? TREE_LIMIT : board ? BOARD_LIMIT : timeline ? CAL_LIMIT : gallery ? GPAGE : PAGE_SIZE, offset: whole || gallery ? 0 : (page - 1) * PAGE_SIZE }).then(function (r) {
+        assignedTo: assignedTo, tag: tag, withTags: follow || undefined,
+        limit: view === "tree" ? TREE_LIMIT : board ? BOARD_LIMIT : timeline ? CAL_LIMIT : gallery ? GPAGE : PAGE_SIZE, offset: whole || gallery ? 0 : (page - 1) * PAGE_SIZE }).then(function (r) {
         if (mine !== seq.current) return;
         (r.data || []).forEach(function (rec) { ctx.cache.put(m, rec); });
         // the order j/k walk on the form (contract 0147 §2); the gallery remembers its appended pages itself
         if (!gallery && RA.rememberOrder) RA.rememberOrder(ctx, m, (r.data || []).map(function (rec) { return rec.name; }));
-        setData({ rows: r.data || [], total: r.total != null ? r.total : (r.data || []).length });
+        setData({ rows: r.data || [], total: r.total != null ? r.total : (r.data || []).length, tags: r.tags || null });
         setErr(null);
         setLoading(false);
       }, function (e) {
@@ -946,11 +964,11 @@
         setLoading(false);
       });
       // refetch for another org, or once the user has signed in again after this list was refused with 401
-    }, [m, dq, filter, calClause, sortParam(sort), page, view, reload, mine, ctx.me && ctx.me.org, err && err.status === 401 ? ctx.me : null]);
+    }, [m, dq, filter, calClause, sortParam(sort), page, view, reload, mine, tag, ctx.me && ctx.me.org, err && err.status === 401 ? ctx.me : null]);
 
     // totals over every matching row: the report's footer and the group-by headers (none in preview)
     var sums = view === "group" || view === "report" ? sumFields(ctx.meta, m, columns) : [];
-    var aggKey = view === "group" || view === "report" ? [view, dq, filter, view === "group" ? gfield : "", sums.join(","), reload, mine].join("|") : "";
+    var aggKey = view === "group" || view === "report" ? [view, dq, filter, view === "group" ? gfield : "", sums.join(","), reload, mine, tag || ""].join("|") : "";
     useEffect(function () {
       var mine = ++aseq.current;
       setAgg(null);
@@ -958,7 +976,7 @@
       setOpened({});
       gseq.current = {};
       if (!aggKey) return;
-      ctx.api.aggregate(m, { q: dq || undefined, filter: filter || undefined, group: view === "group" ? gfield : undefined, assignedTo: assignedTo,
+      ctx.api.aggregate(m, { q: dq || undefined, filter: filter || undefined, group: view === "group" ? gfield : undefined, assignedTo: assignedTo, tag: tag,
         rollup: view === "group" && !!rollupTree(ctx.meta, m, gfield),
         fns: ["count"].concat(sums.map(function (f) { return "sum:" + f; })) }).then(function (r) {
         if (mine === aseq.current) setAgg(r);
@@ -975,7 +993,7 @@
       gseq.current[k] = mine;
       setOpened(function (cur) { var n = Object.assign({}, cur); n[k] = Object.assign({ rows: [], total: 0 }, cur[k], { loading: true, error: null }); return n; });
       var gf = groupFilter(gfield, key, (ctx.eng.field(m, gfield) || {}).type, !!rollupTree(ctx.meta, m, gfield));
-      ctx.api.list(m, { q: dq || undefined, filter: andFilter(filter, gf), sort: groupSort, assignedTo: assignedTo,
+      ctx.api.list(m, { q: dq || undefined, filter: andFilter(filter, gf), sort: groupSort, assignedTo: assignedTo, tag: tag,
         limit: PAGE_SIZE, offset: offset }).then(function (r) {
         if (gseq.current[k] !== mine) return;
         (r.data || []).forEach(function (rec) { ctx.cache.put(m, rec); });
@@ -1006,7 +1024,7 @@
     function create() { ctx.navigate("#/r/" + m + "/new"); }
     function onFilter(v) { setFval(v); setPage(1); }
     function setSortTo(s) { setPrefs({ sort: sortParam(s) || null }); setPage(1); }
-    var filtered = !!(dq || filter || mine);
+    var filtered = !!(dq || filter || mine || tag);
     var newBtn = canCreate ? h(R.Button, { key: "n", variant: "primary", icon: "add", className: "ap-create", "aria-keyshortcuts": "N", onClick: create }, "Buat " + lower(label)) : null;
     var chips = u.on && view === "list" ? h(ColumnChips, { ctx: ctx, model: m, columns: listColumns(mm), u: u }) : null;
 
@@ -1072,6 +1090,10 @@
     var tools = h("div", { className: "ap-list-tools" },
       ctx.features && ctx.features.tasks ? h(R.Button, { key: "mine", size: "sm", icon: "user", variant: mine ? "primary" : undefined, className: "ap-list-mine",
         "aria-pressed": mine ? "true" : "false", onClick: function () { setPrefs({ mine: !mine }); setPage(1); } }, T("Ditugaskan ke saya")) : null,
+      follow && (orgTags.length || tag) ? h(ToolMenu, { key: "tag", icon: "tag", label: RA.follow ? RA.follow.tagFilterText(tag) : T("Label"), items: function () {
+        return [{ heading: T("Saring menurut label") }, { label: T("Semua label"), checked: !tag, onSelect: function () { setPrefs({ tag: null }); setPage(1); } }]
+          .concat(orgTags.map(function (t) { return { label: t, checked: t === tag, onSelect: function () { setPrefs({ tag: t }); setPage(1); } }; }));
+      } }) : null,
       view === "group" && gfields.length ? h(ToolMenu, { key: "g", icon: "group", label: "Kelompok: " + colLabel(eng, m, gfield), items: groupItems }) : null,
       board && bfields.length > 1 ? h(ToolMenu, { key: "b", icon: "group", label: "Papan: " + colLabel(eng, m, spec.group_by), items: boardItems }) : null,
       view === "gantt" ? h(ToolMenu, { key: "l", icon: "group", label: T("Kelompok: {field}", { field: lane ? colLabel(eng, m, lane) : T("tidak ada") }), items: laneItems }) : null,
@@ -1203,13 +1225,13 @@
         onToggle: toggleGroup, onMore: function (key) { var st = opened[JSON.stringify(key)]; loadGroup(key, st ? st.rows.length : 0); },
         onRetry: function () { setReload(reload + 1); } });
     } else if (view === "pivot" && RA.PivotView) {
-      body = h(RA.PivotView, { ctx: ctx, model: m, pivot: pivotNow, q: dq, filter: filter, assignedTo: assignedTo, reload: reload,
+      body = h(RA.PivotView, { ctx: ctx, model: m, pivot: pivotNow, q: dq, filter: filter, assignedTo: assignedTo, tag: tag, reload: reload,
         onChange: function (next) { setPrefs({ pivot: next }); } });
     } else if (view === "report") {
       body = h(ReportView, { ctx: ctx, model: m, columns: columns, rows: data.rows, loading: loading, agg: agg, footer: pager, inline: inline,
         onColumns: function (next) { setPrefs({ columns: next }); } });
     } else {
-      body = h(ListTable, { ctx: ctx, model: m, columns: columns, rows: data.rows, loading: loading, sort: sort, selected: selected, onSelect: onSelect,
+      body = h(ListTable, { ctx: ctx, model: m, columns: columns, rows: data.rows, tags: data.tags, loading: loading, sort: sort, selected: selected, onSelect: onSelect,
         onSort: function (key) { setSortTo(nextSort(sort, key)); }, footer: pager, inline: inline });
     }
     if (panelOn) {

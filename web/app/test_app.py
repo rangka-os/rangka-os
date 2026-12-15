@@ -4516,6 +4516,90 @@ def test_assign_and_tugas_saya(page, ctx):
     assert any(x["kind"] == "kernel.assignment.assigned" and x["title"].endswith("menugaskanmu di DEAL-00011") for x in notices["data"]), notices
 
 
+def test_follow_tags_share(page, ctx):
+    """Contract 0151 at the person's width (CI 1280, and --width 400 for phones): on DEAL-00011 (the manager's deal) the
+    owner follows it (Ikuti, aria-pressed), labels it "VIP" (stored as vip, shown as a chip), filters the deal list by the
+    label (one record, the chip on its row), and shares it with Sales Contoh for reading; the sales rep, whom the role
+    refuses, finds it under Dibagikan denganku and opens it read only, and still cannot open another deal. The owner
+    then undoes all of it. Nothing scrolls sideways."""
+    h = owner_http(ctx)
+    open_route(page, ctx, "#/r/deal/DEAL-00011")
+    wait_form(page, "Simpan")
+    bar = main_area(page).locator(".ap-recbar")
+    follow = bar.get_by_role("button", name=re.compile("^Ikuti"))
+    follow.wait_for(timeout=10000)
+    follow.click()
+    bar.locator('.ap-follow[aria-pressed="true"]').wait_for(timeout=10000)
+    bar.get_by_role("button", name="Tambah label").click()
+    box = bar.get_by_label("Tambah label", exact=True)
+    box.fill("  VIP ")
+    box.press("Enter")
+    bar.locator(".ap-tag-form .ap-tag", has_text="vip").wait_for(timeout=5000)
+    shot(page, ctx, "tags-form")
+    bar.get_by_role("button", name="Simpan label").click()
+    bar.locator(".ap-recbar-row .ap-tag", has_text="vip").wait_for(timeout=10000)
+    _, tags = h.call("GET", "/api/v1/r/deal/DEAL-00011/tags")
+    assert tags["data"] == ["vip"], tags
+    if ctx.args.width < 600:
+        for b in bar.locator(".rk-btn").all():
+            bb = b.bounding_box()
+            assert bb and bb["height"] >= 40, f"button height {bb}"
+    assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1"), "no sideways scroll"
+
+    # share it with the sales rep for reading
+    sec = panel_section(page, "Bagikan")
+    sec.locator(".ap-shares").wait_for(timeout=10000)
+    sec.get_by_role("button", name="Bagikan", exact=True).click()
+    who = sec.get_by_label("Cari orang", exact=True)
+    who.fill("Sales")
+    sec.locator(".ap-task-found").get_by_role("button", name="Sales Contoh").click()
+    sec.get_by_role("button", name="Bisa melihat").wait_for(timeout=5000)
+    shot(page, ctx, "share-form")
+    sec.get_by_role("button", name="Bagikan ke Sales Contoh").click()
+    sec.locator(".ap-task", has_text="Sales Contoh").wait_for(timeout=10000)
+    _, shares = h.call("GET", "/api/v1/r/deal/DEAL-00011/shares")
+    assert [x["access"] for x in shares["data"]] == ["read"], shares
+
+    # the list filtered by the label: one record, with its chip
+    page.evaluate("() => { location.hash = '#/r/deal'; }")
+    main_area(page).get_by_role("button", name="Label").click()
+    page.get_by_role("menuitem", name="vip").click()
+    main_area(page).locator(".ap-headcount", has_text=re.compile(r"^1 data$")).wait_for(timeout=10000)
+    if main_area(page).get_by_role("button", name="Daftar").count():  # the deal list opens on its board
+        main_area(page).get_by_role("button", name="Daftar").first.click()
+    main_area(page).locator(".ap-tag", has_text="vip").first.wait_for(timeout=10000)
+    main_area(page).locator(".ap-headcount", has_text=re.compile(r"^1 data$")).wait_for(timeout=10000)
+    main_area(page).get_by_role("button", name="Label: vip").click()
+    page.get_by_role("menuitem", name="Semua label").click()
+
+    # the sales rep: Dibagikan denganku, the record read only, nothing else opened
+    page.context.clear_cookies()
+    open_route(page, ctx, "#/dibagikan", who=SALES)
+    row = main_area(page).locator(".ap-task-inbox .ap-task", has=page.locator('a[href="#/r/deal/DEAL-00011"]'))
+    row.wait_for(timeout=10000)
+    assert "Bisa melihat" in row.inner_text(), row.inner_text()
+    shot(page, ctx, "dibagikan")
+    assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1"), "no sideways scroll"
+    row.locator('a[href="#/r/deal/DEAL-00011"]').click()
+    main_area(page).get_by_text("Paket catering kantor Desember").first.wait_for(timeout=10000)
+    assert main_area(page).get_by_role("button", name="Simpan", exact=True).count() == 0, "a read share is read only"
+    sales = Http(ctx.base).login(*SALES)
+    st, _ = sales.call("GET", "/api/v1/r/deal/DEAL-00011")
+    assert st == 200, st
+    st, _ = sales.call("GET", "/api/v1/r/deal/DEAL-00011/links")
+    assert st == 403, st
+    _, listed = sales.call("GET", "/api/v1/r/deal?limit=200")
+    assert all(r["name"] != "DEAL-00011" for r in listed["data"]), listed
+
+    # undo: revoke, untag, unfollow
+    sid = shares["data"][0]["id"]
+    assert h.call("DELETE", "/api/v1/r/deal/DEAL-00011/shares/" + sid)[0] == 200
+    assert h.call("PUT", "/api/v1/r/deal/DEAL-00011/tags", {"tags": []})[0] == 200
+    assert h.call("DELETE", "/api/v1/r/deal/DEAL-00011/follow")[0] == 200
+    st, _ = sales.call("GET", "/api/v1/r/deal/DEAL-00011")
+    assert st == 403, st
+
+
 def write_csv(ctx, tmp, filename, rows):
     text = csv_text(rows)
     register_csv(ctx, filename, text)

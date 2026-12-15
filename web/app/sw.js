@@ -87,6 +87,7 @@
     "timeline.js",
     "comments.js",
     "assignments.js",
+    "follow.js",
     "kiriman.js",
     "terjadwal.js",
     "bulkedit.js",

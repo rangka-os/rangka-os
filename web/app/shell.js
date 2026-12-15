@@ -72,6 +72,7 @@
     if (parts[0] === "masuk" && parts[1] === "dukungan" && parts.length === 2) return { kind: "supportLink" };
     if (parts[0] === "sampah" && parts.length === 1) return { kind: "trash" }; // contract 0104 §10
     if (parts[0] === "tugas" && parts.length === 1) return { kind: "tasks" }; // Tugas saya (contract 0113 §8)
+    if (parts[0] === "dibagikan" && parts.length === 1) return { kind: "shared" }; // Dibagikan denganku (contract 0151 §6)
     if (parts[0] === "kiriman" && parts.length === 1) return { kind: "schedules" }; // Kiriman terjadwal (contract 0121 §9)
     if (parts[0] === "terjadwal" && parts.length === 1) return { kind: "scheduled" }; // Terjadwal: reminders and repeats (contracts 0144, 0145)
     if (parts[0] === "ubah-massal" && parts.length === 2) return { kind: "bulkEdit", id: parts[1] }; // a bulk edit's result (contract 0119 §6)
@@ -341,6 +342,7 @@
     var more = [], imports = null;
     // Tugas saya (contract 0113 §8): the person's open assignments as its badge
     if (features.tasks) more.push({ id: "tugas", label: T("Tugas saya"), icon: "list", count: counts.tasks > 0 ? counts.tasks : undefined });
+    if (features.follow) more.push({ id: "dibagikan", label: T("Dibagikan denganku"), icon: "team" }); // contract 0151 §6
     if (features.approvals) more.push({ id: "approvals", label: T("Persetujuan"), icon: "check", count: counts.approvals > 0 ? counts.approvals : undefined });
     if (features.processes) more.push({ id: "proses", label: T("Proses bisnis"), icon: "time" });
     if (features.catalogue) more.push({ id: "pengaturan/katalog", label: T("Modul dan sambungan"), icon: "apps" });
@@ -574,6 +576,7 @@
       case "trash": return "sampah";
       case "dataRequests": return "permintaan-data";
       case "tasks": return "tugas";
+      case "shared": return "dibagikan";
       case "schedules": return "kiriman";
       case "scheduled": return "terjadwal";
       case "reports": return "laporan";
@@ -930,7 +933,7 @@
   }
 
   /* ---------------------------------------------------------------- views */
-  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", language: "LanguagePage", audit: "AuditPage", outletDevices: "OutletDevicesPage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage", dataRequests: "DataRequestsPage", tasks: "TasksPage", schedules: "SchedulesPage", scheduled: "ScheduledPage", bulkEdit: "BulkEditPage", reports: "ReportsPage" };
+  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", language: "LanguagePage", audit: "AuditPage", outletDevices: "OutletDevicesPage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage", dataRequests: "DataRequestsPage", tasks: "TasksPage", schedules: "SchedulesPage", scheduled: "ScheduledPage", shared: "SharedPage", bulkEdit: "BulkEditPage", reports: "ReportsPage" };
 
   function Placeholder(p) {
     return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: p.title, actions: p.home ? h(R.Button, { onClick: function () { RA.navigate(p.home); } }, T("Ke beranda")) : null }, p.children));
@@ -946,6 +949,7 @@
     if (route.kind === "dataRequests") return !!(features && features.dataRequests);
     if (route.kind === "tasks") return !!(features && features.tasks);
     if (route.kind === "scheduled") return !!(features && features.reminders);
+    if (route.kind === "shared") return !!(features && features.follow);
     if (route.kind === "reports") return route.report ? !!(meta.reports || {})[route.report] : Object.keys(meta.reports || {}).length > 0;
     // the catalogue and Tim pages answer "no access" themselves
     return route.kind === "approvals" || route.kind === "schedules" || route.kind === "bulkEdit" || route.kind === "catalogue" || route.kind === "team" || route.kind === "appearance" || route.kind === "publicPages" || route.kind === "noticePrefs" || route.kind === "security" || route.kind === "language" || route.kind === "audit" || route.kind === "outletDevices" || route.kind === "mulai";

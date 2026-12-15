@@ -131,7 +131,8 @@
 
   /** The side panel's sections for a record, in order: info always; on a saved record attachments (on unless the kernel
    *  said files are off: features.attachments === false), comments (contract 0103; off with features.comments === false),
-   *  tasks (contract 0113; on with features.tasks === true, the kernel answered Tugas saya),
+   *  tasks (contract 0113; on with features.tasks === true, the kernel answered Tugas saya), share (contract 0151; on with
+   *  features.follow === true),
    *  approvals (features.approvals), Terkait (features.links: what links to the record, contract 0106 §9) and print
    *  (model.prints, the formats RangkaAppAPI.printFormats resolved, unless can.print === false). */
   function docPanelSections(record, features, model) {
@@ -144,6 +145,7 @@
     if (saved && features.tasks === true) out.push({ id: "tasks", title: T("Tugas") }); // contract 0113 §8
     if (saved && features.repeats === true && model.is_submittable) out.push({ id: "repeat", title: T("Pengulangan") }); // contract 0144 §10
     if (saved && features.reminders === true) out.push({ id: "reminders", title: T("Pengingat") }); // contract 0145 §10
+    if (saved && features.follow === true) out.push({ id: "share", title: T("Bagikan") }); // contract 0151 §6
     if (saved && features.approvals) out.push({ id: "approvals", title: T("Persetujuan") });
     if (saved && features.links) out.push({ id: "links", title: T("Terkait") });
     if (saved && (model.prints || []).length && !(model.can && model.can.print === false)) out.push({ id: "print", title: model.prints.every(function (f) { return f.output === "xml"; }) ? T("Unduh") : T("Cetak") });
@@ -449,7 +451,16 @@
     var ctx = p.ctx, m = p.model, routeName = p.name, eng = ctx.eng, mm = ctx.meta.models[m], label = L(mm.label);
     var can = mm.can || {};
     var wf = mm.workflow && mm.workflow.field && RA.lockedFields ? mm.workflow : null;
-    function allowed(k) { return can[k] !== false; }
+    // a write share of this record lets its person change it whom the role refuses (contract 0151 §4.2): told by Bagikan
+    var shs = useState(null), shareMine = shs[0], setShareMine = shs[1];
+    function allowed(k) { return can[k] !== false || (k === "write" && shareMine === "write"); }
+    useEffect(function () { // only a person whose role may not write asks: the panel need not be open
+      var dead = false;
+      setShareMine(null);
+      if (!routeName || p.single || can.write !== false || !ctx.features || !ctx.features.follow || !ctx.api.shares) return undefined;
+      ctx.api.shares(m, routeName).then(function (r) { if (!dead) setShareMine((r && r.mine) || null); }, function () {});
+      return function () { dead = true; };
+    }, [m, routeName]);
 
     var rs = useState(null), rec = rs[0], setRecState = rs[1];
     var les = useState(null), loadErr = les[0], setLoadErr = les[1];
@@ -1345,6 +1356,7 @@
     if (!RA.Assignments) feats.tasks = false;
     if (!RA.RepeatSection || ctx.readOnly) feats.repeats = false;
     if (!RA.ReminderSection || ctx.readOnly) feats.reminders = false;
+    if (!RA.RecordShares) feats.follow = false;
     var prints = RA.DocTools && API ? API.printFormats(ctx.meta, m) : [];
     // a settings record not saved yet has no files, comments or print-outs: the panel sees it as unsaved (contract 0112 §5)
     var panel = docPanelSections(single && unsaved ? Object.assign({}, rec, { name: "" }) : rec, feats, Object.assign({}, mm, { prints: prints })).map(function (s) {
@@ -1357,6 +1369,7 @@
         : s.id === "tasks" ? h(RA.Assignments, { key: "tk:" + rec.name, model: m, name: rec.name })
         : s.id === "repeat" ? h(RA.RepeatSection, { key: "rp:" + rec.name + ":" + schedRev, model: m, name: rec.name, onOpen: function () { setSchedDlg("repeat"); } })
         : s.id === "reminders" ? h(RA.ReminderSection, { key: "rm:" + rec.name + ":" + schedRev, model: m, name: rec.name, onOpen: function () { setSchedDlg("remind"); } })
+        : s.id === "share" ? h(RA.RecordShares, { key: "sh:" + rec.name, model: m, name: rec.name, onMine: setShareMine })
         : s.id === "approvals" ? h(RA.ApprovalBanner, { model: m, name: rec.name, rev: apRev, verbs: verbs, editable: !ro, panel: true, onPending: setPend, onDecided: afterDecision })
         : h("div", { className: "ap-docprint" }, h(RA.DocTools, { model: m, name: rec.name, record: rec }));
       return { id: s.id, title: s.title, content: content };
@@ -1467,6 +1480,8 @@
         mm.sensitive === true && !isNew ? h("p", { className: "ap-muted ap-sensitive-note" }, h(R.Icon, { name: "shield" }), " " + RA.SENSITIVE_NOTE) : null,
         h("div", { className: "rk-docpage" },
           h("div", { className: "ap-docmain" },
+            // follow and tags (contract 0151 §6) on a saved record
+            feats.follow && RA.RecordBar && rec.name && !isNew && !(single && unsaved) ? h(RA.RecordBar, { key: "rb:" + rec.name, model: m, name: rec.name }) : null,
             sumEl,
             lockNote,
             // While a request is in flight every editor is disabled: an edit typed now would be replaced by the answer.

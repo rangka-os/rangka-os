@@ -94,7 +94,7 @@
     "../canvas/canvas.js",
     "process.js",
     "catalogue.js",
-    "team.js", "security.js", "audit.js", "outletdevices.js", "tampilan.js", "bahasa.js", "publik.js",
+    "team.js", "impersonate.js", "security.js", "audit.js", "outletdevices.js", "tampilan.js", "bahasa.js", "publik.js",
     "tur.js",
     "mulai.js",
     "ai.js",

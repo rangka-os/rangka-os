@@ -843,10 +843,12 @@
     function load() {
       return api.security().then(function (d) { set({ loading: false, data: d, error: null }); }, function (e) { set({ loading: false, data: null, error: e }); });
     }
-    useEffect(function () { load(); }, []);
+    useEffect(function () { if (!(ctx.me && ctx.me.impersonation)) load(); }, []);
     var me = ctx.me || {};
     var head = h(R.PageHeader, { title: T("Keamanan"), subTitle: T("Cara kamu masuk ke Rangka") });
     function page(children) { return h(React.Fragment, null, head, h("div", { className: "rk-shell-content ap-security" }, children)); }
+    // contract 0152 §4.3: the member's account security stays theirs while someone views as them
+    if (me.impersonation) return page(h(R.Alert, { tone: "info", title: T("Keamanan akun hanya bisa dibuka oleh pemiliknya") }, T("Kamu sedang melihat sebagai anggota lain.")));
     if (s.loading) return page(h(R.Spinner, null));
     if (s.error) return page(h(R.Alert, { tone: "bad", title: T("Tidak bisa memuat pengaturan keamanan") }, loginErrorText(s.error)));
     var sec = s.data || {}, tf = sec.two_factor || {}, lab = twoFactorLabel(tf);
@@ -874,6 +876,7 @@
       sec.passkeys && sec.passkeys.on ? h(PasskeysCard, { key: "passkeys", api: api, sec: sec, toast: ctx.toast, onChange: load }) : null,
       h(PasswordCard, { key: "pw", api: api, sec: sec, toast: ctx.toast }),
       h(SessionsCard, { key: "sessions", api: api, toast: ctx.toast }),
+      RA.MyImpersonationsCard && api.myImpersonations ? h(RA.MyImpersonationsCard, { key: "imp", api: api }) : null,
       sec.network && sec.network.restricted ? h(R.Alert, { key: "net", tone: "info", title: T("Peranmu dibatasi ke jaringan tertentu") },
         "Pemilik usaha mengizinkan peranmu hanya dari alamat tertentu. Alamatmu sekarang: " + (sec.network.address || T("tidak diketahui")) + ".") : null,
       (me.roles || []).indexOf("owner") >= 0 && api.ipAllowlist ? h(NetworkCard, { key: "network", api: api, meta: ctx.meta, toast: ctx.toast }) : null,

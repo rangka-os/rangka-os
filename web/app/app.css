@@ -2310,3 +2310,16 @@ body .ap-cal-month .ap-cal-ev-edit, body .ap-cal-daycol .ap-cal-ev-edit { min-he
 .ap-keys-k kbd { display: inline-block; min-width: 22px; padding: 1px 6px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: var(--r-sm);
   background: var(--soft); color: var(--ink); font: 500 12px/18px var(--font-sans); text-align: center; }
 .ap-keys-off { display: block; color: var(--muted); font-size: 12px; }
+/* ---- Lihat sebagai (contract 0152): the bar while viewing the app as a member; warm yellow, red when writes are on ---- */
+.ap-imp-banner { position: sticky; top: 0; z-index: 25; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 16px; box-sizing: border-box;
+  background: var(--warn-tint); color: var(--ink); border-bottom: 1px solid var(--warn-line); font: 500 13px/20px var(--font-sans); }
+.ap-imp-banner > .rk-icon { color: var(--warn); flex: none; }
+.ap-imp-banner-t { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.ap-imp-banner.writes { background: var(--bad-tint); border-bottom-color: var(--bad); }
+.ap-imp-banner.writes > .rk-icon { color: var(--bad); }
+.ap-imp-card { margin-top: 16px; }
+.ap-imp-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; }
+.ap-imp-list > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); min-width: 0; }
+.ap-imp-list > li > div { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.ap-imp-active h3 { margin: 16px 0 0; font: 600 13px/20px var(--font-sans); }
+.ap-team-acts .ap-imp-start { white-space: nowrap; }

@@ -68,6 +68,8 @@
     if (parts[0] === "pengaturan" && parts[1] === "perangkat" && parts.length === 2) return { kind: "outletDevices" }; // contracts 0058 §11, 0138
     // a sign-in link from Tim (contract 0056 §4): #/masuk/tautan?t=<token>; Root opens it before asking who you are
     if (parts[0] === "masuk" && parts[1] === "tautan" && parts.length === 2) return { kind: "signinLink" };
+    // the support team's one-time link (contract 0152 §3.3): #/masuk/dukungan?k=<code>
+    if (parts[0] === "masuk" && parts[1] === "dukungan" && parts.length === 2) return { kind: "supportLink" };
     if (parts[0] === "sampah" && parts.length === 1) return { kind: "trash" }; // contract 0104 §10
     if (parts[0] === "tugas" && parts.length === 1) return { kind: "tasks" }; // Tugas saya (contract 0113 §8)
     if (parts[0] === "kiriman" && parts.length === 1) return { kind: "schedules" }; // Kiriman terjadwal (contract 0121 §9)
@@ -1559,8 +1561,11 @@
     var orgs = (me && me.orgs) || [];
     var current = orgs.filter(function (o) { return o.id === me.org; })[0];
     var companyName = me.orgName || (current ? current.name || current.id : name);
+    // viewing as a member (contract 0152): the banner on every page; read only unless writes were asked for
+    var impRO = !!(RA.impReadOnly && RA.impReadOnly(me));
+    var impBanner = me && me.impersonation && RA.ImpersonationBanner ? h(RA.ImpersonationBanner, { me: me, api: api }) : null;
     var ctx = { api: api, meta: meta, eng: eng, me: me, features: features, cache: cacheRef.current, reloadMeta: reloadMeta, patchMeta: patchMeta,
-      refreshApprovals: refreshApprovals, refreshTasks: refreshTasks, route: route, navigate: RA.navigate, toast: toast, readOnly: !!previewCs || offline, offline: offline,
+      refreshApprovals: refreshApprovals, refreshTasks: refreshTasks, route: route, navigate: RA.navigate, toast: toast, readOnly: !!previewCs || offline || impRO, offline: offline,
       // a change set built elsewhere (the catalogue's Pasang / Lepas) opens in the same card as Ubah's
       showChangeSet: function (cs) { RA.postChangeset("created", cs); setCard({ cs: cs }); },
       // an existing change set (Persetujuan › Perubahan sistem) opens in the same card, without telling a framing page it was created
@@ -1628,7 +1633,8 @@
 
     /* ---------------------------------------------------------------- Zafdoz (ai.js, contract 0020) */
     var aiKey = RA.aiStorageKey ? RA.aiStorageKey(me && me.org, me && me.email) : null; // one conversation per person
-    var aiOn = !!(meta.features && meta.features.ai === true && RA.AssistantRoot && aiKey);
+    // viewing as a member (contract 0152) never chats: the assistant would act for the member
+    var aiOn = !!(meta.features && meta.features.ai === true && RA.AssistantRoot && aiKey) && !(me && me.impersonation);
     var aiRef = useRef(null);
     function askRaka(q) { setNavOpen(false); if (aiRef.current) aiRef.current.ask(q); }
     /** "Halaman ini": the route, plus the record's title from the cache on a document page. */
@@ -1820,7 +1826,7 @@
         h("header", { className: "ap-whead" },
           h("b", { className: "ap-whead-t" }, companyName),
           h(R.IconButton, { icon: "user", label: T("Akun"), className: "ap-wacct", onClick: function (e) { var r = e.currentTarget.getBoundingClientRect(); setSwitchAt(switchAt ? null : { left: Math.max(8, r.right - 260), bottom: r.bottom }); } })),
-        h("main", { className: "ap-main", key: (me && me.org || "") + JSON.stringify(route) + "#" + rev }, h(Page, { route: route, meta: meta, features: features, home: home, readOnly: false })),
+        h("main", { className: "ap-main", key: (me && me.org || "") + JSON.stringify(route) + "#" + rev }, impBanner, h(Page, { route: route, meta: meta, features: features, home: home, readOnly: impRO })),
         navOpen ? h("div", { className: "ap-wmore", role: "dialog", "aria-label": T("Lainnya") },
           h("div", { className: "ap-nav-scrim", onClick: function () { setNavOpen(false); } }),
           h("ul", null, wb.more.map(function (it) {
@@ -1864,9 +1870,10 @@
             h("span", null, h("b", null, "Kamu sedang offline. "), staleAt
               ? "Menampilkan data terakhir dilihat " + lastSeen(staleAt, new Date()) + ". Menyimpan menunggu koneksi."
               : "Halaman yang sudah pernah dibuka masih bisa dibaca; menyimpan menunggu koneksi.")) : null,
+          impBanner,
           previewCs && RA.PreviewBanner ? h(RA.PreviewBanner, { cs: previewCs, onExit: exitPreview }) : null,
           ubahOn ? h(RA.UbahBar, { busy: ubahBusy, onPending: uctx.showPending, onDone: function () { toggleUbah(false); } }) : null,
-          h("main", { className: "ap-main", key: (me && me.org || "") + JSON.stringify(route) + "#" + rev, "aria-busy": switching ? "true" : undefined }, h(Page, { route: route, meta: meta, features: features, home: home, readOnly: !!previewCs || offline })), tabBar),
+          h("main", { className: "ap-main", key: (me && me.org || "") + JSON.stringify(route) + "#" + rev, "aria-busy": switching ? "true" : undefined }, h(Page, { route: route, meta: meta, features: features, home: home, readOnly: !!previewCs || offline || impRO })), tabBar),
         switchAt ? h(SwitcherMenu, { at: switchAt, items: switcherItems(), onClose: function () { setSwitchAt(null); } }) : null,
         noticePanel,
         RA.ShortcutHost ? h(RA.ShortcutHost, { key: "keys" }) : null, // "?" and its map (contract 0147 §2)
@@ -1923,6 +1930,7 @@
     function start() {
       // a sign-in link (contract 0056 §4) opens its page without asking who is signed in: the visitor has no session yet
       if (parseRoute(global.location.hash).kind === "signinLink" && RA.SignInLinkPage) { setPhase("link"); return; }
+      if (parseRoute(global.location.hash).kind === "supportLink" && RA.SupportSignInPage) { setPhase("support"); return; }
       setPhase("boot");
       setErr(null);
       var q = hashQuery(global.location.hash), previewCs = null, previewErr = null;
@@ -1959,7 +1967,11 @@
     useEffect(start, []);
     // a sign-in link pasted into a tab that already has the app open arrives as a hash change
     useEffect(function () {
-      function onHash() { if (parseRoute(global.location.hash).kind === "signinLink" && RA.SignInLinkPage) setPhase("link"); }
+      function onHash() {
+        var k = parseRoute(global.location.hash).kind;
+        if (k === "signinLink" && RA.SignInLinkPage) setPhase("link");
+        if (k === "supportLink" && RA.SupportSignInPage) setPhase("support");
+      }
       global.addEventListener("hashchange", onHash);
       return function () { global.removeEventListener("hashchange", onHash); };
     }, []);
@@ -1985,6 +1997,7 @@
     }, [noNet]);
 
     if (phase === "link") return h(RA.SignInLinkPage, { api: api, token: RA.linkToken(global.location.hash), onDone: leaveLink, onSignIn: leaveLink });
+    if (phase === "support") return h(RA.SupportSignInPage, { api: api, code: RA.supportCode(global.location.hash), onDone: leaveLink, onSignIn: leaveLink });
     if (phase === "signin") return h(SignInScreen, { onDone: start, step: bootStep });
     if (phase === "error" && noNet) {
       return h("div", { className: "ap-splash" }, h(R.Alert, { tone: "warn", title: T("Belum ada koneksi") },

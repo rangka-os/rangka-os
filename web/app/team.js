@@ -297,6 +297,8 @@
     if (s.error && s.error.status === 403) return h(React.Fragment, null, h(R.PageHeader, { title: T("Tim") }), h(RA.ForbiddenState || "div", { what: T("Tim") }));
 
     var team = s.data, edit = canEdit(team) && !ctx.readOnly && !(ctx.api.previewId && ctx.api.previewId());
+    // Lihat sebagai (contract 0152): the owner, whoever manages the team, on a row that is not an owner nor their own
+    var viewAs = !!(RA.ImpersonateDialog && ctx.api.impersonationStart && !ctx.readOnly && !(ctx.api.previewId && ctx.api.previewId()));
     var members = (team && team.members) || [];
 
     function remove(m) {
@@ -329,7 +331,7 @@
     if (s.error) body = h(R.Alert, { tone: "bad", title: T("Tim tidak bisa dimuat") }, errText(s.error));
     else if (s.loading) body = h(R.Skeleton, { lines: 4 });
     else body = h("div", { className: "rk-table-card ap-team-card" }, h("div", { className: "rk-tw" }, h("table", { className: "rk-table ap-team-table" },
-      h("thead", null, h("tr", null, h("th", null, T("Nama")), h("th", null, T("Peran")), h("th", null, T("Outlet")), h("th", null, T("Akses")), edit ? h("th", null, h("span", { className: "rk-sr" }, T("Tindakan"))) : null)),
+      h("thead", null, h("tr", null, h("th", null, T("Nama")), h("th", null, T("Peran")), h("th", null, T("Outlet")), h("th", null, T("Akses")), edit || viewAs ? h("th", null, h("span", { className: "rk-sr" }, T("Tindakan"))) : null)),
       h("tbody", null, members.map(function (m) {
         var owner = m.role === "owner";
         return h("tr", { key: m.user_id, "data-user": m.user_id },
@@ -340,12 +342,14 @@
             m.two_factor ? h(R.Lozenge, { tone: "ok" }, "2 langkah") : null,
             m.locked ? h(R.Lozenge, { tone: "bad" }, T("Terkunci")) : null,
             m.sessions > 0 ? h("span", { className: "ap-muted ap-team-sessions" }, m.sessions + " sesi aktif") : null)),
-          edit ? h("td", { className: "ap-team-acts" }, securityActions(m, meId).map(function (k) {
+          edit || viewAs ? h("td", { className: "ap-team-acts" }, (viewAs && RA.impCanStart(m, ctx.me) ? [
+            h(R.Button, { key: "as", size: "sm", variant: "quiet", icon: "eye", className: "ap-imp-start", "aria-label": T("Lihat sebagai {who}", { who: m.full_name || m.email }),
+              onClick: function () { setDialog({ kind: "viewAs", member: m }); } }, T("Lihat sebagai"))] : []).concat(!edit ? [] : securityActions(m, meId).map(function (k) {
             return h(R.Button, { key: k, size: "sm", variant: "quiet", "aria-label": actionLabel(k) + " " + (m.full_name || m.email),
               onClick: function () { setDialog({ kind: k, member: m }); } }, actionLabel(k));
           }).concat(owner ? [] : [
             h(R.Button, { key: "e", size: "sm", onClick: function () { setDialog({ kind: "edit", member: m }); } }, T("Ubah")),
-            h(R.Button, { key: "r", size: "sm", variant: "quiet", onClick: function () { setDialog({ kind: "remove", member: m }); } }, T("Hapus"))])) : null);
+            h(R.Button, { key: "r", size: "sm", variant: "quiet", onClick: function () { setDialog({ kind: "remove", member: m }); } }, T("Hapus"))]))) : null);
       })))));
 
     var dlg = null;
@@ -382,6 +386,8 @@
         footer: [h(R.Button, { key: "ok", variant: "primary", onClick: function () { setDialog(null); } }, T("Selesai"))] },
         h("p", null, T("Berikan kode ini langsung kepadanya, misalnya bertatap muka atau lewat telepon. Dia memerlukannya untuk mengaktifkan verifikasi dua langkah lagi. Berlaku 72 jam, sekali pakai, dan tidak ditampilkan lagi.")),
         h("p", { className: "ap-enrol-secret" }, h("code", { "data-enrol-code": dialog.code }, dialog.code)));
+    } else if (dialog && dialog.kind === "viewAs") {
+      dlg = h(RA.ImpersonateDialog, { ctx: ctx, member: dialog.member, onClose: function () { setDialog(null); } });
     } else if (dialog && dialog.kind === "link") {
       dlg = h(LinkDialog, { ctx: ctx, name: dialog.name, link: dialog.link, onClose: function () { setDialog(null); } });
     }
@@ -391,7 +397,8 @@
       h("div", { className: "rk-shell-content" },
         team && !canEdit(team) ? h(R.Alert, { tone: "info", title: T("Atur tim di Rangka Cloud.") }, T("Daftar ini hanya untuk dilihat. Undang, ubah, dan hapus anggota dari Rangka Cloud.")) : null,
         h("p", { className: "ap-muted" }, T("Orang yang bisa masuk ke usahamu, dengan peran dan outletnya.")),
-        body),
+        body,
+        RA.SupportAccessCard && s.data && ((ctx.me && ctx.me.roles) || []).indexOf("owner") >= 0 ? h(RA.SupportAccessCard, { ctx: ctx }) : null),
       dlg);
   };
 

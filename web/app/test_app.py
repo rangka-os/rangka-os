@@ -2184,6 +2184,51 @@ def test_team_invite_link(page, ctx):
     page.get_by_text("Kamu tidak punya akses ke Tim").first.wait_for(timeout=10000)
 
 
+def test_impersonate_view_as(page, ctx):
+    """Contract 0152: the owner opens Tim, picks "Lihat sebagai" on the sales rep's row, writes the reason and starts;
+    the app reloads as the rep with the banner on every page, read only (a save is refused with
+    impersonation_read_only), the rep's Keamanan stays closed; "Selesai" gives the owner's own view back, and the rep
+    finds the view in "Dilihat sebagai kamu" on their Keamanan page."""
+    ctx.allow_http(403, r"/api/v1/(r/|me/security)")
+    open_route(page, ctx, "#/pengaturan/tim")
+    row = page.locator(".ap-team-table tbody tr", has_text=SALES[0])
+    row.wait_for(timeout=10000)
+    owner_row = page.locator(".ap-team-table tbody tr").first
+    assert owner_row.get_by_role("button", name=re.compile("^Lihat sebagai")).count() == 0, "an owner cannot be viewed as"
+    row.get_by_role("button", name=re.compile("^Lihat sebagai")).click()
+    dlg = page.locator(".ap-team-dialog")
+    dlg.get_by_role("button", name="Mulai lihat sebagai").click()
+    dlg.get_by_text("Tulis alasannya dulu.").wait_for(timeout=5000)
+    dlg.get_by_label("Alasan").fill("Dia tidak melihat tombol Ajukan")
+    assert not dlg.get_by_label("Boleh menyimpan perubahan atas namanya").is_checked(), "writes are off by default"
+    dlg.get_by_role("button", name="Mulai lihat sebagai").click()
+    banner = page.locator(".ap-imp-banner")
+    banner.wait_for(timeout=15000)
+    text = banner.inner_text()
+    assert "Kamu melihat sebagai" in text and "hanya baca" in text, text
+    if ctx.args.shots:
+        page.screenshot(path=os.path.join(ctx.args.shots, f"impersonate-banner-{ctx.args.width}.png"))
+    me = page.evaluate("() => fetch('/auth/me', {credentials: 'include'}).then(r => r.json())")
+    assert me["user"]["email"] == SALES[0] and me["impersonation"]["by_email"] == OWNER[0], me
+    refused = page.evaluate("""() => fetch('/api/v1/r/lead', {method: 'POST', credentials: 'include', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({lead_name: 'x'})}).then(r => r.json().then(b => [r.status, b.error && b.error.code]))""")
+    assert refused == [403, "impersonation_read_only"], refused
+    page.evaluate("() => { location.hash = '#/pengaturan/keamanan'; }")
+    page.get_by_text("Keamanan akun hanya bisa dibuka oleh pemiliknya").wait_for(timeout=10000)
+    assert banner.is_visible(), "the banner stays on every page"
+    banner.get_by_role("button", name="Selesai").click()
+    page.wait_for_function("() => !document.querySelector('.ap-imp-banner')", timeout=15000)
+    page.locator(".ap-shell").wait_for(timeout=15000)
+    me = page.evaluate("() => fetch('/auth/me', {credentials: 'include'}).then(r => r.json())")
+    assert me["user"]["email"] == OWNER[0] and not me.get("impersonation"), me
+
+    page.context.clear_cookies()
+    open_route(page, ctx, "#/pengaturan/keamanan", who=SALES)
+    card = page.locator(".ap-imp-card", has_text="Dilihat sebagai kamu")
+    card.wait_for(timeout=10000)
+    assert "Dia tidak melihat tombol Ajukan" in card.inner_text(), card.inner_text()
+
+
 def test_phone_layout_tabs(page, ctx):
     """Kopi Senja's layout turns on phone tabs (responsive.phone: tabs, contract 0038): Beranda, Peluang, Faktur,
     Setujui and a last Menu tab that opens the drawer; Escape closes it. Wider screens have no tab bar."""

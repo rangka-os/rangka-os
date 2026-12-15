@@ -280,7 +280,8 @@
       if (!Array.isArray(orgs) || !orgs.length) orgs = org ? [{ id: org, name: (obj && obj.name) || org, roles: roles }] : [];
       var mine = orgs.filter(function (o) { return o && o.id === org; })[0];
       var orgName = org ? (obj && obj.name) || (mine && mine.name) || org : undefined;
-      return { id: u.id, email: u.email, name: u.full_name || u.email, org: org, orgName: orgName, roles: roles, orgs: orgs, approver: m.approver, human: m.human !== false };
+      return { id: u.id, email: u.email, name: u.full_name || u.email, org: org, orgName: orgName, roles: roles, orgs: orgs, approver: m.approver, human: m.human !== false,
+        impersonation: m.impersonation || null }; // contract 0152: viewing the app as this member
     }
 
     api.me = function () { return json("GET", "/auth/me").then(normaliseMe); };
@@ -877,6 +878,16 @@
     api.teamUpdate = function (id, patch) { return json("PATCH", "/api/v1/team/" + enc(id), patch); };
     /** DELETE /api/v1/team/{user_id} → 204 (409 owner_protected for the owner). */
     api.teamRemove = function (id) { return json("DELETE", "/api/v1/team/" + enc(id)); };
+    /* ----- Lihat sebagai and support access (contract 0152) */
+    api.impersonationStart = function (body) { return json("POST", "/api/v1/impersonations", body); };
+    api.impersonationEnd = function () { return json("DELETE", "/api/v1/impersonation"); };
+    api.impersonationEndById = function (id) { return json("POST", "/api/v1/impersonations/" + enc(id) + "/end"); };
+    api.impersonations = function (o) { return json("GET", "/api/v1/impersonations" + (o && o.active ? "?active=true" : "")); };
+    api.myImpersonations = function () { return json("GET", "/api/v1/me/impersonations"); };
+    api.supportGrants = function () { return json("GET", "/api/v1/support-grants"); };
+    api.supportGrantCreate = function (body) { return json("POST", "/api/v1/support-grants", body); };
+    api.supportGrantRevoke = function (id) { return json("DELETE", "/api/v1/support-grants/" + enc(id)); };
+    api.supportSignIn = function (code) { return json("POST", "/auth/impersonation", { code: code }); };
     /* ----- Halaman publik (contract 0109 §7) */
     /** GET /api/v1/portal → {data: [{name, type, label, model, lifetime_days, index, anchor: {model, title}|null}]}. */
     api.portalPages = function () { return json("GET", "/api/v1/portal"); };

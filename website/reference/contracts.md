@@ -97,6 +97,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0107](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0107-workflows.md) | Workflows: declared state machines on a model | implemented |
 | [0140](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0140-audit-retention.md) | Audit log retention and purge | implemented |
 | [0141](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0141-document-cost-from-valuation.md) | Document cost from a valuation record: `valuation:` on a model, `cogs` and `cogs_total` from the record that values each move | implemented |
+| [0149](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0149-scaffolding-and-dev-watch.md) | Scaffolding and a dev loop: `rangka new` (module, model, flow, report) writes commented files that validate; `rangka serve --watch` reloads metadata on change in dev, keeping the last good one on errors | implemented |
 
 The base contract (v0) follows.
 

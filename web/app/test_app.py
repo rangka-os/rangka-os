@@ -8165,9 +8165,10 @@ def test_field_masking(page, ctx):
     shot(page, ctx, "field-masking-form")
 
     page.evaluate("() => { location.hash = '#/r/kontak_staf'; }")
-    row = main_area(page).locator("tr", has_text="Budi Santoso")
-    row.wait_for(timeout=10000)
-    assert "****8888" in row.inner_text() and "5.250.123" not in row.inner_text(), row.inner_text()
+    main = main_area(page)  # a table on a wide screen, cards on a phone
+    main.get_by_text("Budi Santoso").first.wait_for(timeout=10000)
+    main.get_by_text("****8888").first.wait_for(timeout=10000)
+    assert "5.250.123" not in main.inner_text(), main.inner_text()
     shot(page, ctx, "field-masking-list")
 
     # a new record takes the phone the rep types; the answer and every later read are masked

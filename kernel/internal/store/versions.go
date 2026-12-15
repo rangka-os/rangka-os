@@ -31,6 +31,8 @@ type NewVersion struct {
 	TokenID   *int64
 	Device    string
 	Changes   json.RawMessage
+	// Impersonator is who was behind the write while viewing as Actor (contract 0152 §5); "" otherwise
+	Impersonator string
 }
 
 // WriteVersions inserts vs for org in their order, in one statement (one round trip for a unit of work, contract 0101
@@ -41,13 +43,24 @@ func WriteVersions(ctx context.Context, q pg.Querier, org string, vs []NewVersio
 		return nil
 	}
 	var b strings.Builder
-	args := make([]any, 0, 1+13*len(vs))
+	args := make([]any, 0, 2+13*len(vs))
 	args = append(args, org)
 	arg := func(v any) string {
 		args = append(args, v)
 		return "$" + strconv.Itoa(len(args))
 	}
-	b.WriteString("insert into rk_record_versions (org_id, model, rid, name, op, actor, actor_kind, via, flow, run_id, hook, token_id, device, changes) values ")
+	// the impersonator (contract 0152 §5) is the same for every version of a unit of work: one parameter for all of
+	// them keeps the statement within the protocol's 65535 parameters for as many versions as before
+	shared := true
+	for _, v := range vs[1:] {
+		shared = shared && v.Impersonator == vs[0].Impersonator
+	}
+	imp := func(v NewVersion) string { return arg(v.Impersonator) }
+	if shared {
+		p := arg(vs[0].Impersonator)
+		imp = func(NewVersion) string { return p }
+	}
+	b.WriteString("insert into rk_record_versions (org_id, model, rid, name, op, actor, actor_kind, via, flow, run_id, hook, token_id, device, changes, impersonator) values ")
 	for i, v := range vs {
 		if i > 0 {
 			b.WriteString(", ")
@@ -60,8 +73,8 @@ func WriteVersions(ctx context.Context, q pg.Querier, org string, vs []NewVersio
 		if changes == "" {
 			changes = "{}"
 		}
-		fmt.Fprintf(&b, "($1, %s, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s::bigint, %s, %s::jsonb)", arg(v.Model), arg(v.RID), arg(v.Name),
-			arg(v.Op), arg(v.Actor), arg(v.ActorKind), arg(v.Via), arg(v.Flow), arg(v.RunID), arg(v.Hook), arg(tok), arg(v.Device), arg(changes))
+		fmt.Fprintf(&b, "($1, %s, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s::bigint, %s, %s::jsonb, %s)", arg(v.Model), arg(v.RID), arg(v.Name),
+			arg(v.Op), arg(v.Actor), arg(v.ActorKind), arg(v.Via), arg(v.Flow), arg(v.RunID), arg(v.Hook), arg(tok), arg(v.Device), arg(changes), imp(v))
 	}
 	_, err := q.Exec(ctx, b.String(), args...)
 	return err
@@ -82,6 +95,8 @@ type Version struct {
 	TokenID   *int64
 	Device    string
 	Changes   json.RawMessage
+	// Impersonator is who was behind it while viewing as Actor (contract 0152 §5); "" otherwise
+	Impersonator string
 }
 
 // ListVersions returns up to limit versions of the record incarnation rid of model in org, newest first, with an id
@@ -91,7 +106,7 @@ func ListVersions(ctx context.Context, q pg.Querier, org, model, rid string, bef
 	// order by id desc, the cursor as id < $3 only on later pages (an "or" on it keeps it out of the index condition),
 	// and no other indexed column in the where (model is checked below), so even a table autovacuum has not analyzed
 	// yet seeks that index instead of sorting a record's versions found by another one
-	const cols = `select id, at, op, actor, actor_kind, via, flow, run_id, hook, token_id, device, changes::text, name, model
+	const cols = `select id, at, op, actor, actor_kind, via, flow, run_id, hook, token_id, device, changes::text, name, model, impersonator
 		from rk_record_versions where org_id = $1 and rid = $2::uuid`
 	var res *pg.Result
 	var err error
@@ -109,7 +124,7 @@ func ListVersions(ctx context.Context, q pg.Querier, org, model, rid string, bef
 			continue
 		}
 		v := Version{ID: toInt(r[0]), Op: str(r[2]), Actor: str(r[3]), ActorKind: str(r[4]), Via: str(r[5]), Flow: str(r[6]),
-			RunID: str(r[7]), Hook: str(r[8]), Device: str(r[10]), Changes: json.RawMessage(str(r[11])), Name: str(r[12])}
+			RunID: str(r[7]), Hook: str(r[8]), Device: str(r[10]), Changes: json.RawMessage(str(r[11])), Name: str(r[12]), Impersonator: str(r[14])}
 		if t, ok := r[1].(time.Time); ok {
 			v.At = t
 		}

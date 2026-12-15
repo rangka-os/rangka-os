@@ -40,8 +40,9 @@ func Notify(ctx context.Context, q pg.Querier, ev Event) error {
 	return err
 }
 
-// Audit writes an audit entry.
+// Audit writes an audit entry. Written while impersonating, data carries who is behind it (contract 0152 §5).
 func Audit(ctx context.Context, q pg.Querier, org, actor, kind, target, summary string, data any) error {
+	data = withImpersonation(ctx, data)
 	var d any
 	if data != nil {
 		d = pg.JSON{V: data}
@@ -89,7 +90,7 @@ func ListAudit(ctx context.Context, q pg.Querier, f AuditFilter) ([]AuditEntry, 
 		f.HideRecordsOf = []string{} // a NULL array would hide every record entry
 	}
 	res, err := q.Query(ctx, `select at, actor, kind, target, summary, data, org_id from rk_audit
-		where (org_id = '' or org_id = any($1)) and ($2 = '' or org_id = $2) and ($3 = '' or kind like $3 || '%') and ($4 = '' or actor = $4)
+		where (org_id = '' or org_id = any($1)) and ($2 = '' or org_id = $2) and ($3 = '' or kind like $3 || '%') and ($4 = '' or actor = $4 or data->'impersonation'->>'by' = $4)
 		and not ((kind like 'record.%' or kind like 'attachment.%' or kind like 'approval.%' or kind like 'action.%'
 			or kind in ('automation.run', 'hook.skipped')) and split_part(target, '/', 1) = any($6))
 		and not ($7 and (kind like 'access.%' or kind like 'audit.%'))
@@ -111,6 +112,7 @@ const AccessCollapse = 5 * time.Minute
 // AuditOnce writes an access entry (kind access.*) unless the same actor wrote the same kind on the same target, with
 // the same data.what, in the last window; it reports whether it wrote. The check reads rk_audit_access_idx.
 func AuditOnce(ctx context.Context, q pg.Querier, org, actor, kind, target, what, summary string, data any, window time.Duration) (bool, error) {
+	data = withImpersonation(ctx, data)
 	var d any
 	if data != nil {
 		d = pg.JSON{V: data}
@@ -163,7 +165,7 @@ func QueryAudit(ctx context.Context, q pg.Querier, f AuditQuery) ([]AuditRow, er
 		to = f.To.UTC().Format(time.RFC3339Nano)
 	}
 	res, err := q.Query(ctx, `select id, at, actor, kind, target, summary, data from rk_audit
-		where org_id = $1 and ($2 = '' or actor = $2)
+		where org_id = $1 and ($2 = '' or actor = $2 or data->'impersonation'->>'by' = $2)
 		and ($3 = '' or split_part(target, '/', 1) = $3 or ((target like 'dashboard/%' or target like 'report/%') and coalesce(data->'models', '[]'::jsonb) ? $3))
 		and (cardinality($4::text[]) = 0 or kind like any($4::text[]))
 		and ($5 = '' or at >= $5::timestamptz) and ($6 = '' or at < $6::timestamptz)

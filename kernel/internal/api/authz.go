@@ -137,7 +137,13 @@ func (s *Server) meBody(ctx context.Context, c *caller, approver bool) map[strin
 			cur = &orgs[i]
 		}
 	}
-	return map[string]any{"user": c.p.User, "via": c.p.Via, "approver": approver, "human": c.p.Human(), "orgs": orgs, "org": cur}
+	if c.p.Impersonation != nil { // contract 0152 §4.3: the member's other organisations are not shown, nor switched to
+		orgs = []auth.Membership{}
+		if cur != nil {
+			orgs = append(orgs, *cur)
+		}
+	}
+	return map[string]any{"user": c.p.User, "via": c.p.Via, "approver": approver, "human": c.p.Human(), "orgs": orgs, "org": cur, "impersonation": c.p.Impersonation}
 }
 
 func (s *Server) isApprover(u *auth.User) bool {

@@ -447,6 +447,9 @@ func (e *Engine) runOnce(ctx context.Context, a Actor, fn func(o *op) error) (re
 		}
 		return false, err
 	}
+	if err := o.refuseImpersonatedWrite(); err != nil { // contract 0152 §4: the backstop behind the REST guard
+		return false, err
+	}
 	if err := o.flushVersions(); err != nil { // contract 0101 §2: the unit's history, one statement
 		if tx.Conflicted() {
 			return true, fmt.Errorf("%w: %v", errConflict, err)

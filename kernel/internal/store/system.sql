@@ -1595,3 +1595,61 @@ alter table rk_reminders enable row level security;
 alter table rk_reminders force row level security;
 drop policy if exists rk_org on rk_reminders;
 create policy rk_org on rk_reminders using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- impersonation for support (contract 0152): an owner, or support under a grant the owner approved, views the app as a
+-- member. One row per impersonation, kept as its record (not deleted when it ends). by_* is who is behind it: an owner's
+-- account (by_kind owner) or the support person the host named (by_kind support, by_user_id null). session_id is the
+-- rk_sessions id that carries it: the owner's own session, or the support session opened with the one-time code
+-- (code_hash, code_until; '' once used). No foreign keys to rk_users or rk_sessions (restores load in key order). Org
+-- data: RLS like the model tables, carried by backups like rk_sessions.
+create table if not exists rk_impersonations (
+  id           text primary key,
+  org_id       text not null,
+  user_id      bigint not null,
+  by_kind      text not null,
+  by_user_id   bigint,
+  by_email     text not null,
+  by_name      text not null default '',
+  reason       text not null,
+  writes       boolean not null default false,
+  grant_id     text not null default '',
+  session_id   text not null default '',
+  code_hash    text not null default '',
+  code_until   timestamptz,
+  started_at   timestamptz not null,
+  expires_at   timestamptz not null,
+  ended_at     timestamptz,
+  ended_by     text not null default '',
+  end_reason   text not null default '',
+  write_count  int not null default 0,
+  refused      int not null default 0
+);
+create index if not exists rk_impersonations_org_idx on rk_impersonations (org_id, started_at desc);
+create index if not exists rk_impersonations_user_idx on rk_impersonations (org_id, user_id, started_at desc);
+create index if not exists rk_impersonations_session_idx on rk_impersonations (session_id) where ended_at is null;
+create unique index if not exists rk_impersonations_code_idx on rk_impersonations (code_hash) where code_hash <> '';
+alter table rk_impersonations enable row level security;
+alter table rk_impersonations force row level security;
+drop policy if exists rk_org on rk_impersonations;
+create policy rk_org on rk_impersonations using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- the owner's approval for the host's support team (contract 0152 §3): until expires_at (or revoked_at) the host may
+-- open support impersonations of this org's members; writes lets those sessions ask for writes.
+create table if not exists rk_support_grants (
+  id          text primary key,
+  org_id      text not null,
+  granted_by  text not null,
+  note        text not null default '',
+  writes      boolean not null default false,
+  created_at  timestamptz not null,
+  expires_at  timestamptz not null,
+  revoked_at  timestamptz,
+  revoked_by  text not null default ''
+);
+create index if not exists rk_support_grants_org_idx on rk_support_grants (org_id, created_at desc);
+alter table rk_support_grants enable row level security;
+alter table rk_support_grants force row level security;
+drop policy if exists rk_org on rk_support_grants;
+create policy rk_org on rk_support_grants using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- the impersonation a session acts under (contract 0152 §2): '' for a person's own session
+alter table rk_sessions add column if not exists impersonation_id text not null default '';
+-- who was behind a version written while impersonating (contract 0152 §5): '' otherwise
+alter table rk_record_versions add column if not exists impersonator text not null default '';

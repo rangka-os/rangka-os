@@ -164,6 +164,10 @@ func (s *Server) samlLink(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", msgSSOLinkSignIn)
 		return
 	}
+	if p.Impersonation != nil { // contract 0152 §4.3: the member's sign-in methods are theirs alone
+		writeError(w, http.StatusForbidden, "impersonation_forbidden", msgImpForbidden)
+		return
+	}
 	method, created, err := s.Auth.SessionMethod(ctx, ck.Value)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", msgSSOLinkSignIn)

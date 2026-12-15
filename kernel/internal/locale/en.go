@@ -51,6 +51,18 @@ var english = map[string]string{
 	// account notices (contracts 0099 §5, 0100 §7, 0114)
 	"Akunmu dikunci sementara": "Your account is locked for a while",
 	"Ada beberapa percobaan masuk yang gagal ke akunmu. Kalau itu bukan kamu, ganti kata sandimu dan aktifkan verifikasi dua langkah.": "There were several failed sign-in attempts on your account. If that was not you, change your password and turn on two-step verification.",
+	// impersonation for support (contract 0152 §7)
+	"{by} melihat aplikasi sebagai kamu": "{by} is viewing the app as you",
+	"{by} melihat aplikasi sebagai kamu sampai {until} ({mode}). Alasan: {reason}. Semua yang dilakukan dicatat di log audit.": "{by} is viewing the app as you until {until} ({mode}). Reason: {reason}. Everything done is recorded in the audit log.",
+	"{by} selesai melihat sebagai kamu": "{by} stopped viewing as you",
+	"{by} selesai melihat aplikasi sebagai kamu. Perubahan yang disimpan atas namamu: {n}. Rinciannya ada di log audit.": "{by} stopped viewing the app as you. Changes saved in your name: {n}. The details are in the audit log.",
+	"Tim dukungan ({email})":                "Support team ({email})",
+	"hanya melihat":                         "view only",
+	"boleh mengubah data atas namamu":       "may change data in your name",
+	"Tim dukungan melihat sebagai {member}": "The support team is viewing as {member}",
+	"{by} melihat aplikasi sebagai {member} sampai {until} ({mode}). Alasan: {reason}.": "{by} is viewing the app as {member} until {until} ({mode}). Reason: {reason}.",
+	"Tim dukungan selesai melihat sebagai {member}":                                     "The support team stopped viewing as {member}",
+	"{by} selesai melihat aplikasi sebagai {member}. Perubahan yang disimpan: {n}.":     "{by} stopped viewing the app as {member}. Changes saved: {n}.",
 	"Semua sesimu diakhiri": "All your sessions were ended",
 	"Semua sesimu diakhiri oleh {by}. Masuk lagi dengan kata sandimu. Kalau kamu tidak memintanya, hubungi pemilik usaha.": "All your sessions were ended by {by}. Sign in again with your password. If you did not ask for this, contact the business owner.",
 	"Verifikasi dua langkah diaktifkan": "Two-step verification turned on",

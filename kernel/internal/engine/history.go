@@ -415,6 +415,9 @@ func (o *op) versionNote(m *meta.Model, opName string, before, after store.Recor
 		id := src.TokenID
 		v.TokenID = &id
 	}
+	if im, ok := store.ImpersonationFrom(o.ctx); ok { // contract 0152 §5
+		v.Impersonator = im.By
+	}
 	o.hist.versions = append(o.hist.versions, v)
 }
 
@@ -488,6 +491,8 @@ type VersionItem struct {
 	By string `json:"by,omitempty"`
 	// Merge names the other record of a merge on a merged version (contract 0124 §4), nil otherwise
 	Merge *MergeNote `json:"merge,omitempty"`
+	// Impersonator is who was behind the write while viewing the app as Actor (contract 0152 §5), "" otherwise
+	Impersonator string `json:"impersonator,omitempty"`
 }
 
 // versionTransition is a stored transition entry as a sees it: nil when the workflow field is hidden from a.
@@ -771,7 +776,7 @@ func (e *Engine) versionFor(reg *meta.Registry, a Actor, m *meta.Model, v store.
 	var cs changeSet
 	_ = json.Unmarshal(v.Changes, &cs)
 	item := VersionItem{ID: strconv.FormatInt(v.ID, 10), At: v.At.UTC().Format(time.RFC3339), Op: v.Op, Name: v.Name, Actor: v.Actor,
-		ActorKind: v.ActorKind, Via: v.Via, Flow: v.Flow, RunID: v.RunID, Hook: v.Hook, TokenID: v.TokenID, Device: v.Device,
+		ActorKind: v.ActorKind, Via: v.Via, Flow: v.Flow, RunID: v.RunID, Hook: v.Hook, TokenID: v.TokenID, Device: v.Device, Impersonator: v.Impersonator,
 		Fields: e.maskFields(a, m, cs.Fields), Tables: []VersionTable{}, Truncated: cs.Truncated}
 	if item.Fields == nil {
 		item.Fields = []VersionField{}

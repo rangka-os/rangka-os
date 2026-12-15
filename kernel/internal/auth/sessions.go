@@ -102,7 +102,7 @@ func (s *Service) Sessions(ctx context.Context, userID int64, current string) ([
 	res, err := s.DB.Query(pg.WithOrg(ctx, ""), `select x.id, x.method, x.system, x.stage <> '', x.two_factor, x.user_agent, x.ip, x.created_at,
 		x.last_seen_at, x.expires_at, x.org_id, coalesce(o.name, ''), coalesce(x.device_id, ''), coalesce(d.name, d.code, '')
 		from rk_sessions x left join rk_orgs o on o.id = x.org_id left join rk_devices d on d.id = x.device_id
-		where x.user_id = $1 and x.expires_at > $2
+		where x.user_id = $1 and x.expires_at > $2 and x.method <> 'support' -- a support session is not theirs (contract 0152 §3.3)
 		order by (x.id = $3) desc, coalesce(x.last_seen_at, x.created_at) desc, x.id limit $4`, userID, s.now(), current, MaxSessionsListed)
 	if err != nil {
 		return nil, err
@@ -204,7 +204,7 @@ func (s *Service) OpenSessionCounts(ctx context.Context, userIDs []int64) (map[i
 	for i, id := range userIDs {
 		ids[i] = strconv.FormatInt(id, 10)
 	}
-	res, err := s.DB.Query(pg.WithOrg(ctx, ""), `select user_id, count(*) from rk_sessions where user_id = any($1::bigint[]) and expires_at > $2 and stage = ''
+	res, err := s.DB.Query(pg.WithOrg(ctx, ""), `select user_id, count(*) from rk_sessions where user_id = any($1::bigint[]) and expires_at > $2 and stage = '' and method <> 'support'
 		group by user_id`, pg.Array(ids), s.now())
 	if err != nil {
 		return nil, err
@@ -230,6 +230,9 @@ func (s *Service) StillValid(ctx context.Context, p *Principal, ip string) bool 
 		if len(res.Rows) == 0 {
 			return false
 		}
+	}
+	if !s.ImpersonationActive(ctx, p) { // a stream opened while viewing as a member ends with it (contract 0152 §2.3)
+		return false
 	}
 	if p.TokenID != 0 {
 		res, err := s.DB.Query(ctx, "select 1 from rk_tokens where id = $1 and (expires_at is null or expires_at > $2)", p.TokenID, s.now())

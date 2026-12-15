@@ -38,6 +38,9 @@ type Caller struct {
 	UserID int64
 	// Source attributes the caller's writes in the record history (via mcp, contract 0101 §5).
 	Source engine.Source
+	// Impersonation is set while the caller views the app as a member (contract 0152 §4.2): only the read-only tools
+	// are listed and callable, and every audit entry names who is behind it.
+	Impersonation *store.Impersonation
 }
 
 // Handler serves /mcp.
@@ -117,6 +120,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// queries made while serving this request run with rangka.org set (row-level security backstop)
 	r = r.WithContext(pg.WithOrg(r.Context(), caller.Actor.Org))
+	if caller.Impersonation != nil {
+		r = r.WithContext(store.WithImpersonation(r.Context(), *caller.Impersonation))
+	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
 	if err != nil {
 		http.Error(w, err.Error(), 400)
@@ -193,6 +199,9 @@ func (h *Handler) handle(ctx context.Context, c *Caller, req request) *response 
 		res.Result = map[string]any{}
 	case "tools/list":
 		list := tools()
+		if c.Impersonation != nil {
+			list = readOnlyTools(list)
+		}
 		if c.Change.Assistant {
 			kept := []any{}
 			for _, t := range list {
@@ -219,6 +228,10 @@ func (h *Handler) handle(ctx context.Context, c *Caller, req request) *response 
 		}
 		if c.Change.Assistant && !assistantTools[p.Name] {
 			res.Error = &rpcError{-32001, auth.AIForbiddenMessage, map[string]any{"code": "ai_forbidden", "tool": p.Name}}
+			break
+		}
+		if c.Impersonation != nil && !readOnlyTool(p.Name) {
+			res.Error = &rpcError{-32001, ImpersonationReadOnlyMessage, map[string]any{"code": "impersonation_read_only", "tool": p.Name}}
 			break
 		}
 		out, err := h.call(ctx, c, p.Name, p.Arguments)
@@ -851,4 +864,31 @@ func (h *Handler) library() *skills.Library {
 		}
 	}
 	return skills.Load("", "")
+}
+
+// ImpersonationReadOnlyMessage refuses a tool that is not read only while viewing the app as a member (contract 0152
+// §4.2).
+const ImpersonationReadOnlyMessage = "Saat melihat sebagai anggota, MCP hanya untuk membaca."
+
+// readOnlyTools keeps the tools annotated readOnlyHint.
+func readOnlyTools(list []any) []any {
+	kept := []any{}
+	for _, t := range list {
+		if m, ok := t.(map[string]any); ok {
+			if a, ok := m["annotations"].(map[string]any); ok && a["readOnlyHint"] == true {
+				kept = append(kept, t)
+			}
+		}
+	}
+	return kept
+}
+
+// readOnlyTool reports whether the tool name is annotated readOnlyHint.
+func readOnlyTool(name string) bool {
+	for _, t := range readOnlyTools(tools()) {
+		if t.(map[string]any)["name"] == name {
+			return true
+		}
+	}
+	return false
 }

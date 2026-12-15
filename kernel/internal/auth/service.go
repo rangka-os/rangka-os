@@ -105,6 +105,9 @@ type Principal struct {
 	// Session is the rk_sessions id (sha256 of the cookie) for Via "session" and "pin". Push devices are tied to it or
 	// to TokenID (contract 0098 §2).
 	Session string
+	// Impersonation is set while the session views the app as User (contract 0152): User is the member viewed as, and
+	// Impersonation says who is behind it. Every guard reads User; the API refuses writes unless Impersonation.Writes.
+	Impersonation *Impersonation
 }
 
 // Kind names the principal for a client that must know what it was given (MCP _meta "rangka/principal"): chat
@@ -339,7 +342,7 @@ func (s *Service) SwitchOrg(ctx context.Context, cookie, org string) (*User, err
 // role there is *ErrIPNotAllowed (contract 0114 §5.2). ip "" skips that check.
 func (s *Service) SwitchOrgFrom(ctx context.Context, cookie, org, ip string) (*User, error) {
 	id := HashToken(cookie)
-	res, err := s.DB.Query(ctx, "select user_id, method, two_factor from rk_sessions where id = $1 and expires_at > $2 and stage = ''", id, s.now())
+	res, err := s.DB.Query(ctx, "select user_id, method, two_factor, impersonation_id from rk_sessions where id = $1 and expires_at > $2 and stage = ''", id, s.now())
 	if err != nil {
 		return nil, err
 	}
@@ -351,6 +354,9 @@ func (s *Service) SwitchOrgFrom(ctx context.Context, cookie, org, ip string) (*U
 	}
 	if res.Rows[0][1].(string) == SessionSAML { // one organisation's provider vouches for nobody elsewhere (contract 0096 §3.5)
 		return nil, ErrSSOSessionPinned
+	}
+	if res.Rows[0][1].(string) == SessionSupport || res.Rows[0][3].(string) != "" { // contract 0152 §4: one organisation, one member
+		return nil, ErrNoMembership
 	}
 	u, err := LoadUser(ctx, s.DB, res.Rows[0][0].(int64), org)
 	if err != nil {
@@ -389,8 +395,9 @@ func (s *Service) SwitchOrgFrom(ctx context.Context, cookie, org, ip string) (*U
 // use it (contract 0100 §4).
 var ErrSwitchNeedsTwoFactor = errors.New("Peranmu di organisasi ini wajib memakai verifikasi dua langkah. Keluar, lalu masuk lagi.")
 
-// Logout ends a session.
+// Logout ends a session, and the impersonation it acts under (contract 0152 §2.3).
 func (s *Service) Logout(ctx context.Context, cookie string) error {
+	s.EndSessionImpersonation(ctx, HashToken(cookie), EndedSignedOut)
 	_, err := s.DB.Query(ctx, "delete from rk_sessions where id = $1", HashToken(cookie))
 	return err
 }
@@ -459,6 +466,12 @@ func (s *Service) RevokeMember(ctx context.Context, q pg.Querier, userID int64, 
 	if _, err := q.Query(ctx, "delete from rk_sessions where user_id = $1 and org_id = $2", userID, org); err != nil {
 		return err
 	}
+	// viewing the app as them ends too (contract 0152 §2.3); an owner's session acting as them goes back to the owner
+	if _, err := q.Query(ctx, `with ended as (update rk_impersonations set ended_at = $3, ended_by = 'system', end_reason = $4
+		where user_id = $1 and org_id = $2 and ended_at is null returning id, session_id)
+		update rk_sessions s set impersonation_id = '' from ended where s.id = ended.session_id and s.impersonation_id = ended.id`, userID, org, s.now(), EndedChanged); err != nil {
+		return err
+	}
 	_, err := q.Query(ctx, "delete from rk_tokens where user_id = $1 and org_id = $2", userID, org)
 	return err
 }
@@ -485,11 +498,27 @@ var ErrUnauthenticated = errors.New("sign in first (session cookie or Authorizat
 func (s *Service) Resolve(r *http.Request) (*Principal, error) {
 	p, err := s.resolve(r)
 	if err == nil && p != nil && p.User != nil && p.Via != "dev" && !p.Chat {
-		if err := s.CheckAddress(r.Context(), p.User, s.RequestIP(r)); err != nil {
-			return nil, err
+		// while impersonating, the address limit is the person at the keyboard's: the owner's own role; the host's
+		// support team under the owner's grant has none (contract 0152 §2.5)
+		if im := p.Impersonation; im == nil {
+			if err := s.CheckAddress(r.Context(), p.User, s.RequestIP(r)); err != nil {
+				return nil, err
+			}
+		} else if im.ByKind == ImpersonatorOwner {
+			own, lerr := LoadUser(r.Context(), s.DB, im.ByUserID, im.Org)
+			if errors.Is(lerr, ErrNoMembership) || errors.Is(lerr, ErrBadLogin) {
+				return nil, ErrUnauthenticated
+			}
+			if lerr != nil {
+				return nil, lerr
+			}
+			if err := s.CheckAddress(r.Context(), own, s.RequestIP(r)); err != nil {
+				return nil, err
+			}
 		}
 	}
-	if err == nil && p != nil && !p.System && p.Via != "dev" && p.User != nil {
+	// viewing as a member is not the member's activity (contract 0152 §2.5)
+	if err == nil && p != nil && !p.System && p.Via != "dev" && p.User != nil && p.Impersonation == nil {
 		s.touch(r.Context(), p.User.ID, p.User.Org)
 	}
 	return p, err
@@ -553,7 +582,7 @@ func (s *Service) resolve(r *http.Request) (*Principal, error) {
 	}
 	if c, err := r.Cookie(CookieName); err == nil && c.Value != "" {
 		// a pending session (contract 0100 §4) is no session here
-		res, err := s.DB.Query(ctx, `select user_id, org_id, system, coalesce(device_id, ''), method, two_factor, ip, user_agent, last_seen_at
+		res, err := s.DB.Query(ctx, `select user_id, org_id, system, coalesce(device_id, ''), method, two_factor, ip, user_agent, last_seen_at, impersonation_id
 			from rk_sessions where id = $1 and expires_at > $2 and stage = ''`, HashToken(c.Value), s.now())
 		if err != nil {
 			return nil, err
@@ -577,6 +606,21 @@ func (s *Service) resolve(r *http.Request) (*Principal, error) {
 			}
 			system, _ := res.Rows[0][2].(bool)
 			p := &Principal{User: u, Via: "session", System: system, Session: HashToken(c.Value)}
+			// a session that views the app as a member (contract 0152 §2.3): the member is the principal's user
+			if imp, _ := res.Rows[0][9].(string); imp != "" || res.Rows[0][4].(string) == SessionSupport {
+				target, im, err := s.actAs(ctx, p.Session, u, imp)
+				if err != nil {
+					return nil, err
+				}
+				if im != nil {
+					p.User, p.Impersonation = target, im
+					return p, nil // no paired device rides along: the device is the owner's till, not the member's
+				}
+				if res.Rows[0][4].(string) == SessionSupport { // a support session lives only as long as its impersonation
+					s.DB.Query(ctx, "delete from rk_sessions where id = $1", p.Session)
+					return nil, ErrUnauthenticated
+				}
+			}
 			if devID := res.Rows[0][3].(string); devID != "" { // a PIN session: the device's outlet only (contract 0058 §2)
 				d, err := s.pinSessionDevice(ctx, devID, u)
 				if err != nil {

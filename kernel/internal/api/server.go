@@ -190,6 +190,16 @@ func (s *Server) principal(r *http.Request) (*auth.Principal, error) {
 	if p != nil && p.Via == "token" && p.HasScope(auth.ScopeMembersWrite) && !memberRoute(r) {
 		return nil, errScopeLimited
 	}
+	// viewing as a member (contract 0152 §4): reads, and writes only when asked for and only the member's work
+	if p != nil && p.Impersonation != nil {
+		if err := impersonationGuard(p, r); err != nil {
+			var ref *impRefusal
+			if errors.As(err, &ref) {
+				s.impRefused(r, p, ref)
+			}
+			return nil, err
+		}
+	}
 	return p, nil
 }
 
@@ -224,6 +234,11 @@ func (s *Server) authed(h func(w http.ResponseWriter, r *http.Request, c *caller
 		p, err := s.principal(r)
 		if errors.Is(err, errScopeLimited) {
 			writeError(w, http.StatusForbidden, "scope_limited", err.Error())
+			return
+		}
+		var ref *impRefusal
+		if errors.As(err, &ref) { // contract 0152 §4
+			writeError(w, http.StatusForbidden, ref.code, ref.msg)
 			return
 		}
 		if errors.Is(err, auth.ErrDeviceRevoked) {
@@ -267,6 +282,13 @@ func (s *Server) authed(h func(w http.ResponseWriter, r *http.Request, c *caller
 		if strings.HasSuffix(c.actor.Org, sandbox.Suffix) { // a request in the ruang coba keeps it alive (contract 0052 §1)
 			if err := sandbox.Touch(r.Context(), s.DB, c.actor.Org, time.Now()); err != nil && s.Log != nil {
 				s.Log("sandbox: touch %s: %v", c.actor.Org, err)
+			}
+		}
+		if im := p.Impersonation; im != nil { // contract 0152 §5: every audit entry and version names who is behind it
+			r = r.WithContext(store.WithImpersonation(r.Context(), im.Tag()))
+			if impAudited(p, r) {
+				s.impWrite(w, r.WithContext(pg.WithOrg(r.Context(), c.actor.Org)), c, h)
+				return
 			}
 		}
 		// queries made while serving this request run with rangka.org set (row-level security backstop)
@@ -580,7 +602,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/me/passkeys/{id}", a(s.deleteMyPasskey))
 	mux.HandleFunc("POST /api/v1/me/password", a(s.changePassword))
 	mux.HandleFunc("POST /api/v1/me/sign-out-everywhere", a(s.signOutEverywhere))
-	s.sessionRoutes(mux, a) // contract 0114
+	s.sessionRoutes(mux, a)       // contract 0114
+	s.impersonationRoutes(mux, a) // contract 0152
 	mux.HandleFunc("DELETE /api/v1/members/{user_id}/two-factor", a(s.resetMemberTwoFactor))
 	mux.HandleFunc("DELETE /api/v1/members/{user_id}/lock", a(s.unlockMember))
 	mux.HandleFunc("POST /api/v1/edge/register", s.registerEdge)
@@ -635,7 +658,8 @@ func (s *Server) Handler() http.Handler {
 		// 0114 §5.2): 403, not 401
 		Forbidden: func(err error) bool {
 			var na *auth.ErrIPNotAllowed
-			return errors.Is(err, errKeyLimited) || errors.As(err, &na)
+			var ref *impRefusal
+			return errors.Is(err, errKeyLimited) || errors.As(err, &na) || errors.As(err, &ref)
 		},
 		Resolve: func(r *http.Request) (*mcp.Caller, error) {
 			p, err := s.principal(r)
@@ -645,7 +669,12 @@ func (s *Server) Handler() http.Handler {
 			}
 			src := Source(p, "mcp")
 			src.IP = s.ClientIP(r) // the access log's address (contract 0123 §2)
-			return &mcp.Caller{Actor: Actor(p), Change: ChangeActor(p), Principal: p.Kind(), UserID: inboxUser(p), Source: src}, nil
+			mc := &mcp.Caller{Actor: Actor(p), Change: ChangeActor(p), Principal: p.Kind(), UserID: inboxUser(p), Source: src}
+			if im := p.Impersonation; im != nil { // contract 0152 §4.2: read tools only, audited under the impersonation
+				tag := im.Tag()
+				mc.Impersonation = &tag
+			}
+			return mc, nil
 		},
 		Engine:    func() *engine.Engine { return s.Engine },
 		Changes:   s.Changes,

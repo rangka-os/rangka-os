@@ -106,6 +106,8 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0147](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0147-filter-panel-and-keyboard-shortcuts.md) | Filter panel with counts from the list aggregate (row scope kept), and keyboard shortcuts with a `?` map | implemented |
 | [0148](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0148-print-formats-for-lists-and-reports.md) | Print formats for lists and reports: `format=html\|pdf` on a list, pivot or report export prints it on A4 with the letterhead, the filters worded, the header row on every page and the totals | implemented |
 | [0152](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0152-impersonation-for-support.md) | Impersonation for support: an owner, or the host's support team under the owner's grant, views the app as a member, read only unless writes are asked for, time-boxed, with a banner, a notice to the member and every audit entry naming who was there | implemented |
+| [0150](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0150-assignment-rules.md) | Assignment rules: `assign:` on a model hands new records to a role or people in turn (round-robin or least open), inside the write | implemented |
+| [0151](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0151-follow-tags-and-share.md) | Follow a record, free tags with a list filter, and share one record with one person | implemented |
 
 The base contract (v0) follows.
 

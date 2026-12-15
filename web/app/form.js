@@ -481,7 +481,10 @@
     if (RA.useShortcuts) RA.useShortcuts(function () {
       var k = keysRef.current || {};
       return { save: k.save || null, submit: k.submit || null,
-        "new": !p.single && allowed("create") && !ctx.readOnly ? function () { ctx.navigate("#/r/" + m + "/new"); } : null,
+        "new": !p.single && allowed("create") && !ctx.readOnly ? function () {
+          if (dirtyRef.current) { ctx.toast("warn", T("Simpan dulu perubahanmu")); return; } // never drop unsaved edits
+          ctx.navigate("#/r/" + m + "/new");
+        } : null,
         next: p.single ? null : function () { stepRecord(1); }, prev: p.single ? null : function () { stepRecord(-1); } };
     });
     var sos = useState({}), secOpen = sos[0], setSecOpen = sos[1]; // sections the person opened (true) or folded (false) by hand

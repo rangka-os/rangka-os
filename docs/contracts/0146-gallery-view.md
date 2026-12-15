@@ -93,7 +93,11 @@ sort and sharing; the card fields come from the model. Applying a saved gallery 
 4. **The photo's `alt` is empty**: the card link's name is the title (and sub line), so the image is decorative inside
    it (WCAG H2: an image in a link next to the same text).
 5. **The smoothness budget is measured, not eyeballed** (Tests): a 390 × 844 touch viewport with the CPU slowed four
-   times (Chrome DevTools' "mid-tier mobile"), 200 records, scrolled to the end in steps.
+   times (Chrome DevTools' "mid-tier mobile"), 200 records, scrolled to the end at 90 px a frame. The budget (no long
+   task over 200 ms, a 95th percentile frame gap under 50 ms) holds on an unloaded 4-core machine (no long task at all,
+   p95 30 ms measured); the suite shares its machine with other runs, so, as `TestPivot100kUnder2s` (contract 0120),
+   each of up to three rounds times a calibration in the same throttled page before and after the scroll and scales
+   the budget by how much slower it ran than the reference (350 ms), never below 1 and at most 3 times.
 
 ## What stays out
 
@@ -117,5 +121,6 @@ sort and sharing; the card fields come from the model. Applying a saved gallery 
 - Web: node tests for the gallery helpers (spec as the viewer's meta has it, the image source rules, initials, page
   sizes, availability, saved view bodies); Playwright `test_gallery_200_smooth` (200 records at 390 × 844 with 4×
   CPU throttling through CDP: fewer than 40 photo requests before scrolling, every card reachable by scrolling, no long
-  task over 200 ms and a 95th percentile frame gap under 50 ms while scrolling; Galeri saved and applied as a view) and
+  task over 200 ms and a 95th percentile frame gap under 50 ms while scrolling, scaled by the calibration of decision 5;
+  pages of 48 at offsets 0, 48, 96, 144, 192; Galeri saved as a view and picked from Tampilan) and
   `test_gallery_wide` (1280 px: a card opens its record, initials for a record without a photo).

@@ -72,7 +72,7 @@ contract 0018) · Builds on: 0010 (row scope), 0018 (list aggregates), 0027 (fie
   page, board or gallery, in the order shown; kept in `sessionStorage` `rk.order.<org>.<model>`, at most 500 names).
   At either end, or when the record was not opened from a list, nothing moves and the toast says so ("Ini data
   terakhir di daftar", "Ini data pertama di daftar", "Buka dari daftar dulu"). Unsaved edits are never lost: with
-  unsaved edits `j` and `k` stay on the record and the toast says "Simpan dulu perubahanmu".
+  unsaved edits `j`, `k` and `n` stay on the record and the toast says "Simpan dulu perubahanmu".
 - **The map** is a modal dialog (`role=dialog`, `aria-modal`, named by its heading "Pintasan keyboard"); focus moves
   into it when it opens, so a screen reader announces it, and returns to where it was when it closes. Each shortcut is
   a row of a table: the keys in `<kbd>` (with the words "Ctrl plus S" for screen readers) and what they do; rows that

@@ -737,6 +737,35 @@ LEGACY_STOCK = {"goods_receipt", "stock_transfer", "stock_count", "stock_adjustm
 DECLARABLE_LEGACY = {"goods_receipt", "stock_adjustment"}
 
 
+def check_valuation(rep, p, mname, m, fields, visible):
+    """The valuation: block of a model (contract 0141 §1)."""
+    val = m["valuation"]
+    if not isinstance(val, dict) or not isinstance(val.get("move"), str) or not isinstance(val.get("value"), str):
+        rep.add("error", p, "valuation", "valuation_shape", "valuation: needs move: (a field name) and value: (a field name)")
+        return
+    mv, vv = val["move"], val["value"]
+    if m.get("is_child") is True:
+        rep.add("error", p, "valuation", "valuation_child", "a child model cannot value stock moves: declare valuation: on a model of its own (contract 0141)")
+    f = fields.get(mv)
+    if f is None:
+        rep.add("error", p, "valuation/move", "unknown_field", f'"{mv}" is not a field')
+    elif f.get("type") != "link" or f.get("to") != "stock_move" or f.get("unique") is not True:
+        rep.add("error", p, "valuation/move", "valuation_move", f'"{mv}" must be a unique link to stock_move: one record values one move (contract 0141)')
+    f = fields.get(vv)
+    if f is None:
+        rep.add("error", p, "valuation/value", "unknown_field", f'"{vv}" is not a field')
+    elif f.get("type") not in ("currency", "money"):
+        rep.add("error", p, "valuation/value", "valuation_value", f'"{vv}" must be a currency field, signed as stock_move.value (contract 0141)')
+    for n in sorted(visible):
+        if n >= mname:
+            break
+        o = visible[n][2]
+        ov = o.get("valuation")
+        if o.get("is_child") is not True and isinstance(ov, dict) and isinstance(ov.get("move"), str) and ov["move"] != "" and isinstance(ov.get("value"), str) and ov["value"] != "":
+            rep.add("error", p, "valuation", "valuation_twice", f"only one model may value stock moves: {n} already declares valuation: (contract 0141)")
+            break
+
+
 def check_stock(rep, p, mname, m, fields, visible):
     """The stock: block of a model (contract 0021 §4)."""
     st = m["stock"]
@@ -1257,6 +1286,8 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                 rep.add("error", p, "trash", "trash_child", "a child model's rows go to Sampah with their document: set trash on the document model (contract 0104)")
             if isinstance(m.get("stock"), dict):
                 check_stock(rep, p, mname, m, fields, visible)
+            if "valuation" in m:
+                check_valuation(rep, p, mname, m, fields, visible)
             for i, pr in enumerate(m.get("permissions", [])):
                 if pr.get("role") == MEMBER_ROLE:
                     check_member_grant(rep, p, i, pr)

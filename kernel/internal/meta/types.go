@@ -140,7 +140,10 @@ type Model struct {
 	// trash: false and for append_only models (their rows cannot be deleted). A child model's rows follow their document.
 	Trash bool
 	// Sensitive (contract 0123 §1): every read of the model's data is written to the audit log. Never on a child model.
-	Sensitive          bool
+	Sensitive bool
+	// Valuation (contract 0141): this model's records value stock moves for the documents that made them; nil
+	// when the model does not declare valuation:.
+	Valuation          *Valuation
 	Fields             []*Field
 	Rules              []Rule
 	Actions            []Action
@@ -571,6 +574,10 @@ func parseModel(app string, doc *rk.Doc) *Model {
 	m.Trash = raw["trash"] != false && !m.AppendOnly && !m.IsChild
 	// contract 0123 §1: reads are recorded; a child's rows are read with their document
 	m.Sensitive = raw["sensitive"] == true && !m.IsChild
+	// contract 0141 §1: a record of this model is the document value of the stock move its move field names
+	if vm := asMap(raw["valuation"]); vm != nil && !m.IsChild && str(vm, "move") != "" && str(vm, "value") != "" {
+		m.Valuation = &Valuation{Move: str(vm, "move"), Value: str(vm, "value")}
+	}
 	if nm := asMap(raw["naming"]); nm != nil {
 		m.NamingSeries, m.NamingPattern, m.NamingReset = str(nm, "series"), str(nm, "pattern"), str(nm, "reset")
 	}
@@ -673,4 +680,11 @@ func sortedKeys(m map[string]any) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// Valuation is a model's valuation: block (contract 0141 §1): Move names its unique link to stock_move, Value the
+// currency field that holds the move's value for its document, signed as stock_move.value.
+type Valuation struct {
+	Move  string
+	Value string
 }

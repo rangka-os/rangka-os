@@ -10,8 +10,8 @@ import (
 )
 
 // setupDeclared is the pilot catalogue plus kernel/testdata/stock-apps/apps/declared (contract 0021 documents), with the stock_move
-// reasons those documents use.
-func setupDeclared(t *testing.T) *pilot {
+// reasons those documents use. files, when given, are written into the apps folder first (path -> content).
+func setupDeclared(t *testing.T, files ...map[string]string) *pilot {
 	t.Helper()
 	dir := t.TempDir()
 	apps, site := filepath.Join(dir, "apps"), filepath.Join(dir, "site")
@@ -34,6 +34,15 @@ func setupDeclared(t *testing.T) *pilot {
 	edit(filepath.Join(apps, "stock", "models", "stock_move.rk"), "{value: reversal, label: {id: reversal}}]",
 		"{value: reversal, label: {id: reversal}}, "+strings.Join(extra, ", ")+"]")
 	edit(filepath.Join(site, "config.rk"), "outlet_sales]", "outlet_sales, declared]")
+	for _, fs := range files {
+		for name, body := range fs {
+			f := filepath.Join(apps, name)
+			os.MkdirAll(filepath.Dir(f), 0o755)
+			if err := os.WriteFile(f, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	return setupPilotAppsSite(t, apps, site)
 }
 

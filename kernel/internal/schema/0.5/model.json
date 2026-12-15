@@ -41,6 +41,16 @@
       "default": false,
       "description": "Records of this model may be renamed (POST /r/<model>/<name>/rename) and merged into another record of the model, every link, comment, assignment and attachment following (contract 0124). Needs the rename permission. Not on a child, single, append_only or naming_on: device model."
     },
+    "valuation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["move", "value"],
+      "properties": {
+        "move": {"type": "string", "description": "A field of this model: a unique link to stock_move."},
+        "value": {"type": "string", "description": "A currency field of this model: the move's value for its document, signed as stock_move.value (negative going out)."}
+      },
+      "description": "Records of this model value stock moves for the documents that made them (contract 0141): when a record names an outgoing move, stock.post_moves writes the document's cogs and cogs_total from the record's value instead of the move's moving-average value. The record is written while the move is created (a stock_move.created flow). The moves, balances and averages keep the kernel's value. One model per site; not on a child model."
+    },
     "sensitive": {
       "type": "boolean",
       "default": false,

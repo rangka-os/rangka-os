@@ -61,7 +61,7 @@ Keys of one `moves` entry:
 | `reason` | Required. Written to `stock_move.reason`. |
 | `explode` | `recipe` consumes each line through the item's active recipe (today's `consumption`), as `outlet_sales` does. Out only here; on an `in` move it brings the materials back (contract 0022 §4). |
 | `cost` | `in` only. How the incoming value is set (§2). Default `average`. |
-| `cogs` | `out` only. Line field that gets the value taken out by that line. |
+| `cogs` | `out` only. Line field that gets the value taken out by that line (a move's valuation record's value instead, when a model declares `valuation:`, contract 0141). |
 
 A line with no quantity (`<= qtyEps`) is skipped, as today.
 

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
@@ -30,6 +31,31 @@ type stockPost struct {
 	items   map[string]store.Record
 	lots    map[string]store.Record
 	want    map[string]bool // lot and serial lock keys to take, sorted, before posting (contract 0070, lockWanted)
+	val     *meta.Model     // the model declaring valuation: (contract 0141), looked up once per post
+	valSeen bool
+}
+
+// docCost is the cost a document carries for the out moves mvs, whose value taken is v (positive): each move counts
+// at its own value, or at the value of its valuation record when a model declares valuation: and a record names the
+// move (contract 0141 §2). The record is written while the move is created (a stock_move.created flow, in this
+// transaction), so it is read right after the move. The moves, balances and averages keep the kernel's value.
+func (s *stockPost) docCost(v int64, mvs []store.Record) (int64, error) {
+	if !s.valSeen {
+		s.val, s.valSeen = s.h.op.e.Reg().ValuationModel(), true
+	}
+	if s.val == nil {
+		return v, nil
+	}
+	for _, mv := range mvs {
+		found, err := s.h.Find(s.val.Name, map[string]any{s.val.Valuation.Move: mv["name"]})
+		if err != nil {
+			return 0, err
+		}
+		if len(found) == 1 {
+			v += moneyIn(mv["value"]) - moneyIn(found[0][s.val.Valuation.Value])
+		}
+	}
+	return v, nil
 }
 
 func newStockPost(h *HookCtx, date string) *stockPost {
@@ -363,8 +389,11 @@ func postOutletSales(h *HookCtx) (map[string]any, error) {
 				continue
 			}
 			// a POS file is the record of sales that happened: FEFO takes expired lots too (contract 0070 §7)
-			v, _, _, err := s.outLine(outlet, u.material, q, "sale", lotOut{expired: expiredAllow}, serialSpec{})
+			v, _, mvs, err := s.outLine(outlet, u.material, q, "sale", lotOut{expired: expiredAllow}, serialSpec{})
 			if err != nil {
+				return nil, err
+			}
+			if v, err = s.docCost(v, mvs); err != nil {
 				return nil, err
 			}
 			cogs += v

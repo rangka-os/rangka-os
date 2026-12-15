@@ -512,6 +512,9 @@ func (v *validator) model(m *Model, visible map[string]vis, roles, hooks map[str
 	if asMap(m.Raw["stock"]) != nil {
 		v.stock(p, m, fields, visible)
 	}
+	if _, ok := m.Raw["valuation"]; ok {
+		v.valuation(p, m, fields, visible)
+	}
 	for i, pv := range asList(m.Raw["permissions"]) {
 		role := pyStr(asMap(pv)["role"])
 		if role == MemberRole {

@@ -200,48 +200,52 @@ func postDeclaredMoves(h *HookCtx, sp *stockSpec) (map[string]any, error) {
 	cogs := map[string]int64{}
 	hasCogs := map[string]bool{}
 	var consumed, total int64
-	out := func(dl declaredLine, outlet, item string, q float64, reason string, lo lotOut, ss serialSpec) (int64, error) {
+	// out returns the value taken (the kernel's, what a consumed rule shares) and the document's cost of it (contract
+	// 0141: a move's valuation record when it has one), which goes to the line's cogs and cogs_total.
+	out := func(dl declaredLine, outlet, item string, q float64, reason string, lo lotOut, ss serialSpec) (int64, int64, error) {
 		v, _, mvs, err := s.outLine(outlet, item, q, reason, lo, ss)
 		if err != nil {
-			return 0, err
+			return 0, 0, err
 		}
 		// a device write is never refused for stock: move records negative_stock instead (contract 0058)
 		if mv := mvs[len(mvs)-1]; sp.refuseNegative && mv["negative"] == true && deviceWriteOf(h.op.ctx) == nil {
-			return 0, refuse("negative_stock", fmt.Sprintf("Stok %s di %s tidak cukup: sisa %s", item, outlet, formatQty(qtyOf(mv["balance_qty"]))))
+			return 0, 0, refuse("negative_stock", fmt.Sprintf("Stok %s di %s tidak cukup: sisa %s", item, outlet, formatQty(qtyOf(mv["balance_qty"]))))
 		}
-		return v, nil
+		c, err := s.docCost(v, mvs)
+		return v, c, err
 	}
 	for _, dl := range lines {
 		ru := sp.rules[dl.rule]
 		if ru.in {
 			continue
 		}
-		var v int64
+		var v, c int64
 		if ru.explode {
 			for _, u := range dl.uses {
 				q := roundQty(dl.qty * u.per)
 				if q <= qtyEps {
 					continue
 				}
-				x, err := out(dl, dl.outlet, u.material, q, ru.reason, lotOut{expired: ru.expired}, serialSpec{})
+				x, xc, err := out(dl, dl.outlet, u.material, q, ru.reason, lotOut{expired: ru.expired}, serialSpec{})
 				if err != nil {
 					return nil, err
 				}
 				v += x
+				c += xc
 			}
 		} else {
-			x, err := out(dl, dl.outlet, dl.item, dl.qty, ru.reason, ru.lotOut(dl.row), ru.serialSpec(dl.row))
+			x, xc, err := out(dl, dl.outlet, dl.item, dl.qty, ru.reason, ru.lotOut(dl.row), ru.serialSpec(dl.row))
 			if err != nil {
 				return nil, err
 			}
-			v = x
+			v, c = x, xc
 		}
 		consumed += v
 		if ru.cogs != "" {
 			k := ru.lines + "|" + ru.cogs + "|" + str(dl.row["name"])
-			cogs[k] += v
+			cogs[k] += c
 			hasCogs[k] = true
-			total += v
+			total += c
 		}
 	}
 	// consumed: the out value split once over the lines of every consumed rule (outputs and by-products share one

@@ -201,6 +201,7 @@ func AssessWith(ops []Op, before, after func(path string) (map[string]any, bool)
 			case kind == "models":
 				newHooks(a, p, nil, nw)
 				assessWorkflow(a, p, nil, nw)
+				assessValuation(a, p, nil, nw)
 				if strings.HasPrefix(p, "models/") && (nw["is_submittable"] == true || nw["append_only"] == true || nw["stock"] != nil) {
 					a.raise("high", "new company model "+p+" is submittable, append-only or moves stock")
 				}
@@ -589,6 +590,15 @@ func assessModel(a *Assessment, p string, old, nw map[string]any) {
 	}
 	assessWorkflow(a, p, old, nw)
 	assessSensitive(a, p, old, nw)
+	assessValuation(a, p, old, nw)
+}
+
+// assessValuation raises high for adding, changing or dropping a model's valuation: (contract 0141): it decides the
+// cost (cogs, cogs_total) every stock document is submitted with.
+func assessValuation(a *Assessment, p string, old, nw map[string]any) {
+	if !reflect.DeepEqual(normalize(old["valuation"]), normalize(nw["valuation"])) {
+		a.raise("high", "changes valuation of "+p+" (the cost stock documents are submitted with, contract 0141)")
+	}
 }
 
 // assessSensitive rates the sensitive key of a model or an overlay (contract 0123 §1): dropping it stops recording who

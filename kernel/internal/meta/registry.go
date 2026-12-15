@@ -103,6 +103,17 @@ func (r *Registry) Dashboard(name string) *Dashboard {
 	return d
 }
 
+// ValuationModel returns the installed model that declares valuation: (contract 0141), the first by name when the
+// validator's valuation_twice was ignored; nil when none does.
+func (r *Registry) ValuationModel() *Model {
+	for _, n := range sortedKeysM(r.Models) {
+		if m := r.Model(n); m != nil && m.Valuation != nil {
+			return m
+		}
+	}
+	return nil
+}
+
 // InstalledModels returns installed models sorted by name.
 func (r *Registry) InstalledModels() []*Model {
 	var out []*Model

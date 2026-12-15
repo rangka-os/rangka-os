@@ -96,6 +96,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0139](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0139-action-calls.md) | Action calls: a flow's `call` waits for the connector's answer (`answer:`, `on_fail:`, `timeout:`), also in a top-level `for_each`; flow actions, a button that runs a flow while the person waits | implemented |
 | [0107](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0107-workflows.md) | Workflows: declared state machines on a model | implemented |
 | [0140](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0140-audit-retention.md) | Audit log retention and purge | implemented |
+| [0141](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0141-document-cost-from-valuation.md) | Document cost from a valuation record: `valuation:` on a model, `cogs` and `cogs_total` from the record that values each move | implemented |
 
 The base contract (v0) follows.
 

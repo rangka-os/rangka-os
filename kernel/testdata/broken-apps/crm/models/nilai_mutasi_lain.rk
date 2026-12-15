@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# valuation: fields it does not have, and a second model valuing stock moves (contract 0141)
+name: nilai_mutasi_lain
+label: {id: Nilai mutasi lain}
+valuation: {move: mutasi, value: nilai}
+fields:
+  - {name: catatan, type: data, label: {id: Catatan}}

@@ -80,5 +80,11 @@ or false fails the submit (422 `stock_if`). Cancel reverses every move.
 The six built-in stock documents (`goods_receipt`, `stock_transfer`, `stock_transfer_receipt`, `stock_count`,
 `stock_adjustment`, `outlet_sales`) keep their own rules and cannot declare one.
 
+**Another valuation on documents.** The kernel values moves at the moving average. A catalogue that keeps its own
+valuation (FIFO layers in a `stock_move.created` flow, say) declares `valuation: {move: <unique link to stock_move>,
+value: <currency field>}` on the model whose records hold it; `cogs` and `cogs_total` then take each move's record
+value (signed as the move's, negative out) instead of the average. Moves, balances and averages stay the kernel's;
+one model per site (contract 0141).
+
 **One document per chain moves stock.** If a delivery note and its invoice both declared `out`, stock would leave
 twice; guard the second with `if`, for example on the invoice `if: "doc.delivery_note == ''"`.

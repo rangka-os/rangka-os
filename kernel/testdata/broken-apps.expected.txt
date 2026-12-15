@@ -9,6 +9,7 @@ crm/app.rk:1:1  warn   deprecated_layout  (root)  0.4 app.rk: split into modules
 crm/models/deal.rk:54:11  error  schema  fields/4/type  'currencyy' is not one of ['data', 'text', 'int', 'float', 'currency', 'percent', 'check', 'select', 'multiselect', 'link', 'multilink', 'dynamic_link', 'tab…
 crm/models/deal.rk:150:11  error  schema  views/form/layout/2/columns  [['owner', 'source', 'sourse'], ['owner'], ['lost_reason']] is too long
 crm/models/kiriman_cek.rk:13:5  error  schema  actions/4  {'name': 'dua', 'label': {'id': 'Dua'}, 'hook': 'crm.convert_lead', 'flow': 'answer_ok'} is valid under each of {'required': ['flow']}, {'required': ['hook']}
+crm/models/nilai_mutasi_rusak.rk:5:12  error  schema  valuation  'value' is a required property
 crm/models/pribadi_doc.rk:6:9  error  naming_field  naming  naming token {kode}: field "kode" is personal; a document name keeps it after an erasure (contract 0128)
 crm/models/struk.rk:6:9  error  schema  naming  'STRK-{deal.nope}-{kode}-{note.x}-{lines}-{nothing}-{secret}-{kode}{####}' is not valid under any of the given schemas
 crm/models/struk.rk:6:9  error  naming_field  naming  naming token {deal.nope}: model deal has no data, link, select or int field "nope"
@@ -78,9 +79,12 @@ crm/models/field_checks.rk:33:39  error  no_value_field  rules/1/check  `l.secre
 crm/models/field_checks.rk:36:21  error  no_value_field  views/list/columns/1  `pin` is a password field: it holds a hash nobody reads back (contract 0111)
 crm/models/field_checks.rk:36:26  error  no_value_field  views/list/columns/2  `h_top` is a heading: it holds no value to read (contract 0111)
 crm/models/history_doc.rk:8:85  error  track_changes_table  fields/1/track_changes  track_changes on a table field: set it on the fields of the child model (contract 0101)
-crm/models/history_line.rk:8:16  error  track_changes_child  track_changes  a child model's rows are part of their document's history: set track_changes on the document model (contract 0101)
-crm/models/history_line.rk:10:12  error  sensitive_child  sensitive  a child model's rows are read with their document: set sensitive on the document model (contract 0123)
-crm/models/history_line.rk:9:8  error  trash_child  trash  a child model's rows go to Sampah with their document: set trash on the document model (contract 0104)
+crm/models/history_line.rk:9:16  error  track_changes_child  track_changes  a child model's rows are part of their document's history: set track_changes on the document model (contract 0101)
+crm/models/history_line.rk:11:12  error  sensitive_child  sensitive  a child model's rows are read with their document: set sensitive on the document model (contract 0123)
+crm/models/history_line.rk:10:8  error  trash_child  trash  a child model's rows go to Sampah with their document: set trash on the document model (contract 0104)
+crm/models/history_line.rk:12:12  error  valuation_child  valuation  a child model cannot value stock moves: declare valuation: on a model of its own (contract 0141)
+crm/models/history_line.rk:12:19  error  valuation_move  valuation/move  "note" must be a unique link to stock_move: one record values one move (contract 0141)
+crm/models/history_line.rk:12:32  error  valuation_value  valuation/value  "note" must be a currency field, signed as stock_move.value (contract 0141)
 crm/models/label_baris.rk:7:25  error  multilink_child  fields/0/type  a table row cannot hold a multilink: put the field on the document (contract 0115)
 crm/models/label_doc.rk:8:39  error  multilink_to_child  fields/2/to  "relasi_baris" is a child model: its rows belong to their document and cannot be picked (contract 0115)
 crm/models/label_doc.rk:9:93  error  on_delete_cascade_multilink  fields/3/on_delete  a tag never deletes the records it is on: use restrict or set_null on a multilink field (contract 0115)
@@ -91,6 +95,12 @@ crm/models/lead.rk:80:17  error  unknown_field  fields/10/depends_on  `converted
 crm/models/lead.rk:94:11  error  unknown_hook  actions/0/hook  "crm.convert_leads" is not declared in app.rk hooks or core
 crm/models/ledger_doc.rk:6:14  error  append_only_submittable  append_only  an append_only ledger is not a document: drop is_submittable (contract 0026)
 crm/models/ledger_row.rk:6:14  error  append_only_child  append_only  child rows are saved through their parent: mark the ledger model itself append_only (contract 0026)
+crm/models/nilai_mutasi.rk:5:19  error  valuation_move  valuation/move  "barang" must be a unique link to stock_move: one record values one move (contract 0141)
+crm/models/nilai_mutasi.rk:5:34  error  valuation_value  valuation/value  "catatan" must be a currency field, signed as stock_move.value (contract 0141)
+crm/models/nilai_mutasi_lain.rk:5:19  error  unknown_field  valuation/move  "mutasi" is not a field
+crm/models/nilai_mutasi_lain.rk:5:34  error  unknown_field  valuation/value  "nilai" is not a field
+crm/models/nilai_mutasi_lain.rk:5:12  error  valuation_twice  valuation  only one model may value stock moves: nilai_mutasi already declares valuation: (contract 0141)
+crm/models/nilai_mutasi_rusak.rk:5:12  error  valuation_shape  valuation  valuation: needs move: (a field name) and value: (a field name)
 crm/models/pribadi_doc.rk:10:63  error  personal_type  fields/2/personal  personal on a currency field: mark the fields that hold the person's own data (data, text, phone, email, a file, ...); a table's rows are marked on the child model's fields (contract 0128)
 crm/models/pribadi_doc.rk:11:72  error  personal_required  fields/3/personal  a required personal field must be data, text, email, markdown or richtext: an erasure replaces its value with a marker; this one is phone (contract 0128)
 crm/models/pribadi_doc.rk:12:80  error  personal_type  fields/4/personal  personal on a table field: mark the fields that hold the person's own data (data, text, phone, email, a file, ...); a table's rows are marked on the child model's fields (contract 0128)
@@ -205,4 +215,4 @@ crm/roles/territory_rep.rk:4:16  error  unknown_scope_field  scope/field  scope 
 crm/roles/viewer.rk:1:1  error  schema  (root)  'label' is a required property
 crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must match the file name "viewer"
 
-188 error(s), 18 warning(s)
+198 error(s), 18 warning(s)

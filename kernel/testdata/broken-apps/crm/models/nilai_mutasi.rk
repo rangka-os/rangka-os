@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# valuation: move is not a unique link to stock_move, value is not a currency field (contract 0141)
+name: nilai_mutasi
+label: {id: Nilai mutasi}
+valuation: {move: barang, value: catatan}
+fields:
+  - {name: barang, type: link, to: customer, label: {id: Barang}}
+  - {name: catatan, type: data, label: {id: Catatan}}

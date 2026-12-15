@@ -96,7 +96,8 @@ Each item is a question. A "no" is a finding; section 5 says what to do with it.
 - Segregation of duties: whoever prepares a payment, refund, discount or stock write-off is not its only approver. List
   approver roles the preparer does not hold (contract 0007 allows self-approval unless you do).
 - Personal data (UU PDP): collect only what the process needs; NIK, KTP, salary, health and contact fields carry
-  `hidden_for` every role that does not need them, and never appear in a notice (`notice_personal_field`). A photo of
+  `hidden_for` every role that does not need them (or `mask_for` a role that only confirms them, contract 0143), and
+  never appear in a notice (`notice_personal_field`). A photo of
   a KTP is rarely needed when the number is enough. See `rangka-compliance-id`.
 - An identity number (NIK, KTP) reuses the field the customer record already has, or is one `x_` field where the
   process needs it, with a 16-digit check (`size(x) == 16 && x.matches('^[0-9]+$')`). Tell the owner who can see it,

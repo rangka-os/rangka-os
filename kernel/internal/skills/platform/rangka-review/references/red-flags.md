@@ -53,7 +53,7 @@ fixed silently or told as a trade-off (SKILL.md section 5).
 | Red flag | Why it hurts | Fix |
 | --- | --- | --- |
 | A new model granting every role `delete`, `cancel` or `export` | Anyone can remove or take out records | Grant only the verbs each role's work needs; owner and office keep the rest |
-| NIK, KTP number, salary, health, home address visible to every role | UU PDP: personal data beyond need | `hidden_for` every role that does not need it; validator `contact_field_visible` warns for users' contact fields |
+| NIK, KTP number, salary, health, home address visible to every role | UU PDP: personal data beyond need | `hidden_for` every role that does not need it, `mask_for` a role that only confirms it (`****7890`, contract 0143); validator `contact_field_visible` warns for users' contact fields |
 | A KTP photo (`image`/`attach`) when the number would do | More sensitive data to keep and leak | Store the number; ask the owner before adding a photo |
 | Personal data in a notice text, a title field or a rule message | Shown to people who cannot open the record | Keep it behind the link (validator `notice_personal_field`) |
 | Your fix needs a change to `roles/` or an existing model's `permissions` | Refused for you (`ai_forbidden_path`) | Propose the rest; tell the owner which setting in the Console an admin changes |

@@ -237,6 +237,7 @@ overrides:
 | `locked` | an overlay's `overrides` may only make it stricter (contract 0126) | money and stock fields are locked without it |
 | `on_delete` | links: what deleting the linked record does here. `restrict` (default) refuses the delete, `cascade` deletes this record too, `set_null` empties the field | `cascade` only on a model that is not a document, a child or a ledger (an address of a customer); `set_null` not on a required field (contract 0106) |
 | `read_only_for` / `hidden_for` | per role | adding or changing them is high risk |
+| `mask_for` / `mask` | per role | those roles read the value masked (`****7890`; `mask: {first, last}` readable characters, default last 4 of a text, none of a number or date); on data, text, phone, npwp, email, url, barcode, int, float, currency, percent, date, datetime; never a naming token; adding or changing them is high risk (contract 0143) |
 | `help` | a sentence under the field | owner's words |
 | `pattern`, `min`, `max`, `min_length`, `max_length`, `message`, `required_if`, `read_only_if` | checks on the value | see [Checks on a field](#checks-on-a-field) |
 | `symbology` | `barcode` only: `code128` (default) or `qr` | |

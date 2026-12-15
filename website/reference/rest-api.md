@@ -8,7 +8,7 @@ JSON over HTTP at `/api/v1`. Authenticate with the `rk_session` cookie (from `/a
 `GET /api/v1/openapi.json` is an OpenAPI 3.1 document of the data API, generated from the installed models, actions and
 flows for the caller ([contract 0133](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0133-openapi-from-models.md)):
 only the models it may read or write, only the fields it may see (hidden fields are left out, read-only ones marked
-`readOnly`) and only the operations its role, and an integration key's scopes, allow. Two callers can get two
+`readOnly`, a field masked for the caller is a string) and only the operations its role, and an integration key's scopes, allow. Two callers can get two
 documents, so it is never cached (`Cache-Control: private, no-store`).
 
 | Part | What it holds |
@@ -106,7 +106,9 @@ child rows included ([contract 0101](https://github.com/rangka-os/rangka-os/blob
 - **Who may read it:** whoever may read the record now (the model's `read` grant with its `if:` on the record as it is
   now, and the row scope): the same 403 and 404 as `GET /r/{model}/{name}`.
 - **Masking:** fields hidden from the caller (`hidden_for`) by the current rules are left out of every version, rows
-  included, and an update with nothing left to show is left out whole.
+  included, and an update with nothing left to show is left out whole; a field masked for the caller (`mask_for`,
+  [contract 0143](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0143-field-masking.md)) shows its old
+  and new values masked (`****7890`).
 - **Left out:** computed fields, system columns, demo seeds and migrations; models with `track_changes: false` and
   `append_only` ledgers keep no history.
 - **Current permissions, both ways:** a record moved to another outlet shows its earlier history to the new outlet; a
@@ -573,6 +575,13 @@ that does not parse, a `barcode` outside its symbology); a field's checks fail a
 to a field whose `read_only_if` holds on the stored record is `read_only`. A child row's field is `<table>.<row>.<field>`.
 A `password` field is write-only: every read answers `""`, a write of `""` (or no key) keeps it, `null` clears it.
 `richtext` comes back sanitised. A `heading` field is layout only and never part of a record.
+
+Masked fields (`mask_for`, [contract 0143](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0143-field-masking.md)):
+for a caller the field is masked for, every answer holds its masked text instead of its value (`"****7890"`, a string
+for every type, `null` and `""` as they are), and `GET /meta` describes the field with `masked: true`. A filter reads it
+as its zero value, `q` does not search it, a sort by it is ignored, and `/aggregate`, pivots and rollups that group or
+total it answer 403 `field_hidden`. A write may fill an empty masked field; a stored value is kept whatever a `PATCH`
+says, and a string holding `****` is never stored.
 
 ## Realtime
 

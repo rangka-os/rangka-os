@@ -130,7 +130,8 @@ Full guide with snippets: [references/field-types.md](references/field-types.md)
 | Proof (photo, file, signature) | `image`, `attach`, `signature` | `text` holding a URL |
 
 Common keys: `required`, `default` / `compute` (never both), `read_only`, `hidden`, `depends_on`, `in_list`,
-`in_filter`, `unique`, `index`, `help`, `peek`, `on_delete` (links and multilinks) and `allow_group` (links), `min_rows` (tables), `set_once`, `read_only_for` / `hidden_for`.
+`in_filter`, `unique`, `index`, `help`, `peek`, `on_delete` (links and multilinks) and `allow_group` (links), `min_rows` (tables), `set_once`, `read_only_for` / `hidden_for`, `mask_for` / `mask` (those roles read `****7890`, never
+the value, and cannot change a stored one; one-line text, number and date fields; contract 0143).
 Checks on the value: `pattern`, `min_length` / `max_length` (text), `min` / `max` (numbers, dates, times), `message`,
 `required_if` and `read_only_if` (CEL); an overlay adds them to app fields with `checks` (contract 0111).
 An overlay sets `required`, `hidden`, `read_only`, `default`, `label`, `help` and `in_list` of an app field with

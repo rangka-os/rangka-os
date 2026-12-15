@@ -82,6 +82,9 @@ Details per area: [PPN, faktur, Coretax, numbering](references/ppn.md) ·
   given at submit and a submitted document is never edited, only cancelled and amended. Tax documents (faktur,
   bukti potong, slip gaji) follow this; never design a tax document as a free-edit record.
 - **Personal data gets `hidden_for`** on every role that does not need it (contract 0027), and a purpose in `help`.
+  A role that only needs to know a value exists, or to confirm its last digits with the customer (a cashier and a
+  phone, an outlet head and an employee's NIK or account), gets `mask_for` instead: it reads `****7890`, never the
+  value, and cannot change a stored one (contract 0143).
 - Keep the rule message in Bahasa Indonesia and short.
 
 Overlay example (company layer, `custom/customer.rk`): a rental business wants proof that ID was checked.

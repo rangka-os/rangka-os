@@ -108,6 +108,24 @@ an overlay cannot turn it off. Dropping it is a high-risk change set.
 (text-like, date, select, file and password fields; a required one must be data, text, email, markdown or richtext; never part of
 the naming pattern).
 
+`hidden_for: [roles]` keeps a field from those roles entirely; `read_only_for: [roles]` lets them read it but not set it
+([contract 0027](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0027-field-visibility-and-dashboard-roles.md)).
+`mask_for: [roles]` shows those roles that a value exists without showing it: the kernel sends them `****7890`, never
+the value, everywhere a value leaves it (forms and lists, REST and MCP, exports, prints, history, webhooks)
+([contract 0143](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0143-field-masking.md)).
+`mask: {first, last}` says how many characters stay readable (default the last 4 of a text, nothing of a number or a
+date: a salary reads `****`). The rule is that of `hidden_for`: masked for an actor whose every role is listed, never
+for the owner. Those roles cannot filter, search, sort, group or total by the field; they can fill an empty one (a new
+customer's phone) but not change a stored value, and a masked text sent back is ignored. On data, text, phone, npwp,
+email, url, barcode, number and date fields; never part of the naming pattern.
+
+```yaml
+fields:
+  - {name: phone, type: phone, label: {id: Nomor WhatsApp}, mask_for: [cashier]}                     # ****7890
+  - {name: nik, type: data, label: {id: NIK}, mask_for: [cashier], mask: {first: 2, last: 2}}         # 31****01
+  - {name: salary, type: currency, label: {id: Gaji}, mask_for: [outlet_staff]}                       # ****
+```
+
 A client (REST, imports) cannot write a `read_only` field, on the document or on a child row: the value it sends
 is dropped and the default or the stored value stays. A table's `min_rows` is checked when a client saves the
 document and again on submit. A compute that reads `today()` or `now()` is recomputed whenever the record is read,

@@ -228,7 +228,8 @@
     function run(format, sep) {
       setBusy(format);
       p.fetch(format, sep).then(save, function (e) {
-        if (e && e.status === 501 && p.page) { global.open(p.page, "_blank", "noopener"); return; }
+        // no Chromium (501) or a Chromium that failed (500 pdf_failed): the printed page, for the browser's print
+        if (e && (e.status === 501 || e.code === "pdf_failed") && p.page) { global.open(p.page, "_blank", "noopener"); return; }
         p.toast("bad", T("Gagal mengunduh"), errText(e));
       }).then(function () { setBusy(""); });
     }

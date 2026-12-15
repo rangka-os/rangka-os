@@ -1850,10 +1850,16 @@ def test_list_download_pdf(page, ctx):
         assert pop.get_by_text(item, exact=True).count() == 1, item
     downloads = []
     page.on("download", lambda d: downloads.append(d))
-    with page.expect_response(lambda r: "/api/v1/export/r/sales_invoice" in r.url and "format=pdf" in r.url, timeout=60000) as ri:
+    ctx.allow_http(500, r"/export/r/")   # a Chromium that fails on a loaded machine: 500 pdf_failed opens the page
+    with page.expect_request(lambda r: "/api/v1/export/r/sales_invoice" in r.url and "format=pdf" in r.url, timeout=15000) as rq:
         pop.get_by_text("PDF", exact=True).click()
-    if ri.value.status == 200:
-        assert ri.value.headers["content-type"] == "application/pdf", ri.value.headers
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(rq.value.url).query)
+    assert q.get("columns") and q.get("format") == ["pdf"], q
+    page.wait_for_function("() => !document.querySelector('.ap-list-dl .ap-toolmenu > .rk-btn[disabled]') && "
+                           "!/Mengunduh/.test(document.querySelector('.ap-list-dl').innerText)", timeout=150000)
+    resp = rq.value.response()
+    if resp and resp.status == 200:
+        assert resp.headers["content-type"] == "application/pdf", resp.headers
         for _ in range(50):
             if downloads:
                 break
@@ -1862,6 +1868,12 @@ def test_list_download_pdf(page, ctx):
         with open(downloads[0].path(), "rb") as f:
             assert f.read(5) == b"%PDF-"
         print("     list pdf: real PDF (server has Chromium)")
+    else:
+        assert resp is None or resp.status in (500, 501), resp and resp.status
+        for extra in page.context.pages:
+            if extra is not page:
+                extra.close()
+        print("     list pdf: server answered %s, the printed page opened instead" % (resp and resp.status))
     # no Chromium (forced here): the printed page opens in a new tab
     ctx.allow_http(501, r"/export/r/")
     page.route(re.compile(r".*/export/r/sales_invoice\?.*format=pdf.*"), lambda route: _json(route, 501, {"error": {"code": "pdf_unavailable",

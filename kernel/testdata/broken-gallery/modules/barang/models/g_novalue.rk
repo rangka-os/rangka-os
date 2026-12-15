@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# unknown image, no_value_field on a heading title and a password sub
+name: g_novalue
+label: {id: Galeri tanpa nilai}
+fields:
+  - {name: foto, type: image, label: {id: Foto}}
+  - {name: judul, type: heading, label: {id: Judul}}
+  - {name: sandi, type: password, label: {id: Sandi}}
+views:
+  gallery: {image: fto, title: judul, sub: sandi}

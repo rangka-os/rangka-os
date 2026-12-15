@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# the rows of g_bad
+name: g_baris
+label: {id: Baris galeri}
+is_child: true
+fields:
+  - {name: isi, type: data, label: {id: Isi}}

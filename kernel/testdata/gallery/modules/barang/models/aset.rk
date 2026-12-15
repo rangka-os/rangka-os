@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# photos by address (a url field), only the required key: the title is the model's
+name: aset
+label: {id: Aset}
+title_field: kode
+fields:
+  - {name: kode, type: data, label: {id: Kode}, required: true}
+  - {name: gambar, type: url, label: {id: Gambar}}
+views:
+  gallery: {image: gambar}

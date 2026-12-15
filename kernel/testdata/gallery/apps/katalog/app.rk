@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/app.json
+# Valid gallery views (contract 0146).
+name: katalog
+version: 1.0.0
+title: {id: Katalog}
+rangka: '>=0.5'
+summary: {id: App uji galeri yang benar.}
+home: {model: produk, view: gallery}
+modules: {barang: ^1.0}

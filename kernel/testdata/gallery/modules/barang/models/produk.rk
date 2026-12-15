@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# a catalogue opening on its photos: an image field, the title and the price under it
+name: produk
+label: {id: Produk}
+title_field: nama
+fields:
+  - {name: nama, type: data, label: {id: Nama}, required: true, in_list: true}
+  - {name: foto, type: image, label: {id: Foto}}
+  - {name: kategori, type: select, label: {id: Kategori}, options: [{value: minuman, label: {id: Minuman}}, {value: makanan, label: {id: Makanan}}]}
+  - {name: harga, type: currency, label: {id: Harga}, in_list: true}
+views:
+  default: gallery
+  gallery: {image: foto, title: nama, sub: harga}

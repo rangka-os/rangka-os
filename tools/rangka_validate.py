@@ -462,6 +462,41 @@ def check_cal_gantt(rep, p, mname, m, fields):
         rep.add("warn", p, "views/default", "no_view", "views.default is calendar but the model has no views.calendar and no implicit calendar (a visible date or datetime field on a model that is not submittable); the list opens instead")
 
 
+def check_gallery(rep, p, m, fields):
+    """Contract 0146 §2: views.gallery and a views.default naming it (validate_gallery.go)."""
+    views = m.get("views")
+    if not isinstance(views, dict):
+        return
+    g = views.get("gallery")
+    if isinstance(g, dict):
+        def field(k):
+            if k not in g:
+                return None
+            n = pystr(g[k])
+            f = fields.get(n)
+            if f is None:
+                rep.add("error", p, f"views/gallery/{k}", "unknown_field", f'"{n}" is not a field{suggest(n, fields)}')
+                return None
+            return f
+
+        f = field("image")
+        if f is not None and f.get("type") not in ("image", "url"):
+            rep.add("error", p, "views/gallery/image", "not_image", f'"{pystr(f.get("name"))}" is {pystr(f.get("type"))}; a gallery card\'s photo comes from an image or url field')
+        for k in ("title", "sub"):
+            f = field(k)
+            if f is None:
+                continue
+            t = ftype_str(f)
+            if no_value_type(t):
+                rep.add("error", p, f"views/gallery/{k}", "no_value_field", no_value_msg(pystr(f.get("name")), t))
+            elif t == "table":
+                rep.add("error", p, f"views/gallery/{k}", "bad_card_field", f'"{pystr(f.get("name"))}" is a table field: it holds rows, not one value for a card\'s line')
+    else:
+        g = None
+    if views.get("default") == "gallery" and g is None:
+        rep.add("warn", p, "views/default", "no_view", "views.default is gallery but the model has no views.gallery; the list opens instead")
+
+
 def check_tree_single(rep, p, mname, m, fields, visible):
     """Contract 0112 §1, §3, §5: a model's tree: and single: keys and its fields' allow_group (validate_tree.go)."""
     if "tree" in m:
@@ -1378,6 +1413,7 @@ def validate(root, only=None, site=None, connectors=None, modules=None):
                 if kb.get("sum") in fields and fields[kb["sum"]].get("type") not in ("currency", "int", "float"):
                     rep.add("error", p, "views/kanban/sum", "not_numeric", f'"{kb["sum"]}" cannot be summed')
             check_cal_gantt(rep, p, mname, m, fields)
+            check_gallery(rep, p, m, fields)
             placed = set()
             for i, s in enumerate(views.get("form", {}).get("layout", [])):
                 names = list(s.get("fields", [])) + [n for col in s.get("columns", []) for n in col]

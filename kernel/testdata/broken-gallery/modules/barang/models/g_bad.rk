@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# not_image on image, unknown title, bad_card_field on sub
+name: g_bad
+label: {id: Galeri rusak}
+fields:
+  - {name: nama, type: data, label: {id: Nama}}
+  - {name: catatan, type: text, label: {id: Catatan}}
+  - {name: baris, type: table, of: g_baris, label: {id: Baris}}
+views:
+  gallery: {image: catatan, title: nma, sub: baris}

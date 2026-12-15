@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# no_view: default gallery without views.gallery (an image field alone makes no gallery)
+name: g_default
+label: {id: Tanpa galeri}
+fields:
+  - {name: nama, type: data, label: {id: Nama}}
+  - {name: foto, type: image, label: {id: Foto}}
+views:
+  default: gallery

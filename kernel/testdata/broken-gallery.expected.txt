@@ -1,0 +1,9 @@
+../modules/barang/models/g_bad.rk:10:20  error  not_image  views/gallery/image  "catatan" is text; a gallery card's photo comes from an image or url field
+../modules/barang/models/g_bad.rk:10:36  error  unknown_field  views/gallery/title  "nma" is not a field; did you mean "nama"?
+../modules/barang/models/g_bad.rk:10:46  error  bad_card_field  views/gallery/sub  "baris" is a table field: it holds rows, not one value for a card's line
+../modules/barang/models/g_default.rk:9:12  warn   no_view  views/default  views.default is gallery but the model has no views.gallery; the list opens instead
+../modules/barang/models/g_novalue.rk:10:20  error  unknown_field  views/gallery/image  "fto" is not a field; did you mean "foto"?
+../modules/barang/models/g_novalue.rk:10:32  error  no_value_field  views/gallery/title  `judul` is a heading: it holds no value to read (contract 0111)
+../modules/barang/models/g_novalue.rk:10:44  error  no_value_field  views/gallery/sub  `sandi` is a password field: it holds a hash nobody reads back (contract 0111)
+
+6 error(s), 1 warning(s)

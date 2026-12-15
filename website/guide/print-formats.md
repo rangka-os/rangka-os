@@ -172,3 +172,23 @@ template that does not parse (or loops over a number) and a missing logo.
 
 While a change set with a print format is waiting for approval, its preview (`?preview=<id>` in the app) prints
 records with the new format.
+
+## Lists and reports
+
+A list, a pivot and a report print too, with the same letterhead: **Unduh → PDF** on the list (Daftar or Laporan
+view), the pivot and a report. Through the API it is the export with `format=html` or `format=pdf`:
+
+```text
+GET /api/v1/export/r/sales_invoice?filter=status+in+['overdue']&sort=-grand_total&format=pdf
+GET /api/v1/export/pivot/sales_invoice?rows=customer&cols=posting_date:month&values=sum:grand_total&format=pdf
+GET /api/v1/export/reports/umur_piutang?p.per_tanggal=2026-12-31&format=pdf
+```
+
+The page is A4 landscape: the letterhead, the title, the filters that chose the rows in plain words (`Status: Jatuh
+tempo`, `Urutan: Total (turun)`; a filter it cannot word is printed as written), the table with its header row
+repeated at the top of every page, and the totals line once after the last row (a list sums its currency, number and
+percent columns over every row). The rows, columns and permissions are exactly those of the CSV: the model's
+`export` permission, row scope and hidden fields apply. A printed list holds at most 10,000 rows; the Excel file has
+them all. A PDF counts toward the plan's monthly PDFs; without Chromium the request answers 501 `pdf_unavailable`
+with the `format=html` address, a page the browser prints. See
+[contract 0148](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0148-print-formats-for-lists-and-reports.md).

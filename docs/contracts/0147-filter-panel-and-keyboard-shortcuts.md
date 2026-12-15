@@ -19,8 +19,8 @@ contract 0018) · Builds on: 0010 (row scope), 0018 (list aggregates), 0027 (fie
 
 ### 1. The filter panel ("Saring")
 
-- The list toolbar gets a **Saring** button (icon `filter`, `aria-expanded`, `aria-controls`) that shows or hides the
-  panel. Whether it is open is kept per person and model with the list's settings (`side`, localStorage
+- The list header gets a **Saring** button (icon `filter`, `aria-expanded`, `aria-controls`) beside search, so the
+  view row keeps its one line at 1280 px; it shows or hides the panel. Whether it is open is kept per person and model with the list's settings (`side`, localStorage
   `rk.list.<org>.<model>`); it starts closed, so a list looks as before until someone opens it.
 - The panel (`<aside aria-label="Saring <model label>">`) sits left of the view from 1024 px and above it below that.
   It is offered on every row view (Daftar, Papan, Kalender, Gantt, Galeri, Kelompok, Laporan, Pivot), not in a

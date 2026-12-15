@@ -183,7 +183,7 @@ views:
 ```
 
 - **Galeri** shows records as cards with a photo: `image` is an `image` field (an attachment of the record) or a `url`
-  field (an `http(s)` address or a path on this host); `title` defaults to the model's title; `sub` is a second line,
+  field (an `http(s)` address of the photo); `title` defaults to the model's title; `sub` is a second line,
   shown as the list shows that field. Cards are links to the record, photos load only when scrolled near, and pages
   of 48 cards append as the end of the grid comes near.
 - There is no gallery without `views.gallery`. It can be saved as a view (`view_type: gallery`). The validators check

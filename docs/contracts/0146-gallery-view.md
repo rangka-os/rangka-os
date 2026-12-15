@@ -27,7 +27,7 @@ views:
 
 | Key | Meaning |
 |---|---|
-| `image` | Required. An `image` field (the attachment the card shows) or a `url` field (an `http(s)` address or a path on this host, as the counter catalogue takes it). |
+| `image` | Required. An `image` field (the attachment the card shows) or a `url` field (an `http(s)` address of the photo; the kernel keeps url fields absolute). |
 | `title` | Optional. The field on the card's first line. Default: the model's title (`title_field`, else the name). |
 | `sub` | Optional. A field on the second line, shown as the list shows that field (a select's label, a link's title, rupiah, a date). |
 
@@ -68,7 +68,7 @@ is not offered; a hidden `title` falls back to the model's title, a hidden `sub`
   the title and the sub line. The photo is square (`object-fit: cover`) with an empty `alt`: the link already says
   the title, and a repeated name is noise to a screen reader (decision 4).
 - **Lazy images.** Each photo is an `<img loading="lazy" decoding="async">` with its width and height set (no layout
-  shift); a card without a photo, with an address that is not `http(s)` or a path on this host, or whose photo fails
+  shift); a card without a photo, with an address that is not `http(s)`, or whose photo fails
   to load shows the title's initials on a tinted square. Cards carry `content-visibility: auto` with an intrinsic size,
   so the browser skips layout and paint of the cards far off screen.
 - Ubah mode and a change-set preview show the gallery read only like the list (nothing on a card writes).
@@ -82,7 +82,8 @@ sort and sharing; the card fields come from the model. Applying a saved gallery 
 ## Decisions made while implementing
 
 1. **`image` takes an `image` or a `url` field.** The counter catalogue already accepts both; a catalogue imported from
-   a shop often has photo addresses, not uploads. Any other address scheme (`data:`, `javascript:`) shows the initials.
+   a shop often has photo addresses, not uploads. Only `http(s)` addresses are shown (the kernel stores a url field as
+   an absolute address); anything else (`data:`, `javascript:`) shows the initials.
 2. **No implicit gallery.** Unlike the calendar (0118 §1), a model with an image field does not get a Galeri tab by
    itself: P2 changes must leave sites that do not ask for them as they are.
 3. **Pages of 48 appended as you scroll**, not every match at once and not windowed rendering: 48 fills two to six

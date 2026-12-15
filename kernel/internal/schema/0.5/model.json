@@ -575,7 +575,7 @@
           "required": [
             "image"
           ],
-          "description": "The gallery view (contract 0146): cards with a photo. image is an image field (an attachment of the record) or a url field (an http(s) address or a path on this host), title the field on the card's first line (default the model's title), sub a field on its second line. A model shows a gallery only when it declares views.gallery.",
+          "description": "The gallery view (contract 0146): cards with a photo. image is an image field (an attachment of the record) or a url field (an http(s) address of the photo), title the field on the card's first line (default the model's title), sub a field on its second line. A model shows a gallery only when it declares views.gallery.",
           "properties": {
             "image": {
               "$ref": "#/$defs/name"

@@ -313,6 +313,8 @@ type op struct {
 	// unit of work logged, written after it ends (flushScriptRuns)
 	script     string
 	scriptRuns []store.ScriptRun
+	// followTold holds <model>/<name> of each record whose followers this unit of work told of a write (contract 0151 §2)
+	followTold map[string]bool
 }
 
 // counterRef is one v0 counter (rk_naming) and the model whose names it numbers.
@@ -523,6 +525,9 @@ func (o *op) eventWas(m *meta.Model, rec store.Record, opName, was string) error
 	}
 	ev.Fields = o.e.eventFieldsIn(o.registry(), m, rec)
 	if err := store.Notify(o.ctx, o.tx, ev); err != nil {
+		return err
+	}
+	if err := o.followChanged(m, rec, opName); err != nil { // the record's followers (contract 0151 §2)
 		return err
 	}
 	summary := fmt.Sprintf("%s %s %s", m.Name, rec["name"], opName)

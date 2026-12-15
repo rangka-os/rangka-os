@@ -225,7 +225,8 @@ func checkStepRegistry(reg *meta.Registry, unit string, s meta.DataStep) error {
 // (links already sent).
 var modelKeyed = []string{"rk_approvals", "rk_attachments", "rk_portal_links", "rk_record_versions", "rk_deleted_records",
 	"rk_comments", "rk_assignments", "rk_bulk_edits", "rk_views", "rk_view_defaults", "rk_delivery_schedules",
-	"rk_repeats", "rk_repeat_runs", "rk_reminders"}
+	"rk_repeats", "rk_repeat_runs", "rk_reminders",
+	"rk_assign_turns", "rk_follows", "rk_record_tags", "rk_shares"} // contracts 0150, 0151
 
 // modelRenamed are modelKeyed plus the tables a rename_model moves but a purge keeps: the register of personal data
 // requests (contract 0128 §2) is kept for good, whatever happens to the model.

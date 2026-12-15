@@ -35,6 +35,17 @@ var english = map[string]string{
 	"perangkat kasir tidak terhubung": "till device offline",
 	"lainnya":                         "other",
 
+	// follows and shares (contract 0151)
+	"{by} mengubah {name}":                    "{by} changed {name}",
+	"{by} mengajukan {name}":                  "{by} submitted {name}",
+	"{by} membatalkan {name}":                 "{by} cancelled {name}",
+	"{by} mengubah status {name}":             "{by} changed the status of {name}",
+	"Buka {name} untuk melihat perubahannya.": "Open {name} to see what changed.",
+	"{author} berkomentar di {name}":          "{author} commented on {name}",
+	"{by} membagikan {name} denganmu":         "{by} shared {name} with you",
+	"Kamu bisa melihat {name}.":               "You can view {name}.",
+	"Kamu bisa melihat dan mengubah {name}.":  "You can view and change {name}.",
+
 	// comments and assignments (contracts 0103, 0113)
 	"{author} menyebutmu di {name}":                     "{author} mentioned you on {name}",
 	"Asisten (atas nama {author}) menyebutmu di {name}": "The assistant (for {author}) mentioned you on {name}",

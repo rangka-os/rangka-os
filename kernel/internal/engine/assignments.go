@@ -232,6 +232,9 @@ func (o *op) assignmentOut(r *store.Assignment, names assignNames, self int64, t
 	out := Assignment{ID: r.ID, Model: r.Model, Record: r.Record, Title: title, Assignee: AssignmentPerson{ID: r.Assignee, Name: names.user(r.Assignee)},
 		AssignedBy: AssignmentActor{ID: r.AssignedBy, Name: names.email(r.AssignedBy), Kind: r.ByKind}, Note: r.Note, State: r.State,
 		CreatedAt: r.CreatedAt.UTC().Format(time.RFC3339)}
+	if r.ByKind == "rule" { // contract 0150 §6: the rule that made it
+		out.AssignedBy.Name = o.ruleAssignerName(r.Model, r.AssignedBy)
+	}
 	if r.DueOn != "" {
 		d := r.DueOn
 		out.DueOn = &d
@@ -366,7 +369,11 @@ func assignNoticeTextIn(lang, due, note, lead string, noLinks bool) string {
 // assignedNotice tells the assignee of a new assignment (§5); an assistant's is inbox only, without links.
 func (o *op) assignedNotice(m *meta.Model, name string, r *store.Assignment, to assignMember) error {
 	by := o.commentAuthorName(r.AssignedBy)
-	title, opt := by+" menugaskanmu di "+name, noticeOpts{record: &noticeRecord{model: m.Name, name: name}}
+	opt := noticeOpts{record: &noticeRecord{model: m.Name, name: name}}
+	if r.ByKind == "rule" { // an assignment rule's (contract 0150 §4): "Aturan <label>", on the auto budget
+		by, opt.budget = o.ruleAssignerName(m.Name, r.AssignedBy), store.NoticeBudgetAuto
+	}
+	title := by + " menugaskanmu di " + name
 	text := assignNoticeText(r.DueOn, r.Note, "Tenggat", r.ByKind == "assistant")
 	if r.ByKind == "assistant" {
 		title, opt.noMail = "Asisten (atas nama "+by+") menugaskanmu di "+name, true
@@ -759,8 +766,7 @@ func (o *op) readable(m *meta.Model, name string) (store.Record, bool) {
 		return nil, false
 	}
 	rec = o.e.Output(m, copyRecord(rec))
-	if o.e.authorizeIn(o.registry(), o.ctx, o.tx, o.links, o.actor, m.Name, "read", rec) != nil ||
-		o.e.guardIn(o.registry(), o.ctx, o.actor, m.Name, rec, "read") != nil {
+	if o.e.readGrantOrShare(o.registry(), o.ctx, o.tx, o.links, o.actor, m, rec) != nil { // a share too (contract 0151 §4.2)
 		return nil, false
 	}
 	return rec, true

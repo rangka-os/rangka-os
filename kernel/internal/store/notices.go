@@ -152,14 +152,22 @@ func PruneNotices(ctx context.Context, q pg.Querier, now time.Time) error {
 const (
 	NoticeBudgetSystem  = "system"
 	NoticeBudgetMention = "mention"
+	// NoticeBudgetAuto is the budget of what the kernel tells on behalf of everyone's writes: follow notices and rule
+	// assignments (contracts 0150 §4, 0151 §2).
+	NoticeBudgetAuto = "auto"
 	// NoticeMentionRatePerMinute is the cap of the mention budget per organisation and minute.
 	NoticeMentionRatePerMinute = 30
+	// NoticeAutoRatePerMinute is the cap of the auto budget per organisation and minute.
+	NoticeAutoRatePerMinute = 60
 )
 
 // NoticeBudgetCap is the per-minute cap of a budget.
 func NoticeBudgetCap(budget string) int {
 	if budget == NoticeBudgetMention {
 		return NoticeMentionRatePerMinute
+	}
+	if budget == NoticeBudgetAuto {
+		return NoticeAutoRatePerMinute
 	}
 	return NoticeRatePerMinute
 }

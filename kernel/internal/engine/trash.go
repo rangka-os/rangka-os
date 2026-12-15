@@ -29,6 +29,7 @@ var deleteSteps = []func(o *op, m *meta.Model, cur store.Record) error{
 	(*op).deleteComments,
 	(*op).deleteAssignments,
 	(*op).deleteRecordSchedules, // contracts 0144 §7, 0145 §7
+	(*op).deleteFollowShare,     // contract 0151 §1
 	(*op).stampDeletedRID,
 }
 

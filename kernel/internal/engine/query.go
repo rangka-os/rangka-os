@@ -49,6 +49,8 @@ type ListOpts struct {
 	Children bool
 	// AssignedTo "me" keeps only the records with an open assignment of the caller (contract 0113 §7); "" = all
 	AssignedTo string
+	// Tag keeps only the records carrying every tag of it, separated by commas (contract 0151 §3); "" = all
+	Tag string
 	// DescendantsOf and AncestorsOf keep the records strictly below, or above, one record of a tree model (contract
 	// 0112 §4); at most one is set.
 	DescendantsOf, AncestorsOf string
@@ -160,6 +162,10 @@ func (e *Engine) matchingIn(ctx context.Context, q pg.Querier, a Actor, m *meta.
 	default:
 		return nil, badRequest("assigned_to: only me")
 	}
+	tagged, err := e.taggedWith(ctx, a, m, opts.Tag) // tag= (contract 0151 §3)
+	if err != nil {
+		return nil, err
+	}
 	only, err := e.treeOnly(ctx, a, m, opts)
 	if err != nil {
 		return nil, err
@@ -187,6 +193,9 @@ func (e *Engine) matchingIn(ctx context.Context, q pg.Querier, a Actor, m *meta.
 			}
 		}
 		if mine != nil && !mine[str(r["name"])] {
+			continue
+		}
+		if tagged != nil && !tagged[str(r["name"])] {
 			continue
 		}
 		if !rs.Visible(m, r) || (only != nil && !only[str(r["name"])]) {

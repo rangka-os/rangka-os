@@ -465,6 +465,11 @@ func TestDataStepRenameModelKernelRows(t *testing.T) {
 	mustExec(t, ctx, db, "insert into rk_repeats (id, org_id, model, record, owner, frequency, start_on) values ('rpt1', 'o1', 'activity', 'A-1', 7, 'monthly', '2027-01-31')") // contract 0144
 	mustExec(t, ctx, db, "insert into rk_repeat_runs (org_id, repeat, seq, model, run_on, state) values ('o1', 'rpt1', 1, 'activity', '2027-02-28', 'made')")
 	mustExec(t, ctx, db, "insert into rk_reminders (id, org_id, model, record, member, remind_at, timezone) values ('rem1', 'o1', 'activity', 'A-1', 7, now(), 'Asia/Jakarta')") // contract 0145
+	// assignment rule turns (0150), follows, tags and shares (0151)
+	mustExec(t, ctx, db, "insert into rk_assign_turns (org_id, model, rule, last_user) values ('o1', 'activity', 'r', 7)")
+	mustExec(t, ctx, db, "insert into rk_follows (org_id, model, record, user_id) values ('o1', 'activity', 'A-1', 7)")
+	mustExec(t, ctx, db, "insert into rk_record_tags (org_id, model, record, tag, created_by) values ('o1', 'activity', 'A-1', 'vip', 'u')")
+	mustExec(t, ctx, db, "insert into rk_shares (id, org_id, model, record, user_id, access, shared_by) values ('shr1', 'o1', 'activity', 'A-1', 7, 'read', 'u')")
 	if _, err := MigrateWith(ctx, db, pkgRegistry(t, pipelineV2, false, pipelineSteps[1:2], nil), MigrateOpts{}); err != nil {
 		t.Fatal(err)
 	}

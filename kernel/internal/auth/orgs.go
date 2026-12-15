@@ -114,6 +114,10 @@ func RemoveMember(ctx context.Context, q pg.Querier, org string, userID int64) e
 	if err := store.DeleteMemberReminders(ctx, q, org, userID); err != nil {
 		return err
 	}
+	// they stop following records there and lose what was shared with them (contract 0151 §2, §4.1)
+	if err := store.MemberLeftFollowShare(ctx, q, org, userID, time.Now()); err != nil {
+		return err
+	}
 	// and so does their inbox there (contract 0066 §4.1)
 	if err := store.DeleteMemberNotices(ctx, q, org, userID); err != nil {
 		return err

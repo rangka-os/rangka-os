@@ -1382,6 +1382,10 @@ func (o *op) recordFlows(m *meta.Model, before, rec store.Record, event string) 
 // recordFlowsWith is recordFlows with extra keys on the event (transitioned: from, to and transition, contract 0107
 // §5).
 func (o *op) recordFlowsWith(m *meta.Model, before, rec store.Record, event string, extra map[string]any) (ran bool, err error) {
+	// assignment rules run on every write, a flow's included, before the flows it starts (contract 0150 §2)
+	if err := o.assignRules(m, before, rec, event); err != nil {
+		return false, err
+	}
 	if o.inFlow {
 		return false, nil
 	}

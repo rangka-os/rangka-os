@@ -173,6 +173,9 @@ func (o *op) moveReferences(m *meta.Model, from, to, rid string, merge bool) err
 		if err := o.renameRecordSchedules(m, from, to, true); err != nil { // contracts 0144 §7, 0145 §7
 			return err
 		}
+		if err := store.MergeRecordFollowShare(ctx, tx, org, m.Name, from, to, now); err != nil { // contract 0151 §1
+			return err
+		}
 	} else {
 		if err := store.RenameRecordAttachments(ctx, tx, org, m.Name, from, to, rid); err != nil {
 			return err
@@ -187,6 +190,9 @@ func (o *op) moveReferences(m *meta.Model, from, to, rid string, merge bool) err
 			return err
 		}
 		if err := o.renameRecordSchedules(m, from, to, false); err != nil { // contracts 0144 §7, 0145 §7
+			return err
+		}
+		if err := store.RenameRecordFollowShare(ctx, tx, org, m.Name, from, to); err != nil { // contract 0151 §1
 			return err
 		}
 	}

@@ -893,6 +893,72 @@ alter table rk_assignments enable row level security;
 alter table rk_assignments force row level security;
 drop policy if exists rk_org on rk_assignments;
 create policy rk_org on rk_assignments using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- assignment rules (contract 0150 §3): the turn of each rule, taken for update by the write that picks, so two
+-- records created at once pick one after the other. last_user is the rk_users id picked last (not called user_id:
+-- an org archive keeps the turn whoever it names). RLS like the model tables.
+create table if not exists rk_assign_turns (
+  org_id     text not null,
+  model      text not null,
+  rule       text not null,
+  last_user  bigint,
+  picks      bigint not null default 0,
+  updated_at timestamptz not null default now(),
+  primary key (org_id, model, rule)
+);
+alter table rk_assign_turns enable row level security;
+alter table rk_assign_turns force row level security;
+drop policy if exists rk_org on rk_assign_turns;
+create policy rk_org on rk_assign_turns using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- follow, tags and shares (contract 0151 §1): per-record side tables keyed by the record's current name like
+-- rk_comments (a submit or rename moves them, a merge joins them, a record delete removes them). user_id is the member,
+-- so an org archive keeps current members' rows only. A revoked share stays as the record of who had access. RLS like
+-- the model tables.
+create table if not exists rk_follows (
+  org_id     text not null,
+  model      text not null,
+  record     text not null,
+  user_id    bigint not null,
+  created_at timestamptz not null default now(),
+  primary key (org_id, model, record, user_id)
+);
+create index if not exists rk_follows_user_idx on rk_follows (org_id, user_id);
+alter table rk_follows enable row level security;
+alter table rk_follows force row level security;
+drop policy if exists rk_org on rk_follows;
+create policy rk_org on rk_follows using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+create table if not exists rk_record_tags (
+  org_id     text not null,
+  model      text not null,
+  record     text not null,
+  tag        text not null,
+  created_by text not null,
+  created_at timestamptz not null default now(),
+  primary key (org_id, model, record, tag)
+);
+create index if not exists rk_record_tags_tag_idx on rk_record_tags (org_id, model, tag);
+alter table rk_record_tags enable row level security;
+alter table rk_record_tags force row level security;
+drop policy if exists rk_org on rk_record_tags;
+create policy rk_org on rk_record_tags using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+create table if not exists rk_shares (
+  id         text primary key,              -- shr_<random>
+  org_id     text not null,
+  model      text not null,
+  record     text not null,
+  user_id    bigint not null,
+  access     text not null,                 -- read | write
+  shared_by  text not null,
+  created_at timestamptz not null default now(),
+  revoked_at timestamptz,
+  revoked_by text not null default '',
+  seq        bigserial
+);
+create unique index if not exists rk_shares_live_uq on rk_shares (org_id, model, record, user_id) where revoked_at is null;
+create index if not exists rk_shares_user_idx on rk_shares (org_id, user_id, seq desc) where revoked_at is null;
+alter table rk_shares enable row level security;
+alter table rk_shares force row level security;
+drop policy if exists rk_org on rk_shares;
+create policy rk_org on rk_shares using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
 -- bulk field edits (contract 0119): one field set to one value on up to 1,000 records by a bulk_edit job, in slices
 -- that resume at names[done]. value is the value as sent; errors one entry per refused record. Only the person who
 -- started one reads it (created_by). RLS like the model tables; the notice chores prune rows ended 90 days ago.

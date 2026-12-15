@@ -245,7 +245,7 @@ func (e *Engine) Timeline(ctx context.Context, a Actor, model, name string, opt 
 	}
 	var page *TimelinePage
 	err = e.run(ctx, a, func(o *op) error {
-		m, _, err := o.commentRecord(model, name, false) // the read check of GET, child models 404
+		m, _, err := o.readableRecord(model, name, false, false) // the read check of GET (never a share, contract 0151 §4.2), child models 404
 		if err != nil {
 			return err
 		}

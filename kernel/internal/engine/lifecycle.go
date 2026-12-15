@@ -693,6 +693,17 @@ func (e *Engine) Get(ctx context.Context, a Actor, model, name string) (store.Re
 // a grant's if: may read a field hidden from the caller (a member's payslip grant reads payroll_run, contract 0074),
 // so deciding on the redacted copy would refuse what the grant allows.
 func (e *Engine) GetFor(ctx context.Context, a Actor, model, name, action string) (store.Record, error) {
+	return e.getFor(ctx, a, model, name, action, false)
+}
+
+// GetShared is Get for the record read itself (GET /r/{model}/{name}, MCP rangka_get_record): when the role's grant or
+// row scope refuses, a live share of exactly this record to the caller lets it through (contract 0151 §4.2). Every
+// other read of a record (its history, timeline, attachments, prints, links) keeps using Get.
+func (e *Engine) GetShared(ctx context.Context, a Actor, model, name string) (store.Record, error) {
+	return e.getFor(ctx, a, model, name, "read", true)
+}
+
+func (e *Engine) getFor(ctx context.Context, a Actor, model, name, action string, share bool) (store.Record, error) {
 	m, err := e.model(model)
 	if err != nil {
 		return nil, err
@@ -706,11 +717,18 @@ func (e *Engine) GetFor(ctx context.Context, a Actor, model, name, action string
 	}
 	e.refreshClock(ctx, a, m, rec, true, nil)
 	rec = e.Output(m, rec)
-	if err := e.authorize(ctx, e.DB, nil, a, m.Name, "read", rec); err != nil {
-		return nil, err
-	}
-	if err := e.Guard(ctx, a, m.Name, rec, "read"); err != nil {
-		return nil, err
+	if share {
+		// the role's grant and row scope, else a live share of exactly this record (contract 0151 §4.2)
+		if err := e.readGrantOrShare(e.Reg(), ctx, e.DB, nil, a, m, rec); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := e.authorize(ctx, e.DB, nil, a, m.Name, "read", rec); err != nil {
+			return nil, err
+		}
+		if err := e.Guard(ctx, a, m.Name, rec, "read"); err != nil {
+			return nil, err
+		}
 	}
 	if action != "read" {
 		if err := e.Authorize(ctx, a, m.Name, action, rec); err != nil {
@@ -812,14 +830,26 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 	if guard { // contract 0027: a client save keeps the stored values of fields hidden from it, rows included
 		patch = o.e.keepHiddenIn(o.registry(), o.actor, m, patch, cur)
 	}
+	// a public update the role's grant or row scope refuses may still go through a live write share of exactly this
+	// record (contract 0151 §4.2); the checks after the patch then hold by the same share
+	viaShare := false
+	shared := func(err error) bool {
+		return authorize && guard && isPermissionErr(err) && o.e.shareAllows(o.ctx, o.tx, o.actor, m, name, "write")
+	}
 	if authorize {
 		if err := o.authorize(m, "write", o.e.Output(m, copyRecord(cur))); err != nil {
-			return nil, err
+			if !shared(err) {
+				return nil, err
+			}
+			viaShare = true
 		}
 	}
-	if guard {
+	if guard && !viaShare {
 		if err := o.e.guardIn(o.registry(), o.ctx, o.actor, m.Name, cur, "update"); err != nil {
-			return nil, err
+			if !shared(err) {
+				return nil, err
+			}
+			viaShare = true
 		}
 	}
 	// an import updates the record it previewed (contract 0132 §5), told after the grant and the row scope
@@ -868,7 +898,7 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 			return nil, err
 		}
 	}
-	if authorize { // write must also hold after the patch (no handing a record to someone else)
+	if authorize && !viaShare { // write must also hold after the patch (no handing a record to someone else)
 		if err := o.authorize(m, "write", o.e.Output(m, copyRecord(rec))); err != nil {
 			return nil, err
 		}
@@ -903,7 +933,7 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 	if err := o.validateScripts(m, rec, cur); err != nil { // contract 0108: after the declared checks passed
 		return nil, err
 	}
-	if guard {
+	if guard && !viaShare {
 		if err := o.e.guardIn(o.registry(), o.ctx, o.actor, m.Name, rec, "update"); err != nil {
 			return nil, err
 		}
@@ -1250,6 +1280,9 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 			return nil, err
 		}
 		if err := o.renameRecordSchedules(m, name, newName, false); err != nil { // contracts 0144 §7, 0145 §7
+			return nil, err
+		}
+		if err := store.RenameRecordFollowShare(o.ctx, o.tx, a.Org, m.Name, name, newName); err != nil { // contract 0151 §1
 			return nil, err
 		}
 		held, err := o.heldReferrers(m.Name, name, newName)

@@ -231,6 +231,13 @@ func (o *op) commentMembers() ([]commentMember, error) {
 // the row first, so a delete or a submit's rename waits for the unit of work. A child model has no comments (404). rec
 // is the stored record with its status, before redaction: the check every reader goes through.
 func (o *op) commentRecord(model, name string, lock bool) (*meta.Model, store.Record, error) {
+	return o.readableRecord(model, name, lock, true)
+}
+
+// readableRecord is commentRecord; share says whether a live share of exactly this record lets a caller through whom the
+// role's grant or row scope refuses (contract 0151 §4.2: comments, assignments, follows, tags and shares do; the
+// timeline does not).
+func (o *op) readableRecord(model, name string, lock, share bool) (*meta.Model, store.Record, error) {
 	m := o.registry().Model(model)
 	if m == nil || m.IsChild {
 		return nil, nil, notFound("model " + model)
@@ -253,6 +260,13 @@ func (o *op) commentRecord(model, name string, lock bool) (*meta.Model, store.Re
 		_ = o.e.newScope(o.ctx, o.tx, o.actor, m, rec, o.links).refreshClock(clock, true, false)
 	}
 	rec = o.e.Output(m, copyRecord(rec))
+	if share {
+		// the role's grant and row scope, else a live share of exactly this record (contract 0151 §4.2)
+		if err := o.e.readGrantOrShare(o.registry(), o.ctx, o.tx, o.links, o.actor, m, rec); err != nil {
+			return nil, nil, err
+		}
+		return m, rec, nil
+	}
 	if err := o.e.authorizeIn(o.registry(), o.ctx, o.tx, o.links, o.actor, m.Name, "read", rec); err != nil {
 		return nil, nil, err
 	}
@@ -265,8 +279,11 @@ func (o *op) commentRecord(model, name string, lock bool) (*meta.Model, store.Re
 // memberCanRead reports whether a member may read rec, the check of §2 for them.
 func (o *op) memberCanRead(m *meta.Model, rec store.Record, mb commentMember) bool {
 	a := mb.actor(o.actor.Org)
-	return o.e.authorizeIn(o.registry(), o.ctx, o.tx, nil, a, m.Name, "read", rec) == nil &&
-		o.e.guardIn(o.registry(), o.ctx, a, m.Name, rec, "read") == nil
+	if o.e.authorizeIn(o.registry(), o.ctx, o.tx, nil, a, m.Name, "read", rec) == nil &&
+		o.e.guardIn(o.registry(), o.ctx, a, m.Name, rec, "read") == nil {
+		return true
+	}
+	return o.userShareAllows(m, str(rec["name"]), mb.user, "read") // contract 0151 §4.2
 }
 
 // commentBody resolves the mentions of a prechecked body (§5) and returns it as stored, with every mention's label set
@@ -563,6 +580,9 @@ func (e *Engine) AddComment(ctx context.Context, a Actor, model, name, body stri
 			return err
 		}
 		if err := o.commentNotices(m, name, c, notify); err != nil {
+			return err
+		}
+		if err := o.followCommented(m, name, c, mentioned); err != nil { // the record's followers (contract 0151 §2)
 			return err
 		}
 		if err := o.timelineEvent(m, rec); err != nil { // contract 0105 §5

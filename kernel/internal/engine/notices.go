@@ -92,6 +92,8 @@ type noticeOpts struct {
 	noMail bool
 	// push is set for a channel: push step with push enabled: each recipient also gets a notice_push job
 	push *pushTally
+	// budget overrides the kind's per-minute budget (store.NoticeBudgetAuto for follow notices and rule assignments)
+	budget string
 }
 
 // pushTally collects the notice_push jobs a channel: push step queued (contract 0098 §3).
@@ -248,7 +250,7 @@ func (o *op) noticeMembers() ([]noticeMember, error) {
 
 // noticeBudget is the per-minute budget a kind counts against (0066 §3, 0103 §5).
 func noticeBudget(kind string) string {
-	if kind == CommentNoticeKind || kind == AssignedNoticeKind { // person-to-person notices (contract 0113 §5)
+	if kind == CommentNoticeKind || kind == AssignedNoticeKind || kind == ShareGrantedKind { // person-to-person notices (contract 0113 §5, 0151 §4.1)
 		return store.NoticeBudgetMention
 	}
 	return store.NoticeBudgetSystem
@@ -330,7 +332,11 @@ func (o *op) emit(ev NoticeEvent, opt noticeOpts) (sent int, err error) {
 	if o.noticeDrops == nil {
 		o.noticeDrops = store.NoticeDrops{}
 	}
-	ok, err := store.TakeNoticeSlot(o.ctx, o.tx, ev.Org, ev.Kind, noticeBudget(ev.Kind), e.Now(), o.noticeDrops)
+	budget := noticeBudget(ev.Kind)
+	if opt.budget != "" { // the auto budget of follow notices and rule assignments (contracts 0150 §4, 0151 §2)
+		budget = opt.budget
+	}
+	ok, err := store.TakeNoticeSlot(o.ctx, o.tx, ev.Org, ev.Kind, budget, e.Now(), o.noticeDrops)
 	if err != nil {
 		return 0, err
 	}
@@ -368,8 +374,9 @@ func (o *op) emit(ev NoticeEvent, opt noticeOpts) (sent int, err error) {
 		}
 		if recModel != nil {
 			ma := m.actor(ev.Org)
-			if e.authorizeIn(o.registry(), o.ctx, o.tx, nil, ma, recModel.Name, "read", rec) != nil ||
-				e.guardIn(o.registry(), o.ctx, ma, recModel.Name, rec, "read") != nil {
+			if (e.authorizeIn(o.registry(), o.ctx, o.tx, nil, ma, recModel.Name, "read", rec) != nil ||
+				e.guardIn(o.registry(), o.ctx, ma, recModel.Name, rec, "read") != nil) &&
+				!o.userShareAllows(recModel, str(rec["name"]), m.user, "read") { // a share of the record (contract 0151 §4.2)
 				continue
 			}
 		}
@@ -856,6 +863,9 @@ func (e *Engine) NoticeKinds() []NoticeKind {
 		CommentNoticeKind:                    {Kind: CommentNoticeKind, Label: "Disebut di komentar", Severity: "info", Mail: true},
 		AssignedNoticeKind:                   {Kind: AssignedNoticeKind, Label: "Tugas baru untukmu", Severity: "info", Mail: true},
 		OverdueNoticeKind:                    {Kind: OverdueNoticeKind, Label: "Tugas lewat tenggat", Severity: "warn", Mail: true},
+		FollowChangedKind:                    {Kind: FollowChangedKind, Label: "Data yang kamu ikuti berubah", Severity: "info"},
+		FollowCommentedKind:                  {Kind: FollowCommentedKind, Label: "Komentar di data yang kamu ikuti", Severity: "info"},
+		ShareGrantedKind:                     {Kind: ShareGrantedKind, Label: "Data dibagikan denganmu", Severity: "info", Mail: true},
 		BulkEditNoticeKind:                   {Kind: BulkEditNoticeKind, Label: "Ubah massal selesai", Severity: "info"},
 		ConnectorNeedsAuthKind:               {Kind: ConnectorNeedsAuthKind, Label: "Penghubung perlu disambung ulang", Severity: "warn", Mail: true},
 		"kernel.webhook.disabled":            {Kind: "kernel.webhook.disabled", Label: "Webhook keluar dimatikan", Severity: "high", Mail: true},

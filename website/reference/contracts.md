@@ -100,6 +100,8 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0149](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0149-scaffolding-and-dev-watch.md) | Scaffolding and a dev loop: `rangka new` (module, model, flow, report) writes commented files that validate; `rangka serve --watch` reloads metadata on change in dev, keeping the last good one on errors | implemented |
 | [0142](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0142-dynamic-link-model-field.md) | Dynamic links with a select model field: the select lists real models, and each row links, peeks, titles and searches in the model it picks | implemented |
 | [0143](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0143-field-masking.md) | Field masking: `mask_for: [roles]` and `mask: {first, last}` send those roles `****1234`, never the value, in REST, MCP, exports, prints, history and webhooks | implemented |
+| [0144](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0144-auto-repeat-on-a-record.md) | Auto-repeat on a record: "Ulangi" copies a submittable record on a calendar cycle, anchored to its day, driven by the scheduler | implemented |
+| [0145](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0145-personal-reminders-on-records.md) | Personal reminders on records: "Ingatkan saya" at a time in the member's zone, a notice and optional WhatsApp, exactly once | implemented |
 
 The base contract (v0) follows.
 

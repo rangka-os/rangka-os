@@ -410,7 +410,7 @@
     if (f === "status" && mm.is_submittable) return h(R.StatusChip, { status: rec.status || eng.status(m, rec) });
     var fd = eng.field(m, f);
     if (!fd) return v == null ? "" : String(v);
-    if (RA.dynLink) fd = RA.dynLink(ctx.meta.models, mm, fd, rec); // contract 0142: a link into the model the row picks
+    if (RA.dynLink) fd = RA.dynLink((ctx.meta && ctx.meta.models) || {}, mm, fd, rec); // contract 0142: a link into the model the row picks
     if (fd.type === "password") return "••••••";
     if (RA.maskedValue && RA.maskedValue(fd, v)) return RA.maskedText(v); // contract 0143
     if (v == null || v === "") return fd.type === "check" ? h("span", { style: { color: "var(--faint)" } }, "—") : "";
@@ -1076,10 +1076,11 @@
       board && bfields.length > 1 ? h(ToolMenu, { key: "b", icon: "group", label: "Papan: " + colLabel(eng, m, spec.group_by), items: boardItems }) : null,
       view === "gantt" ? h(ToolMenu, { key: "l", icon: "group", label: T("Kelompok: {field}", { field: lane ? colLabel(eng, m, lane) : T("tidak ada") }), items: laneItems }) : null,
       board || view === "tree" || view === "calendar" || view === "gantt" || view === "pivot" ? null : h(ToolMenu, { key: "s", icon: "sort", label: T("Urutkan"), title: sort ? "Diurutkan menurut " + colLabel(eng, m, sort.key) : undefined, items: sortItems }),
-      board || view === "tree" || view === "calendar" || view === "gantt" || view === "pivot" || gallery ? null : h(ToolMenu, { key: "c", icon: "table", label: T("Kolom"), items: columnItems }),
-      // "Unduh" (contract 0024 §7, PDF with the letterhead: contract 0148): the rows on screen, every page of them
-      canExport && (view === "list" || view === "report") ? h("span", { key: "dl", className: "ap-list-dl" }, h(RA.DownloadMenu, { toast: ctx.toast,
-        fetch: function (format, sep) { return ctx.api.exportList(m, listFile, format, sep); }, page: ctx.api.listPageUrl(m, listFile) })) : null);
+      board || view === "tree" || view === "calendar" || view === "gantt" || view === "pivot" || gallery ? null : h(ToolMenu, { key: "c", icon: "table", label: T("Kolom"), items: columnItems }));
+    // "Unduh" (contract 0024 §7, PDF with the letterhead: contract 0148): the rows on screen, every page of them. In the
+    // header beside "Saring" and search, so the view toolbar keeps one row on a laptop
+    var dlBtn = canExport && (view === "list" || view === "report") ? h("span", { key: "dl", className: "ap-list-dl" }, h(RA.DownloadMenu, { toast: ctx.toast,
+      fetch: function (format, sep) { return ctx.api.exportList(m, listFile, format, sep); }, page: ctx.api.listPageUrl(m, listFile) })) : null;
     // the pivot sits under the Laporan tab as its second form (contract 0120 §10), so the bar keeps one row
     var viewTabs = h(R.ViewSwitcher, { value: view === "pivot" ? "report" : view, label: T("Tampilan"),
       options: viewIds.filter(function (v) { return v !== "pivot"; }).map(function (v) { return { id: v, label: VIEW_LABEL[v], icon: VIEW_ICON[v] }; }),
@@ -1108,7 +1109,7 @@
       className: "ap-list-inline", "aria-pressed": inlineOn ? "true" : "false",
       onClick: function () { setInlineOpen(null); setPrefs({ inline: !inlineOn }); } }, T("Ubah langsung")) : null;
     var header = h(R.PageHeader, { title: label, tags: !busy && total ? h("span", { className: "ap-headcount" }, total.toLocaleString("id-ID") + " data") : null,
-      extra: [sideBtn, inlineBtn, search, newBtn].filter(Boolean) });
+      extra: [sideBtn, inlineBtn, dlBtn, search, newBtn].filter(Boolean) });
     // in Ubah an empty board still shows its columns, so stages can be added and ordered before the first record;
     // a failed aggregate is not an empty list: the group view shows its error and "Coba lagi"
     // the calendar shows its empty period (the range is a filter of its own), never "Belum ada"

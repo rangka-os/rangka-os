@@ -619,7 +619,7 @@
       var v = r[c.name], lbl = L(c.label) + " baris " + (i + 1), num = numeric(c);
       var dsel = dynSelect(cm, c);
       if (dsel) { // contract 0142: a link into the model the row picks; none picked yet, the cell waits
-        c = dynLink(ctx.meta.models, cm, c, r);
+        c = dynLink((ctx.meta && ctx.meta.models) || {}, cm, c, r);
         if (c.type !== "link" && !ro && !c.read_only) return { el: h("input", { className: "rk-cell", value: v == null ? "" : String(v), disabled: true, "aria-label": lbl,
           placeholder: T("Pilih {field} dulu", { field: String(L(dsel.label) || dsel.name).toLowerCase() }) }) };
       }
@@ -705,8 +705,9 @@
     var ctx = p.ctx, m = p.model, f = p.field, rec = p.rec, v = rec[f.name], label = L(f.label) || f.name, id = fid(m, f.name);
     function set(x) { p.onChange(f.name, x); }
     // contract 0142: a dynamic link with a select model field is a link into the model the record picks
-    var dsel = dynSelect((ctx.meta.models || {})[m], f);
-    if (dsel) f = dynLink(ctx.meta.models, ctx.meta.models[m], f, rec);
+    var metaModels = (ctx.meta && ctx.meta.models) || {}; // a form outside the app shell (sign-in, onboarding) has no meta
+    var dsel = dynSelect(metaModels[m], f);
+    if (dsel) f = dynLink(metaModels, metaModels[m], f, rec);
     if (f.type === "heading") {
       // layout only (contract 0111 §4): a sub-heading across the row, its help under it
       return h("div", { className: "ap-fhead" }, h("h3", { className: "ap-fhead-t" }, label), f.help ? h("p", { className: "ap-fhead-help" }, L(f.help)) : null);

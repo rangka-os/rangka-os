@@ -4038,9 +4038,11 @@ def test_print_permission(page, ctx):
 
 def owner_http(ctx):
     """One signed-in owner session per run (a sign-in costs a password hash, about a second)."""
-    if "owner_http" not in ctx.mock_state:
-        ctx.mock_state["owner_http"] = Http(ctx.base).login(*ctx.owner)
-    return ctx.mock_state["owner_http"]
+    h = ctx.mock_state.get("owner_http")
+    # an earlier scenario may end the owner's sessions (sign out everywhere, a password change): sign in again then
+    if h is None or h.call("GET", "/api/v1/notices")[0] == 401:
+        h = ctx.mock_state["owner_http"] = Http(ctx.base).login(*ctx.owner)
+    return h
 
 
 def draft_invoice(ctx):

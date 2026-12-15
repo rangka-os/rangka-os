@@ -8,7 +8,7 @@
     "migrate": "rangka migrate",
     "seed": "rangka seed",
     "setup": "npm run validate && rangka migrate && rangka seed",
-    "dev": "rangka serve --dev-open",
+    "dev": "rangka serve --dev-open --watch",
     "start": "rangka serve"
   },
   "devDependencies": {

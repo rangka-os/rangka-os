@@ -20,12 +20,14 @@ npm run setup    # validate, create tables, load fixtures, create the owner acco
 npm run dev      # http://localhost:8080/console/  ·  API /api/v1  ·  MCP /mcp
 ```
 
-`npm run dev` uses `--dev-open`: every request acts as the owner, for your own machine only.
+`npm run dev` uses `--dev-open`: every request acts as the owner, for your own machine only. It also uses
+`--watch`: saving a `.rk` file reloads the app; a file with errors is refused and the last good version keeps running.
 `npm start` serves with sign-in (Rangka ID): the owner account is in `.env`.
 
 ## Change things
 
-Edit a file under `site/`, then `npm run validate`. To add a field to a model, write an overlay in
+Edit a file under `site/`, then `npm run validate`. Start a new file with `npx rangka new model x_<name>` (or
+`new flow`, `new report`, `new module`): it writes a commented file that validates. To add a field to a model, write an overlay in
 `site/custom/<model>.rk` (fields start with `x_`) rather than editing `modules/` or `apps/`. See the
 [docs](https://rangka-os.github.io/rangka-os/concepts/organisation).
 

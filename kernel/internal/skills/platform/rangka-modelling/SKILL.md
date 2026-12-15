@@ -248,6 +248,8 @@ One request, one change set (`rangka-changesets`). Create whole files for new mo
 - Give every new company model `permissions` when you create it, copied from a sibling model of the same app: after
   that, changing them is a person's job (`ai_forbidden_path`). Without them every role has full access.
 - A company table has no menu of its own: it shows where the site's layout `nav.side` lists it.
+- In a developer's checkout (not a change set), `rangka new model x_<name>` (or `--module <m>` for a module's model)
+  writes a commented starting file that validates; replace its example fields (contract 0149).
 - A kind with a fixed set of values is a `select` even when the owner names only one: a contract type (PKWT / PKWTT),
   a payment method, a status. Never store it as free text or only as a number field.
 - Give the owner the real reason for the approval: a submittable document (an exam, a booking) is owner only because

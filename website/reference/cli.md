@@ -20,8 +20,12 @@ rangka test     --apps <dir> [--site <dir>] [--modules <dir>] [--connectors <dir
                 [--junit <file>] [--run <text>] [--timeout 10m] [-v] [unit ...]
 rangka serve    --apps <dir> [--site <dir>] --db <url> [--addr :8080] [--org <id>] [--web <dir>] [--templates <dir>]
                 [--modules <dir>] [--connectors <dir>] [--files-dir <dir>]
-                [--deploy-target dev|docker|helm|desktop|cloud|partner] [--dev-open [--today YYYY-MM-DD]]
+                [--deploy-target dev|docker|helm|desktop|cloud|partner] [--dev-open [--today YYYY-MM-DD]] [--watch]
                 [--ai-url <url>] [--ai-callback-url <url>]
+rangka new module <name> [--title <text>] [--category <group>] [--requires a,b@^1.2]
+rangka new model  <name> [--module <m>] [--label <text>] [--submittable]
+rangka new flow   <name> (--on <model>.<event> | --schedule '<cron>' [--model <m>]) [--module <m>] [--label <text>]
+rangka new report <name> --model <m> [--type pivot|query] [--module <m>] [--label <text>]
 rangka user add <email> --org <org> --role <role> [--outlets a,b] [--name <full name>] [--record <USR-…>]
                 [--reset-password] [--create-org] [--allow-linked] [--db <url>]
 rangka user remove <email> --org <org> [--db <url>]
@@ -68,7 +72,8 @@ the ones built into the binary. `rangka help` prints a short usage.
 | `files migrate` | Moves attachments between the uploads directory and the S3 bucket; resumable, checksums verified. See [Object storage (S3)](#object-storage-s3). |
 | `seed` | Creates the organisation (`--org`, `$RANGKA_ORG`, else the site folder name), loads `fixtures/*.rk` (`--fixtures`, `$RANGKA_FIXTURES`, else `fixtures` next to the apps directory), and the owner account (`--email`/`--password`, `$RANGKA_OWNER_EMAIL`/`$RANGKA_OWNER_PASSWORD`; demo default `ceo@saga.co.id` / `rangka-demo`) linked to the user record `--user-record` (default `USR-001`). |
 | `test` | Runs the app tests (`tests/<name>.rk`) of the installed modules and apps and of the site, each file on its own throwaway database, and prints one line per case; exits 1 when a case fails or no test file is found. See [App tests](#app-tests). |
-| `serve` | REST, SSE, queue workers, scheduler, Rangka ID, change sets and MCP on one port; migrates first; serves `rangka-os/web` at `/` (`/app/`, `/console/`; `/` redirects to `/app/`). Refuses metadata with errors. `--dev-open` makes anonymous requests act as the org owner, for local demos only; it answers only on `localhost`, a loopback address or the `auth.issuer` host. A request with a session cookie is not anonymous: a signed-in person stays themselves in their org, a pending sign-in answers 401 `two_factor_required` with its step, an expired session 401 `unauthenticated`; only a cookie naming no session falls back to the owner. `--today YYYY-MM-DD` (with `--dev-open` only, refused otherwise) starts the business clock on that date at 10:00 WIB, ticking with the real one: `today()`, `now()`, `clock()`, date defaults, the scheduler and sessions read it (queued jobs, such as a flow's `wait:` re-check, a connector call a flow waits for or an organisation's run spread over `scheduler.stagger_s`, stay due on the real clock), so a test or demo can work through a month by restarting the kernel day by day (rangka-apps `tests/month_one.py`). `--ai-url` turns on the assistant relay to a rangka-ai sidecar. |
+| `serve` | REST, SSE, queue workers, scheduler, Rangka ID, change sets and MCP on one port; migrates first; serves `rangka-os/web` at `/` (`/app/`, `/console/`; `/` redirects to `/app/`). Refuses metadata with errors. `--dev-open` makes anonymous requests act as the org owner, for local demos only; it answers only on `localhost`, a loopback address or the `auth.issuer` host. A request with a session cookie is not anonymous: a signed-in person stays themselves in their org, a pending sign-in answers 401 `two_factor_required` with its step, an expired session 401 `unauthenticated`; only a cookie naming no session falls back to the owner. `--today YYYY-MM-DD` (with `--dev-open` only, refused otherwise) starts the business clock on that date at 10:00 WIB, ticking with the real one: `today()`, `now()`, `clock()`, date defaults, the scheduler and sessions read it (queued jobs, such as a flow's `wait:` re-check, a connector call a flow waits for or an organisation's run spread over `scheduler.stagger_s`, stay due on the real clock), so a test or demo can work through a month by restarting the kernel day by day (rangka-apps `tests/month_one.py`). `--watch` (deploy target `dev` only) reloads the metadata when a file changes, see [Dev loop](#dev-loop). `--ai-url` turns on the assistant relay to a rangka-ai sidecar. |
+| `new` | Writes the starting `.rk` file of a module, a model, a flow or a report, every key commented, that validates with 0 errors and 0 warnings; never overwrites. See [Scaffolding](#scaffolding). |
 | `user add` | Creates a Rangka ID account and sets its role in an organisation (one role per member), so people can sign in to `/app/`. The email is the first argument (or `--email`). The password comes from `$RANGKA_USER_PASSWORD` (or `--password`, which lands in shell history) and is needed only for a new account or with `--reset-password`; an existing account keeps its password otherwise. `--db` and `--org` default to `$DATABASE_URL` and `$RANGKA_ORG`. An unknown organisation is refused unless `--create-org` is given; `--record` links the member to a core user record; `--outlets a,b` sets the outlets the member works at (`--outlets ""` clears them). An existing account that is linked to upstream sign-in and has no membership in the organisation is refused unless `--allow-linked` is given: whoever holds that upstream identity would enter the organisation as this person. A password shorter than 12 characters is set with a warning on stderr (the app's own rule is `auth.password_min_length`); `--reset-password` also revokes the account's known browsers and removes its push devices in every organisation (audited as `push.unsubscribed` in each); its sessions and API tokens stay. A new role ends the member's sessions and API tokens in the organisation, as the member API does. Missing flags exit 2. |
 | `user remove` | Ends a membership. Exits 1 with `<email> is not a member of <org>` when it is not one. |
 | `user unlock` | Clears the sign-in lock of an account: its account key and every pair key ([contract 0099](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0099-password-policy-and-login-protection.md) §3). `--ip` also clears the lock of that client address (an IPv6 address by its /64). An unknown email is accepted: its counts are cleared like a real account's. No `--org`. Audited `auth.unlocked` with actor `cli`. |
@@ -533,6 +538,63 @@ false and do not count them in `total`, and SSE checks each event's record.
 
 A denied single record answers 403, not 404. See [REST API](/reference/rest-api#permissions). API tokens, MCP and
 Omilo carry the member's roles and are checked exactly like a person. Child models use their parent's permissions.
+
+## Scaffolding
+
+`rangka new` starts a module, a model, a flow or a report from a file that validates, with the optional keys shown as
+comments ([contract 0149](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0149-scaffolding-and-dev-watch.md)).
+It reads the project like `rangka validate` (`--apps`, `--site`, `--modules`, or `RANGKA_*` and `.env`).
+
+```bash
+rangka new module servis --requires contacts --category operations   # modules/servis/module.rk
+rangka new model tiket --module servis --submittable                 # modules/servis/models/tiket.rk
+rangka new model x_kunjungan                                         # site/models/x_kunjungan.rk (company model)
+rangka new flow tiket_dikirim --module servis --on tiket.submitted   # modules/servis/flows/tiket_dikirim.rk
+rangka new flow x_pengingat --schedule '0 8 * * 1-5' --model x_kunjungan
+rangka new report tiket_bulanan --module servis --model tiket        # pivot by month
+rangka new report x_kunjungan_daftar --model x_kunjungan --type query
+```
+
+- **Where.** `module` writes `<modules>/<name>/module.rk`. `model`, `flow` and `report` write into the module named by
+  `--module` (a module folder of the project; an app or a package from the cache is refused), else into the site's
+  company module (`site/models`, `site/flows`, `site/reports`, [contract 0016](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0016-site-company-module.md)),
+  where a model's name starts with `x_`. An existing file is never overwritten (exit 1); a name taken by another unit
+  or model is refused.
+- **module**: version `0.1.0`, `title`/`summary` (`--title`, default the name in sentence case), `category`
+  (default `other`), `requires` with the kernel and each `--requires` module at its current `^major.minor` (or
+  `name@range`).
+- **model**: a title field, a date defaulting to today, a status select, an amount (currency) and notes, list and form
+  views; `naming`, a link, `rules` and `permissions` as commented examples. `--submittable` makes it a document.
+- **flow**: `--on <model>.created|updated|changed|submitted|cancelled|deleted|date` finds the record and notifies the
+  owner in the app (`date` adds the model's first date field and `offset_days: 0`); `--schedule '<cron>'` with
+  `--model` looks for that model's records and notifies when it found some.
+- **report**: over `--model`, a `pivot` (by the first date field per month, else a select, link or the title field;
+  count and the sum of the first number field) or a `query` (name, title, date and amount columns with a date
+  parameter).
+- After writing it validates the project and prints the issues of the new file with `checked: N error(s), N
+  warning(s)`; errors exit 1 and leave the file to fix. A module that is not installed yet only gets part of the
+  checks: add it to `modules:` in `config.rk` and the plan's `modules:` in `features.rk` (or an app's `modules:`).
+
+## Dev loop
+
+`rangka serve --watch` reloads the metadata when a file under the apps, modules, site or connectors directory changes
+(`.rk`, `.js` scripts, `.html` print templates, `rangka.lock`; dot folders, `node_modules`, uploads and the site's
+`data/` and `backups/` are skipped). It scans every 500 ms and waits until the files stay unchanged for 300 ms, so a
+save or a checkout reloads once. The reload is the one a change set runs: validate, migrate, swap the registry.
+
+```text
+watch: /work/site/models/x_kunjungan.rk changed; reloading metadata
+metadata reloaded: 41 models, 3 dashboards
+watch: reloaded in 412ms
+watch: /work/site/models/x_kunjungan.rk changed; reloading metadata
+watch: reload refused, still serving the last good metadata: metadata has 1 error(s):
+  ../site/models/x_kunjungan.rk:7:26 schema fields/1/type 'bogus' is not one of ['data', 'text', ...]
+```
+
+Metadata with errors is refused and the kernel keeps serving the last good metadata until a later save fixes it; a
+destructive migration step is refused the same way (run `rangka migrate --allow-destructive`). `--watch` works on
+deploy target `dev` only (the default) and is refused on any other target, with `--request-only` and with
+`RANGKA_ENV=production`: there metadata changes through change sets.
 
 ## Connector SDK
 

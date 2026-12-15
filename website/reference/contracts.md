@@ -102,6 +102,8 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0143](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0143-field-masking.md) | Field masking: `mask_for: [roles]` and `mask: {first, last}` send those roles `****1234`, never the value, in REST, MCP, exports, prints, history and webhooks | implemented |
 | [0144](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0144-auto-repeat-on-a-record.md) | Auto-repeat on a record: "Ulangi" copies a submittable record on a calendar cycle, anchored to its day, driven by the scheduler | implemented |
 | [0145](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0145-personal-reminders-on-records.md) | Personal reminders on records: "Ingatkan saya" at a time in the member's zone, a notice and optional WhatsApp, exactly once | implemented |
+| [0146](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0146-gallery-view.md) | Gallery view: `views.gallery: {image, title, sub}` cards with lazy photos, pages of 48 as you scroll, saved as `view_type: gallery` | implemented |
+| [0147](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0147-filter-panel-and-keyboard-shortcuts.md) | Filter panel with counts from the list aggregate (row scope kept), and keyboard shortcuts with a `?` map | implemented |
 
 The base contract (v0) follows.
 

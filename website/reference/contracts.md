@@ -104,6 +104,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0145](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0145-personal-reminders-on-records.md) | Personal reminders on records: "Ingatkan saya" at a time in the member's zone, a notice and optional WhatsApp, exactly once | implemented |
 | [0146](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0146-gallery-view.md) | Gallery view: `views.gallery: {image, title, sub}` cards with lazy photos, pages of 48 as you scroll, saved as `view_type: gallery` | implemented |
 | [0147](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0147-filter-panel-and-keyboard-shortcuts.md) | Filter panel with counts from the list aggregate (row scope kept), and keyboard shortcuts with a `?` map | implemented |
+| [0148](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0148-print-formats-for-lists-and-reports.md) | Print formats for lists and reports: `format=html\|pdf` on a list, pivot or report export prints it on A4 with the letterhead, the filters worded, the header row on every page and the totals | implemented |
 
 The base contract (v0) follows.
 

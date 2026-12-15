@@ -38,6 +38,8 @@ rangka-apps (49 grants), yet no endpoint checks it.
 7. **Web app (follow-up change).** The list toolbar gets "Unduh" (Excel with `;`, or CSV with `,`) carrying the search, quick filters,
    sort and visible columns; dashboards get an "Unduh" button. Neither is shown in a live preview, and the list's
    only when `/meta` says `can.export`. The endpoints land first; the buttons follow once their design is reviewed.
+   Amended by 0148 §6: the list's "Unduh" (Excel, CSV, PDF) shipped with the printed list; `format=html|pdf` on
+   `/export/r/{model}` prints it with the letterhead (0148 §1).
 
 8. **Workbook (added 13 Nov 2026).** `format=xlsx` on both endpoints writes the same lines as one sheet of an
    Office Open XML workbook (`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`, `<name>-<today>.xlsx`).

@@ -194,6 +194,9 @@ totals line and the grand total; a query report file is its column labels, its r
 0024 §5 (numbers plain, links as titles, CSV injection guarded). Like a dashboard's numbers (0024 §2), a pivot counts
 rows under read, so a conditional export grant cannot export it.
 
+Amended by 0148 §2: the `html` and `pdf` files are the printed sheet (letterhead, worded filters and axes, header row
+repeated per page, totals once), and a PDF counts toward `pdf_month`.
+
 ### 7. REST and meta
 
 | Method | Path | Answer |

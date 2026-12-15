@@ -7,7 +7,7 @@ Models connect to each other, inside one module and across modules.
 | Many to one | `type: link, to: customer` | Invoice → customer, deal → customer |
 | Many to many | `type: multilink, to: item_tag` | A product's tags, the outlets a staff member serves |
 | One to many, owned by the parent | `type: table, of: sales_invoice_item` (the child has `is_child: true`) | Invoice → its line items |
-| To one of several models | `type: dynamic_link, model_field: ref_model` | `model_field` names the `select` or `data` field holding the target model; not yet used by the shipped apps |
+| To one of several models | `type: dynamic_link, model_field: ref_model` | An attachment for an invoice or a purchase order: `model_field` names the `select` whose options are the target models (see below) |
 | Read through a relation | CEL `customer.payment_days` | Due date from the customer's payment terms |
 | Peek at the related record | `peek: [outstanding, payment_days]` on the link field | Customer card on the invoice form |
 
@@ -23,6 +23,30 @@ fields:
     default: posting_date + duration(customer.payment_days)
   - {name: items, type: table, of: sales_invoice_item}
 ```
+
+## To one of several models
+
+A `dynamic_link` points at a record of one of several models. Its `model_field` names a `select` of the same model
+whose option values are the models it may point at (contract 0142):
+
+```yaml
+name: attachment
+fields:
+  - name: for_model
+    type: select
+    options: [{value: sales_invoice, label: {id: Faktur penjualan}}, {value: purchase_order, label: {id: Pesanan pembelian}}]
+  - {name: document, type: dynamic_link, model_field: for_model, peek: [posting_date, grand_total]}
+```
+
+- The validator checks that every option is a model the app can see and not a child model, and that each `peek`
+  field belongs to at least one of them (each target shows the ones it has).
+- Per row, the link behaves as a `link` into the model the row picks: the save checks the record exists there
+  (`link_not_found`), a value without a picked model is `dynamic_model_missing`, and the form's picker, peek card,
+  titles, list search, exports and printouts follow it, only into records the person may read.
+- Changing the model in the form empties the link; the select is not edited from a list or a bulk edit.
+- The target's **Terkait** shows the records that point at it. A delete does not follow dynamic links: the link
+  keeps the old name.
+- A `data` field as `model_field` (any model name) is only followed by a rename or a merge (contract 0124).
 
 ## Across modules
 

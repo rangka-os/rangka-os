@@ -635,6 +635,7 @@ func (r *flowRun) env() *cel.Env {
 		ctx := r.o.ctx
 		today, now = func() string { return r.e.todayIn(ctx) }, func() time.Time { return r.e.nowIn(ctx) }
 	}
+	var set map[string]any // settings, built once per expression and read when used (contract 0112 §6)
 	return &cel.Env{Today: today, Now: now, Loc: r.e.Location(), Apps: r.registry().IsInstalled, Vars: func(n string) (any, bool) {
 		if v, ok := r.vars[n]; ok {
 			return v, true
@@ -642,8 +643,25 @@ func (r *flowRun) env() *cel.Env {
 		if n == "device" && r.o != nil {
 			return deviceVarIn(r.o.ctx, r.a), true
 		}
+		if n == "settings" && r.e != nil {
+			if set == nil {
+				set = r.settingsVar()
+			}
+			return set, true
+		}
 		return GlobalVar(r.registry(), r.a, n)
 	}}
+}
+
+// settingsVar is the settings global of a flow's expressions (contract 0112 §6), as rules and computes read it:
+// settings.<model> is the run's organisation's single record, read in the run's transaction (so a step sees what an
+// earlier step saved), its defaults while it is not saved. A step variable named settings wins (r.vars first).
+func (r *flowRun) settingsVar() map[string]any {
+	ctx, q := context.Background(), pg.Querier(r.e.DB)
+	if r.o != nil {
+		ctx, q = r.o.ctx, r.o.tx
+	}
+	return r.e.newScope(ctx, q, r.a, nil, nil, nil).settingsVar()
 }
 
 func (r *flowRun) setValues(st map[string]any, i string) (map[string]any, error) {

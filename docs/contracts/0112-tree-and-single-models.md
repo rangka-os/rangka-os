@@ -117,6 +117,9 @@ fields:
   saved yet reads as its defaults. A field named `settings` wins over the global, as for the other globals.
 - In a list filter (the caller's expression) a saved record the caller cannot read reads as a missing record, as any
   link does.
+- **In a flow** (fixed 16 Dec 2026: the validator accepted `settings` in flow expressions but the flow runtime did not
+  provide it, so a step failed with "undeclared reference to 'settings'"): every flow expression (`if:`, `set:`,
+  `where:`, `with:`, ...) reads `settings.<model>` as above, for the run's organisation, in the run's transaction.
 - **Validator:** `unknown_settings` when `settings.<model>` names no visible single model; `unknown_field` when the
   field is not one of its fields.
 - **Devices.** A paired device computes `naming_on: device` models (and the rows of their tables) offline with engine.js

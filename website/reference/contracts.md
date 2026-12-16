@@ -112,6 +112,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0153](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0153-ldap-sign-in-and-saml-group-gate.md) | LDAP and Active Directory sign-in: search-then-bind over LDAPS or StartTLS with a sealed service account, groups to roles, the password throttle and two-factor; `require_group` refuses and deprovisions on SAML and LDAP; SAML certificate view for rotation | implemented |
 | [0156](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0156-extension-points-between-apps.md) | Extension points between apps: a flow or a script declares `extends: <model>.<event>` on a model of a unit it requires, ordered by `after:`/`before:` between units, shown in the process canvas and the catalogue | implemented |
 | [0155](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0155-request-profiler.md) | Request profiler: an owner records one organisation's requests with their SQL statements and timings for up to 30 minutes | implemented |
+| [0158](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0158-web-pages-and-blog.md) | Web pages and a blog: `type: page` portal pages of blocks (hero, Markdown, gallery, a menu read from a catalogue, map, contact through an intake form) rendered as cacheable HTML on the server, posts with categories, pictures, sitemap and robots, edited from Halaman publik as change sets | implemented |
 
 The base contract (v0) follows.
 

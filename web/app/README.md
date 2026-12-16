@@ -171,6 +171,7 @@ The UI is Bahasa Indonesia first and works from 400px (phone) to desktop.
 | `assignments.js` | Tugas on a record (assign to people with a due date and note, done, cancel) and the Tugas saya inbox at `#/tugas` (contract 0113) |
 | `follow.js` | Follow a record (Ikuti), its tags as chips with Ubah label, Bagikan (share one record with one person, read or write) and the Dibagikan denganku page at `#/dibagikan` (contract 0151) |
 | `bulkedit.js` | Ubah langsung (inline cells of Daftar and Laporan, saved with the form's PATCH), the Ubah kolom bulk edit dialog with its progress and result, and `#/ubah-massal/<id>` (contract 0119) |
+| `laporanlatar.js` | Background reports: "Siapkan di latar" on a report page with "Sedang disiapkan" and "Laporan siap", `#/laporan-latar/<id>` (the result in pages, Unduh, Jalankan ulang) and "Laporan di latar" on Laporan (contract 0154) |
 | `readcache.js` | The device copy of the pages a person saw, for reading without a connection (per user and org, LRU) |
 | `pwa.js` | Installable app on the page side: registers `sw.js`, install prompt, update toast, online state, status-bar colour, push subscription |
 | `sw.js` | Service worker: network-first app shell, Google Fonts cache, never API data |

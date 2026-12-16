@@ -592,8 +592,9 @@ func TestOrgBackup(t *testing.T) {
 	// two-factor sign-in (contract 0100 §9), which connectors were seen with environments (contract 0079 §2), the
 	// installation's random id (contract 0094 §2.1: an org restored elsewhere connects to its MQTT broker as that
 	// installation; rk_installation is in no archive at all, contract 0097 §6) and the organisations' SAML SP key pairs (contract 0096 §1, like rk_keys); consent states in flight
-	// (contract 0090), push devices (contract 0098 §2) and a visitor's unsent uploads (contract 0129 §2) are never archived
-	if want := []string{"rk_ai_usage", "rk_auth_throttle", "rk_connector_env_seen", "rk_device_unlock_fails", "rk_installation", "rk_keys", "rk_oauth_states", "rk_passkey_challenges", "rk_passkeys", "rk_pdf_usage", "rk_plan_changes", "rk_portal_uploads", "rk_push_subscriptions", "rk_scheduler_state", "rk_site_plan",
+	// (contract 0090), push devices (contract 0098 §2), a visitor's unsent uploads (contract 0129 §2) and background report
+	// results (contract 0154 §4) are never archived
+	if want := []string{"rk_ai_usage", "rk_auth_throttle", "rk_connector_env_seen", "rk_device_unlock_fails", "rk_installation", "rk_keys", "rk_oauth_states", "rk_passkey_challenges", "rk_passkeys", "rk_pdf_usage", "rk_plan_changes", "rk_portal_uploads", "rk_push_subscriptions", "rk_report_runs", "rk_scheduler_state", "rk_site_plan",
 		"rk_sso_keys", "rk_two_factor", "rk_two_factor_recovery", "rk_upstream_states"}; !reflect.DeepEqual(m.Excluded, want) {
 		t.Errorf("excluded = %v, want %v", m.Excluded, want)
 	}
@@ -988,7 +989,7 @@ func TestTwoFactorAndSignInCountersInArchives(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(m.Excluded, []string{"rk_auth_throttle", "rk_installation", "rk_oauth_states", "rk_passkey_challenges", "rk_portal_uploads", "rk_push_subscriptions"}) { // neverTables and localTables (0099 §7, 0097 §6, 0090, 0098 §2, 0127 §2, 0129 §2)
+	if !reflect.DeepEqual(m.Excluded, []string{"rk_auth_throttle", "rk_installation", "rk_oauth_states", "rk_passkey_challenges", "rk_portal_uploads", "rk_push_subscriptions", "rk_report_runs"}) { // neverTables and localTables (0099 §7, 0097 §6, 0090, 0098 §2, 0127 §2, 0129 §2, 0154 §4)
 		t.Errorf("whole-database excluded = %v", m.Excluded)
 	}
 	if m.UnsealedTwoFactor != 1 {

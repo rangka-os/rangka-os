@@ -145,9 +145,9 @@ No MCP tool: MCP's report tools only read (0120 §8) and a run is started by a w
 
 ### 8. Web app
 
-- A report page (`#/laporan/<name>`) gets **"Siapkan di latar"** beside "Tampilkan" and in the download menu's place
-  when the request path gave up: when a query report answers `truncated: true` or `report_timeout`, the page says so
-  and offers the background run.
+- A report page (`#/laporan/<name>`) gets **"Siapkan di latar"** under its parameters (with the current parameter
+  values). When a query report answers `truncated: true` or `report_timeout`, the page says why and makes it the
+  primary button.
 - Starting a run shows **"Sedang disiapkan"** (a status line with `role="status"`, polled every 2 s while the page is
   open). When it is ready the page shows "Laporan siap" with **"Buka hasil"**; the notice in Notifikasi links to the
   same place.
@@ -193,7 +193,8 @@ No MCP tool: MCP's report tools only read (0120 §8) and a run is started by a w
   XLSX downloads, the cache (same input reused, `fresh=1`, another parameter a new run), another member never served
   (own run 404, same input a different key, outlet staff's totals stay theirs), a fingerprint change refused on read
   and failed in the job, the open-run limits, export grants, refusals at start (unknown report, bad parameter, a
-  device session), a pivot run equal to the pivot, the purge of expired runs, erasure dropping runs, the access log.
+  hidden field, a device session), a pivot report run and pivot runs equal to the pivot, the purge of expired runs
+  (and its hourly tick in `internal/jobs`), erasure dropping runs.
 - The acceptance (`TestReportRunMillionRows`, skipped with `-short`): one million rows seeded with `generate_series`;
   the request path stops at its limits (10,000 rows, `truncated: true`; with the statement time the run measured
   as the request's limit, `report_timeout`) while the run completes with every row, the right total and a CSV of a

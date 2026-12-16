@@ -200,8 +200,8 @@ func (s *Server) exportReportRun(w http.ResponseWriter, r *http.Request, c *call
 		s.writeTable(w, r, c, pivotTable(title, s.Engine.Reg().Model(model), p), base, sub, "", nil, nil)
 		return
 	}
-	if err := s.Engine.EachReportRunRow(r.Context(), x, 0, func([]any) bool { return false }); err != nil {
-		fail(w, err) // not ready, failed, or no result: refused before the download starts
+	if err := engine.ReportRunReady(x); err != nil {
+		fail(w, err) // not ready or failed: refused before the download starts
 		return
 	}
 	if format == "xlsx" && x.RowCount > xlsxMaxRows {

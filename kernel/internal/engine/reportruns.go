@@ -669,8 +669,9 @@ func ReportRunQuery(x *store.ReportRun) *QueryResult {
 	return q
 }
 
-// readyRun refuses a run whose result cannot be read yet.
-func readyRun(x *store.ReportRun) error {
+// ReportRunReady refuses a run whose result cannot be read yet: 409 report_run_not_ready, or report_run_failed with
+// its reason.
+func ReportRunReady(x *store.ReportRun) error {
 	switch x.State {
 	case store.ReportRunReady:
 		return nil
@@ -683,7 +684,7 @@ func readyRun(x *store.ReportRun) error {
 // EachReportRunRow calls fn with every row of a ready query report run, in order, from row offset on, until fn
 // answers false.
 func (e *Engine) EachReportRunRow(ctx context.Context, x *store.ReportRun, offset int, fn func(row []any) bool) error {
-	if err := readyRun(x); err != nil {
+	if err := ReportRunReady(x); err != nil {
 		return err
 	}
 	if x.Source == "pivot" || meta.Str(x.Meta, "type") != "query" {
@@ -731,7 +732,7 @@ func (e *Engine) EachReportRunRow(ctx context.Context, x *store.ReportRun, offse
 
 // ReportRunRows is one page of a ready query report run: limit rows (1 to ReportRunPageMax, 200 by default) from offset.
 func (e *Engine) ReportRunRows(ctx context.Context, x *store.ReportRun, offset, limit int) (*ReportRunPage, error) {
-	if err := readyRun(x); err != nil {
+	if err := ReportRunReady(x); err != nil {
 		return nil, err
 	}
 	if limit <= 0 {
@@ -752,7 +753,7 @@ func (e *Engine) ReportRunRows(ctx context.Context, x *store.ReportRun, offset, 
 
 // ReportRunPivot is the pivot of a ready pivot run.
 func (e *Engine) ReportRunPivot(ctx context.Context, x *store.ReportRun) (*PivotResult, error) {
-	if err := readyRun(x); err != nil {
+	if err := ReportRunReady(x); err != nil {
 		return nil, err
 	}
 	if meta.Str(x.Meta, "type") != "pivot" {

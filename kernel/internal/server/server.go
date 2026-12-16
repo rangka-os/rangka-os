@@ -962,6 +962,10 @@ func (s *Server) noticeChores(ctx context.Context) {
 	} else if n > 0 {
 		s.Cfg.Logf("assignments: %d overdue", n)
 	}
+	// database mode's lock marks past a day (contract 0162 §2)
+	if _, err := store.PruneLockMarks(ctx, s.DB); err != nil && ctx.Err() == nil {
+		s.Cfg.Logf("lock marks: prune: %v", err)
+	}
 	// reminders that fired or were cancelled 90 days ago (contract 0145 §2)
 	if err := s.Engine.PruneReminders(ctx); err != nil && ctx.Err() == nil {
 		s.Cfg.Logf("reminders: prune: %v", err)

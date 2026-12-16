@@ -126,6 +126,27 @@ create table if not exists rk_isolation_orgs (
   location       text not null,
   provisioned_at timestamptz not null default now()
 );
+-- contract 0162 §2: in database mode a unit of work reads an organisation's records under the snapshot of its first
+-- read (postgres_fdw), so a find-or-create behind an advisory lock checks, once it holds the lock, that the lock's
+-- last holder committed before the unit of work started; else 40001 and the engine runs it again. One row per lock
+-- (the hash of its mark): the last holder's transaction id. Written only in database mode; pruned after a day.
+create table if not exists rk_lock_marks (
+  k   bigint primary key,
+  xid xid8 not null,
+  at  timestamptz not null default now()
+);
+create or replace function rk_lock_fresh(mark text, snap text) returns void language plpgsql as $$
+declare
+  h bigint := hashtextextended(mark, 162);
+  prev xid8;
+  me xid8 := pg_current_xact_id();
+begin
+  select xid into prev from rk_lock_marks where k = h;
+  if prev is not null and prev <> me and not pg_visible_in_snapshot(prev, snap::pg_snapshot) then
+    raise exception 'rk_lock_fresh: % was released after this unit of work started', mark using errcode = '40001';
+  end if;
+  insert into rk_lock_marks (k, xid, at) values (h, me, now()) on conflict (k) do update set xid = excluded.xid, at = excluded.at;
+end $$;
 create table if not exists rk_oauth_codes (
   code_hash    text primary key,
   client_id    text not null,

@@ -27,9 +27,16 @@ var ErrTreeDepth = fmt.Errorf("store: a tree is at most %d levels deep", MaxTree
 
 // LockTree serialises structure changes of one tree in one organisation for the rest of the transaction, so two
 // concurrent re-parents cannot close a loop between them. Re-entrant within a transaction.
+// In database mode it also checks the lock's last holder (MarkFresh), so the cycle walk sees its re-parent.
 func LockTree(ctx context.Context, q pg.Querier, org, model string) error {
-	_, err := q.Exec(ctx, "select pg_advisory_xact_lock(hashtextextended($1, 112))", "rk_tree|"+org+"|"+model)
-	return err
+	lock := func(ctx context.Context, q pg.Querier) error {
+		_, err := q.Exec(ctx, "select pg_advisory_xact_lock(hashtextextended($1, 112))", "rk_tree|"+org+"|"+model)
+		return err
+	}
+	if err := lock(ctx, q); err != nil {
+		return err
+	}
+	return MarkFresh(ctx, q, "tree|"+org+"|"+model, lock)
 }
 
 // TreeCycle reports whether making parent the parent of record name would close a loop: parent is name itself, or

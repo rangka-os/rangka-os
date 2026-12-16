@@ -92,7 +92,15 @@ func (e *Engine) syncMemberRecord(ctx context.Context, org string, userID int64)
 			return nil
 		}
 		// one sync per account and org at a time: a member write and the repair loop must not both create a record
-		if _, err := o.tx.Query(o.ctx, "select pg_advisory_xact_lock(hashtext('rk_member_record'), hashtext($1 || ':' || $2::text))", org, userID); err != nil {
+		lock := func(ctx context.Context, q pg.Querier) error {
+			_, err := q.Query(ctx, "select pg_advisory_xact_lock(hashtext('rk_member_record'), hashtext($1 || ':' || $2::text))", org, userID)
+			return err
+		}
+		if err := lock(o.ctx, o.tx); err != nil {
+			return err
+		}
+		// contract 0162 §2: in database mode the find below must see the record the lock's last holder created
+		if err := store.MarkFresh(o.ctx, o.tx, fmt.Sprintf("member_record|%s|%d", org, userID), lock); err != nil {
 			return err
 		}
 		res, err := o.tx.Query(o.ctx, "select email, full_name, signed_in_at is not null, service from rk_users where id = $1", userID)

@@ -126,6 +126,11 @@ func (h *HookCtx) Lock(model, name string) (store.Record, error) {
 	if m == nil {
 		return nil, notFound("model " + model)
 	}
+	if h.op.fresh != nil { // contract 0162 §2: rows read after this lock see what its last holder committed
+		if err := h.LockKey("row|" + model + "|" + name); err != nil {
+			return nil, err
+		}
+	}
 	rec, err := store.GetForUpdate(h.op.ctx, h.op.tx, h.op.e.Reg(), h.op.actor.Org, m, name)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, notFound(model + " " + name)

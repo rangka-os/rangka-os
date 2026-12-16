@@ -8,7 +8,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/auth"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
+	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
 // Contract 0025: a unit of work that lost a race runs again from scratch; what it reports comes from the attempt
@@ -54,6 +56,14 @@ steps:
     set: {notes: "'pemenang'"}
 `}, "")
 	ctx := context.Background()
+	// the organisation in its own schema or database, so database mode reads its deals through postgres_fdw (contract
+	// 0162 §2: the flow's read lock is checked against the unit of work's start snapshot there)
+	if err := auth.EnsureOrg(ctx, e.DB, a.Org, "Kopi Senja"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReconcileIsolation(ctx, e.DB, e.Reg()); err != nil {
+		t.Fatal(err)
+	}
 	for round, cust := range []string{"CUST-0012", "CUST-0031", "CUST-0047", "CUST-0058"} {
 		var names []string
 		for i := 0; i < 3; i++ {

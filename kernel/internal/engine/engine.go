@@ -60,7 +60,8 @@ type Engine struct {
 	cursorMu  sync.Mutex
 	cursorKey []byte
 	reg       atomic.Pointer[meta.Registry]
-	gate      regGate // a reload waits for running units of work (reggate.go)
+	gate      regGate        // a reload waits for running units of work (reggate.go)
+	isolation isolationCache // the recorded tenant isolation mode (contract 0162 §2)
 	DB        *pg.Pool
 	Now       func() time.Time
 	Hooks     map[string]Hook
@@ -237,6 +238,8 @@ type op struct {
 	tx    *pg.Tx
 	e     *Engine
 	actor Actor
+	// fresh is the unit of work's start snapshot in database isolation mode (contract 0162 §2), nil otherwise
+	fresh *store.FreshLocks
 	// reg is the registry the unit of work started on: every model, flow and rule it reads comes from it, even when a
 	// reload swaps the engine's registry meanwhile (audit 14 Nov, rangka-os#185 N3)
 	reg     *meta.Registry
@@ -368,9 +371,10 @@ const writeAttempts = 8
 func (e *Engine) run(ctx context.Context, a Actor, fn func(o *op) error) error {
 	var err error
 	synced := false
+	relocks := &freshRelocks{}
 	for attempt := 1; ; attempt++ {
 		var retry bool
-		retry, err = e.runOnce(ctx, a, fn)
+		retry, err = e.runOnce(ctx, a, fn, relocks)
 		var sc *staleCounter
 		if errors.As(err, &sc) {
 			if synced || attempt >= writeAttempts || ctx.Err() != nil {
@@ -428,7 +432,7 @@ func (e *Engine) syncCounters(ctx context.Context, org string, refs []counterRef
 var errConflict = errors.New("engine: concurrent write conflict")
 
 // runOnce is one attempt of run; retry reports a lost race (the transaction is rolled back).
-func (e *Engine) runOnce(ctx context.Context, a Actor, fn func(o *op) error) (retry bool, err error) {
+func (e *Engine) runOnce(ctx context.Context, a Actor, fn func(o *op) error, relocks *freshRelocks) (retry bool, err error) {
 	ctx, leave, err := e.gate.enter(ctx) // per attempt: a retry after a reload runs whole on the new registry
 	if err != nil {
 		return false, err
@@ -438,11 +442,20 @@ func (e *Engine) runOnce(ctx context.Context, a Actor, fn func(o *op) error) (re
 	if err != nil {
 		return false, err
 	}
-	o := &op{ctx: ctx, tx: tx, e: e, actor: a, reg: e.Reg(), touched: map[string]bool{}, links: map[string]map[string]any{}, hist: &historyBuf{}}
+	fresh, err := e.startFresh(ctx, tx, relocks) // contract 0162 §2: database mode only
+	if err != nil {
+		tx.Rollback(ctx)
+		return tx.Conflicted(), err
+	}
+	if fresh != nil {
+		ctx = store.WithFreshLocks(ctx, fresh)
+	}
+	o := &op{ctx: ctx, tx: tx, e: e, actor: a, reg: e.Reg(), touched: map[string]bool{}, links: map[string]map[string]any{}, hist: &historyBuf{}, fresh: fresh}
 	defer o.flushScriptRuns() // after the rollback below: a failed run is logged although its transaction is gone
 	defer tx.Rollback(ctx)
 	if err := fn(o); err != nil {
 		if tx.Conflicted() {
+			relocks.add(fresh)
 			return true, fmt.Errorf("%w: %v", errConflict, err)
 		}
 		var sc *staleCounter

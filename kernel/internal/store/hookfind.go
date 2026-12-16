@@ -95,8 +95,14 @@ func GetForUpdate(ctx context.Context, q pg.Querier, reg *meta.Registry, org str
 }
 
 // LockKey takes a transaction-scoped advisory lock on a key, for rows that may not exist yet (the first
-// stock balance of an outlet and item).
+// stock balance of an outlet and item). In database mode it also checks the lock's last holder (MarkFresh).
 func LockKey(ctx context.Context, q pg.Querier, key string) error {
-	_, err := q.Query(ctx, "select pg_advisory_xact_lock(hashtextextended($1, 0))", key)
-	return err
+	lock := func(ctx context.Context, q pg.Querier) error {
+		_, err := q.Query(ctx, "select pg_advisory_xact_lock(hashtextextended($1, 0))", key)
+		return err
+	}
+	if err := lock(ctx, q); err != nil {
+		return err
+	}
+	return MarkFresh(ctx, q, "key|"+key, lock)
 }

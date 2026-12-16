@@ -743,7 +743,14 @@ func CheckNewOutlet(ctx context.Context, tx pg.Querier, reg *meta.Registry, org 
 	if !ok {
 		return nil
 	}
-	if _, err := tx.Query(ctx, "select pg_advisory_xact_lock(hashtext('rk_plan:outlets'))"); err != nil {
+	lock := func(ctx context.Context, q pg.Querier) error {
+		_, err := q.Query(ctx, "select pg_advisory_xact_lock(hashtext('rk_plan:outlets'))")
+		return err
+	}
+	if err := lock(ctx, tx); err != nil {
+		return err
+	}
+	if err := store.MarkFresh(ctx, tx, "plan|outlets", lock); err != nil { // contract 0162 §2: the count sees the last holder's outlet
 		return err
 	}
 	prev, err := tx.Query(ctx, "select coalesce(current_setting('rangka.org', true), '')")

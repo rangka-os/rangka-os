@@ -89,6 +89,18 @@ func IsolationOf(ctx context.Context, q pg.Querier) (IsolationState, error) {
 	return IsolationState{Mode: str(r.Rows[0][0]), Origin: str(r.Rows[0][1]), ChosenAt: at}, nil
 }
 
+// RecordedIsolation is IsolationOf for a transaction: it never reads a missing table, so the transaction stays usable.
+func RecordedIsolation(ctx context.Context, q pg.Querier) (IsolationState, error) {
+	r, err := q.Query(ctx, "select to_regclass('public.rk_isolation') is not null")
+	if err != nil {
+		return IsolationState{}, err
+	}
+	if ok, _ := r.Rows[0][0].(bool); !ok {
+		return IsolationState{Mode: IsolationShared}, nil
+	}
+	return IsolationOf(ctx, q)
+}
+
 // settleIsolation records the mode on the first migration and checks a requested one against it (contract 0160 §2).
 // requested is "" when the caller has no opinion (a change set's reload, a restore): the record decides, and a first
 // record takes RANGKA_DB_ISOLATION or shared. The note is for an existing installation whose request is not applied.

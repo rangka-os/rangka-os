@@ -153,7 +153,8 @@ A virtual model is read-only in v1, for everyone (the owner, flows, hooks, seed 
   bulk edit (Ubah kolom), inline edit, `PUT` of a single model and the form's compute preview answer `409
   virtual_read_only` ("Data <model> dibaca langsung dari sumbernya dan tidak bisa dibuat, diubah, atau dihapus di
   sini."). A flow or hook step that writes one fails with the same error. `GET /meta` answers `can` with `create`,
-  `write`, `delete`, `import`, `submit`, `cancel`, `amend` and `rename` false.
+  `write`, `delete`, `import`, `submit`, `cancel`, `amend`, `rename`, `print` and `customize` false (nothing is
+  printed from a record kept nowhere, and Ubah adds no stored field to it).
 - **Everything that keeps a row about a record** needs a stored record and answers `409 virtual_unsupported` on a
   virtual model, read or write: comments, assignments, attachments, versions and the timeline, links (what links to
   it), follow, tags, shares, reminders, auto-repeat, prints, transitions, Sampah, the record uid routes and background

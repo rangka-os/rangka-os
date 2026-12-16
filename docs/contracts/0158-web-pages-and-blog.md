@@ -286,14 +286,14 @@ Made while writing and building this contract, with the option most consistent w
 - `GET /api/v1/portal` items of a web page carry `home` and `blog` (`{categories, per_page}` or null) for Halaman publik.
 - **Performance (acceptance).** `web/portal/perf_web.py` (Lighthouse 13.6.0, default mobile preset: simulated slow 4G,
   4x CPU, Moto G Power viewport) on the demo home page of `testdata/web-pages` with a 1280 × 720 JPEG hero, twelve menu
-  rows, a map, the contact form and three posts: **performance 90 to 92** as the median of three to five runs (74 KB
-  transferred, FCP 0.8 to 1.0 s, LCP 1.3 to 1.6 s, TBT under 150 ms, CLS 0). Measured on a 4-core host shared with
-  other test runs at a load average of 18 to 32: the first run of each batch scored 47 to 57 (CPU-starved: TBT over
-  1.4 s on a page that runs no script at load), and Speed Index, which Lighthouse takes from the observed filmstrip,
-  came out at 7 to 17 s for the same reason (the observed first paint of a 20 KB page from localhost was 4 to 12 s),
-  costing the score its 10 % Speed Index share. The same page under Playwright/CDP with the same throttling (412 × 823,
-  150 ms RTT, 1.6 Mbps, CPU 4x): FCP 0.22 s, LCP 0.65 s, TBT 0, CLS 0, 74 KB in 4 requests. On an idle machine the score
-  is bounded by Speed Index alone; the page has no render-blocking request and no script on load.
+  rows, a map, the contact form and three posts. Last batch, with gzip: **performance 93** (median of five runs: 31, 95,
+  93, 94, 82), FCP 0.62 s, LCP 1.2 s, TBT 33 ms, CLS 0, 65 KB transferred. Earlier batches without gzip gave medians of
+  89 to 91 (74 KB). The host is a 4-core machine shared with other test runs (load average 10 to 32): the first run of
+  every batch is CPU-starved (31 to 57, with TBT over 1.4 s on a page that runs no script at load), and Speed Index,
+  which Lighthouse takes from the observed filmstrip, swings with the load (the observed first paint of a 20 KB page
+  from localhost was 4 to 12 s), so one batch in four also ended without a result when Chrome timed out. The same page
+  under Playwright/CDP with the same throttling (412 × 823, 150 ms RTT, 1.6 Mbps, CPU 4x): FCP 0.22 s, LCP 0.65 s,
+  TBT 0, CLS 0, 74 KB in 4 requests. The page has no render-blocking request and no script on load.
 - The e2e scenario `web_page` (`web/portal/test_portal.py`) and `test_web_page_builder` (`web/app/test_app.py`, 400
   and 1280 px) pass; so do the node tests (`web/portal/test/web.test.js`, `web/app/test/webpages.test.js`).
 

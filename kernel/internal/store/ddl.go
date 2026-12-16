@@ -81,6 +81,11 @@ type Table struct {
 	Indexes []Index
 	Key     []string // primary key columns; nil = (org_id, name)
 	Join    bool     // a multilink's join table (contract 0115 §2)
+	// Partition is the tenant isolation mode the table is created in (contract 0160): "" (shared) a plain table;
+	// schema or database a table partitioned on org_id with a holding partition in rk_control. In database mode the
+	// parent has no primary key or unique index: uniques holds those, which go to the holding partition.
+	Partition string
+	uniques   []Index
 }
 
 // JoinTableName is the table that holds the values of multilink field field of model (contract 0115 §2):
@@ -257,8 +262,14 @@ func (t Table) createSQL() string {
 	for i, k := range key {
 		qk[i] = pg.QuoteIdent(k)
 	}
-	parts = append(parts, "primary key ("+strings.Join(qk, ", ")+")")
-	return fmt.Sprintf("create table %s (\n  %s\n)", pg.QuoteIdent(t.Name), strings.Join(parts, ",\n  "))
+	if t.Partition != IsolationDatabase {
+		parts = append(parts, "primary key ("+strings.Join(qk, ", ")+")")
+	}
+	sql := fmt.Sprintf("create table %s (\n  %s\n)", pg.QuoteIdent(t.Name), strings.Join(parts, ",\n  "))
+	if t.Partition != "" {
+		sql += " partition by list (org_id)"
+	}
+	return sql
 }
 
 // Live is the introspected schema of r_ tables and soft-deleted _del_ tables.
@@ -333,7 +344,7 @@ func Introspect(ctx context.Context, q pg.Querier) (*Live, error) {
 	res, err = q.Query(ctx, `select c.relname, c.relrowsecurity and c.relforcerowsecurity and exists (select 1 from pg_policies p
 		where p.schemaname = n.nspname and p.tablename = c.relname and p.policyname = 'rk_org')
 		from pg_class c join pg_namespace n on n.oid = c.relnamespace
-		where n.nspname = current_schema() and c.relkind = 'r' and c.relname like 'r\_%'`)
+		where n.nspname = current_schema() and c.relkind in ('r', 'p') and c.relname like 'r\_%'`)
 	if err != nil {
 		return nil, err
 	}
@@ -442,7 +453,11 @@ func PlanSteps(desired []Table, live *Live, now time.Time, allowDestructive bool
 		cols, exists := live.Columns[t.Name]
 		if !exists {
 			// a new table gets its row-level security in the same step; dropping the table undoes both
-			add(t.createSQL()+";\n"+strings.Join(t.rlsSQL(), ";\n"), "drop table "+tq, RiskLow, false)
+			if t.Partition != "" {
+				add(t.partitionedCreate(), "drop table "+tq, RiskLow, false)
+			} else {
+				add(t.createSQL()+";\n"+strings.Join(t.rlsSQL(), ";\n"), "drop table "+tq, RiskLow, false)
+			}
 		} else {
 			if live.RLS != nil && !live.RLS[t.Name] {
 				add(strings.Join(t.rlsSQL(), ";\n"), strings.Join(t.rlsReverseSQL(), ";\n"), RiskLow, false)
@@ -690,6 +705,9 @@ type MigrateOpts struct {
 	Rehearse bool
 	// PatchOrgs limits the orgs whose data patches run (or are listed) to these; nil means every seeded org
 	PatchOrgs []string
+	// Isolation is the tenant isolation mode the caller asks for (RequestedIsolation: serve and rangka migrate);
+	// "" uses the recorded mode. The first migration of a database records it (contract 0160 §2).
+	Isolation string
 }
 
 // Migrate creates kernel tables, applies the model diff in one transaction and records file hashes.
@@ -718,6 +736,17 @@ func migrate(ctx context.Context, db *pg.Pool, reg *meta.Registry, desired []Tab
 			return nil, err
 		}
 	}
+	iso, isoNote, err := settleIsolation(ctx, q, o.Isolation)
+	if err != nil {
+		return nil, err
+	}
+	desired = isolate(desired, iso.Mode)
+	if iso.Partitioned() && !o.DryRun && !o.Rehearse {
+		// a table renamed outside the migrator leaves its partitions under the old name: free the names first
+		if err := reconcileNames(ctx, db, iso.Mode, nil); err != nil {
+			return nil, fmt.Errorf("isolation: %w", err)
+		}
+	}
 	live, err := Introspect(ctx, q)
 	if err != nil {
 		return nil, err
@@ -735,6 +764,9 @@ func migrate(ctx context.Context, db *pg.Pool, reg *meta.Registry, desired []Tab
 		return nil, err
 	}
 	planned, notes := PlanSteps(desired, live, now(), o.AllowDestructive, keep)
+	if isoNote != "" {
+		notes = append(notes, isoNote)
+	}
 	if o.SubmittedNotes {
 		// counted on the pool, not q: a count that fails in a dry run's transaction would abort it (audit N4); a
 		// table a rename step moves is no longer in live, so it is not counted as left
@@ -813,6 +845,19 @@ func migrate(ctx context.Context, db *pg.Pool, reg *meta.Registry, desired []Tab
 			return nil, fmt.Errorf("before migrate: %w", err)
 		}
 	}
+	if iso.Mode == IsolationDatabase && !o.Rehearse {
+		// contract 0160 §6: the org databases get the renames and the additive steps first, so a backfill, a copy or a
+		// patch below can write a new column through the foreign tables
+		var renameSQL []string
+		for _, p := range renames {
+			if p.Step.SQL != "" {
+				renameSQL = append(renameSQL, p.Step.SQL)
+			}
+		}
+		if err := eachOrgDatabase(ctx, db, func(odb *pg.Pool) error { return migrateOrgDatabase(ctx, odb, reg, renameSQL, false, o.Keep) }); err != nil {
+			return nil, err
+		}
+	}
 	var tx *pg.Tx
 	if o.Rehearse {
 		tx = q.(*pg.Tx) // the dry run's transaction, rolled back by done
@@ -887,7 +932,19 @@ func migrate(ctx context.Context, db *pg.Pool, reg *meta.Registry, desired []Tab
 	if o.Rehearse {
 		return res, nil // done rolls it back
 	}
-	return res, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return res, err
+	}
+	if iso.Mode == IsolationDatabase && o.AllowDestructive {
+		// the destructive steps reach the org databases once the control database no longer uses what they drop
+		if err := eachOrgDatabase(ctx, db, func(odb *pg.Pool) error { return migrateOrgDatabase(ctx, odb, reg, nil, true, o.Keep) }); err != nil {
+			return res, fmt.Errorf("isolation: %w", err)
+		}
+	}
+	if err := ReconcileIsolation(ctx, db, reg); err != nil {
+		return res, fmt.Errorf("isolation: %w", err)
+	}
+	return res, nil
 }
 
 // backfill fills a kernel-written column from existing records in the migration's transaction, right after the
@@ -1166,7 +1223,13 @@ func Rollback(ctx context.Context, db *pg.Pool, o RollbackOpts) (*RollbackResult
 			return nil, err
 		}
 	}
-	return res, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return res, err
+	}
+	if err := isolateRollback(ctx, db, res.Statements); err != nil {
+		return res, fmt.Errorf("isolation: %w", err)
+	}
+	return res, nil
 }
 
 func planRollback(ctx context.Context, q pg.Querier, o RollbackOpts, lock bool) (*RollbackResult, error) {

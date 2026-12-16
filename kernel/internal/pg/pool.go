@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,7 +60,22 @@ func wrapErr(err error) error {
 		pos = strconv.Itoa(int(pe.Position))
 	}
 	return &Error{Severity: pe.Severity, Code: pe.Code, Message: pe.Message, Detail: pe.Detail, Hint: pe.Hint, Position: pos,
-		Table: pe.TableName, Column: pe.ColumnName, Constraint: pe.ConstraintName, pe: pe}
+		Table: pe.TableName, Column: pe.ColumnName, Constraint: constraintOf(pe), pe: pe}
+}
+
+// remoteConstraint is the constraint a unique violation names in its message.
+var remoteConstraint = regexp.MustCompile(`^duplicate key value violates unique constraint "([^"]+)"`)
+
+// constraintOf is the error's constraint. A unique violation raised in another database through postgres_fdw (an
+// organisation's database, contract 0160 §4) carries the constraint only in its message: it is read from there.
+func constraintOf(pe *pgconn.PgError) string {
+	if pe.ConstraintName != "" || pe.Code != "23505" {
+		return pe.ConstraintName
+	}
+	if m := remoteConstraint.FindStringSubmatch(pe.Message); m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 // Notification is a NOTIFY message.

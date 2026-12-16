@@ -245,7 +245,7 @@ type ridConn interface {
 // ridTodo lists the document tables whose record uid column is still nullable: one catalog query.
 func ridTodo(ctx context.Context, q pg.Querier) ([]string, error) {
 	res, err := q.Query(ctx, `select c.relname from pg_attribute a join pg_class c on c.oid = a.attrelid
-		where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and c.relname like 'r\_%'
+		where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p') and c.relname like 'r\_%'
 			and a.attname = $1 and not a.attnotnull and not a.attisdropped
 		order by 1`, RIDColumn)
 	if err != nil {
@@ -416,8 +416,16 @@ func ridCheck(ctx context.Context, q pg.Querier, table string) (name string, exi
 func ridFillBatch(ctx context.Context, c ridConn, table string) (n int64, err error) {
 	t := pg.QuoteIdent(table)
 	err = ridTx(ctx, c, table, ridQueueLock, func(tx *pg.Tx) error {
-		r, err := tx.Exec(ctx, fmt.Sprintf(`update %s set _rid = gen_random_uuid() where ctid in (select ctid from %s where _rid is null limit %d for update skip locked)`,
-			t, t, ridBackfillBatch))
+		// a row's ctid is unique only within one partition: a partitioned table (contract 0160) matches on the
+		// partition too
+		key, cols := "ctid", "ctid"
+		if k, err := tx.Query(ctx, "select relkind = 'p' from pg_class where oid = $1::regclass", t); err != nil {
+			return err
+		} else if len(k.Rows) == 1 && k.Rows[0][0] == true {
+			key, cols = "(tableoid, ctid)", "tableoid, ctid"
+		}
+		r, err := tx.Exec(ctx, fmt.Sprintf(`update %s set _rid = gen_random_uuid() where %s in (select %s from %s where _rid is null limit %d for update skip locked)`,
+			t, key, cols, t, ridBackfillBatch))
 		if err == nil {
 			n = r.RowsAffected()
 		}

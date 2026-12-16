@@ -112,6 +112,20 @@ create table if not exists rk_installation (
   id         text primary key,
   created_at timestamptz not null default now()
 );
+-- contract 0160: the installation's tenant isolation mode (one row, recorded by the first migration) and the
+-- organisations whose catalogue rows live in their own schema or database
+create table if not exists rk_isolation (
+  id        boolean primary key default true check (id),
+  mode      text not null check (mode in ('shared', 'schema', 'database')),
+  origin    text not null check (origin in ('first_boot', 'existing', 'move')),
+  chosen_at timestamptz not null default now()
+);
+create table if not exists rk_isolation_orgs (
+  org_id         text primary key,
+  mode           text not null,
+  location       text not null,
+  provisioned_at timestamptz not null default now()
+);
 create table if not exists rk_oauth_codes (
   code_hash    text primary key,
   client_id    text not null,

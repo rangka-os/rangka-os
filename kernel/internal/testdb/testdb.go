@@ -38,6 +38,7 @@ func create(t testing.TB, withs []string) string {
 	if base == "" {
 		t.Skip("RANGKA_TEST_DATABASE_URL not set (make test starts a temporary Postgres)")
 	}
+	isolationFromEnv()
 	ctx := context.Background()
 	admin, err := pg.NewPool(ctx, base, 2)
 	if err != nil {
@@ -72,4 +73,24 @@ func create(t testing.TB, withs []string) string {
 		admin.Close()
 	})
 	return u.String()
+}
+
+// IsolationEnv picks the tenant isolation mode the tests run in (contract 0160 Decisions 8): shared, schema or
+// database. testdb exports it as RANGKA_DB_ISOLATION, which the first migration of each new database records.
+const IsolationEnv = "RANGKA_TEST_ISOLATION"
+
+// isolationFromEnv exports RANGKA_TEST_ISOLATION as RANGKA_DB_ISOLATION for this test process, unless a test set
+// RANGKA_DB_ISOLATION itself.
+func isolationFromEnv() {
+	if m := os.Getenv(IsolationEnv); m != "" && os.Getenv("RANGKA_DB_ISOLATION") == "" {
+		os.Setenv("RANGKA_DB_ISOLATION", m)
+	}
+}
+
+// Isolation is the mode the tests run in ("shared" unless RANGKA_TEST_ISOLATION says otherwise).
+func Isolation() string {
+	if m := os.Getenv(IsolationEnv); m != "" {
+		return m
+	}
+	return "shared"
 }

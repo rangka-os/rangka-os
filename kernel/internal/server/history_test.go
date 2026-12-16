@@ -14,6 +14,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/schema"
+	"github.com/rangka-os/rangka-os/kernel/internal/store"
 	"github.com/rangka-os/rangka-os/kernel/internal/testdb"
 )
 
@@ -263,6 +264,11 @@ func TestTickPoolOfTwoWithBackfill(t *testing.T) {
 	t.Setenv("RANGKA_DB_POOL", "2")
 	for _, fill := range []bool{false, true} {
 		url := testdb.New(t)
+		if fill && testdb.Isolation() == store.IsolationDatabase {
+			// rows without a record uid exist only in a database that ran before contract 0101; raw DDL on a parent does
+			// not reach the org databases (contract 0160 §6), so that database is a shared-mode one
+			t.Setenv(store.IsolationEnv, store.IsolationShared)
+		}
 		auth.BcryptCost = 4
 		dir := t.TempDir()
 		for _, p := range []string{testdb.Catalogue("apps"), testdb.Catalogue("fixtures"), testdb.Catalogue("sites")} {

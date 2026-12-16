@@ -30,7 +30,7 @@ func DynamicLinkRefs(reg *meta.Registry, to string) []LinkRef {
 		return fs
 	}
 	for _, m := range reg.InstalledModels() {
-		if m.IsChild {
+		if m.IsChild || m.IsVirtual() { // contract 0157 §5
 			continue
 		}
 		for _, f := range dyn(m) {

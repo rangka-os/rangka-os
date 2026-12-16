@@ -481,10 +481,20 @@ func iarg(args map[string]any, k string) int {
 	return 0
 }
 
+// virtualRefused are the tools that act on one record beyond reading it, refused on a virtual model (true: a write).
+var virtualRefused = map[string]bool{"rangka_comment_add": true, "rangka_assign": true, "rangka_follow": true, "rangka_tags_set": true,
+	"rangka_remind": true, "rangka_transition": true, "rangka_comments": false, "rangka_transitions": false, "rangka_links": false,
+	"rangka_record_versions": false, "rangka_record_timeline": false}
+
 func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[string]any) (any, error) {
 	e := h.Engine()
 	if c.Source.Via != "" {
 		ctx = engine.WithSource(ctx, c.Source)
+	}
+	if w, ok := virtualRefused[name]; ok { // contract 0157 §5: a virtual record keeps nothing and takes no write
+		if err := e.VirtualRefusal(sarg(args, "model"), w); err != nil {
+			return nil, err
+		}
 	}
 	switch name {
 	case "rangka_meta":

@@ -50,7 +50,7 @@ func LinkRefs(reg *meta.Registry, to string) []LinkRef {
 		return fs
 	}
 	for _, m := range reg.InstalledModels() {
-		if m.IsChild {
+		if m.IsChild || m.IsVirtual() { // contract 0157 §5: a virtual model's links are not stored
 			continue
 		}
 		for _, f := range links(m) {

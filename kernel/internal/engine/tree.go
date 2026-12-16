@@ -99,6 +99,9 @@ func (o *op) treeSaveIssues(m *meta.Model, cur, rec store.Record) ([]Issue, erro
 func (o *op) treePosted(m *meta.Model, name string) (string, error) {
 	reg := o.registry()
 	for _, om := range reg.InstalledModels() {
+		if om.IsVirtual() { // contract 0157: no table to search
+			continue
+		}
 		for _, f := range om.Fields {
 			if f.Type != "link" || f.To != m.Name || f.Raw["allow_group"] == true || (om == m && f.Name == m.Tree.Parent) || !store.IsColumn(f) {
 				continue
@@ -391,6 +394,9 @@ func (e *Engine) Single(ctx context.Context, a Actor, model string) (rec store.R
 // PutSingle saves the organisation's record of single model (contract 0112 §5, PUT /r/<model>): it creates it on
 // the first save (the create grant) and updates it after (the write grant). created reports which.
 func (e *Engine) PutSingle(ctx context.Context, a Actor, model string, body map[string]any) (res *Result, created bool, err error) {
+	if err := e.VirtualRefusal(model, true); err != nil { // contract 0157 §5
+		return nil, false, err
+	}
 	m, err := e.model(model)
 	if err != nil {
 		return nil, false, err

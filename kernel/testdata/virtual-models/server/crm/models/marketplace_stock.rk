@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# Contract 0157: marketplace stock read live from shop_mock, two products a page, three pages at most.
+name: marketplace_stock
+label: {id: Stok marketplace}
+title_field: title
+virtual:
+  source: connector
+  connector: shop_mock
+  key: sku
+  list:
+    action: list_products
+    rows: products
+    input: {search: q, status: filter.status, channel: "'shopee'"}
+    page: {input: page, size_input: per_page, size: 2, max: 3}
+  get:
+    action: get_product
+    row: product
+    input: {sku: name}
+  fields: {stock: stock.available, outlet: location, updated: updated_at}
+  cache: 30s
+fields:
+  - {name: sku, type: data, label: {id: SKU}, in_list: true}
+  - {name: title, type: data, label: {id: Nama produk}, in_list: true}
+  - {name: status, type: select, label: {id: Status}, in_list: true, options: [{value: aktif, label: {id: Aktif}}, {value: arsip, label: {id: Arsip}}]}
+  - {name: stock, type: int, label: {id: Stok}, in_list: true}
+  - {name: price, type: currency, label: {id: Harga}, in_list: true}
+  - {name: outlet, type: link, to: outlet, label: {id: Outlet}}
+  - {name: updated, type: date, label: {id: Diperbarui}}
+permissions:
+  - {role: gudang, read: true}
+  - {role: auditor, read: true, if: "stock > 0"}

@@ -156,6 +156,9 @@ func (h *HookCtx) setSubmitted(model, name string, fields map[string]any, allow 
 	if m == nil {
 		return nil, notFound("model " + model)
 	}
+	if m.IsVirtual() { // contract 0157 §5
+		return nil, virtualReadOnly(m)
+	}
 	if m.AppendOnly { // contract 0026: a hook writes new ledger rows, never changes one
 		return nil, appendOnly(m)
 	}

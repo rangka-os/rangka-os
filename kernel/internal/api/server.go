@@ -283,6 +283,10 @@ func (s *Server) authed(h func(w http.ResponseWriter, r *http.Request, c *caller
 			return
 		}
 		c := &caller{p: p, actor: Actor(p)}
+		if err := s.virtualGate(r); err != nil { // contract 0157 §5: only the read routes reach a virtual model
+			fail(w, err)
+			return
+		}
 		errlog.SetCaller(r.Context(), c.actor.Org, c.actor.ID) // a 5xx of this request is entered in this org's error log (contract 0131 §1)
 		// the request profiler learns the organisation (contract 0155): one atomic load while no recording runs
 		if s.Profiler.Active() {

@@ -120,6 +120,9 @@ func (e *Engine) ActionAllowed(ctx context.Context, a Actor, m *meta.Model, act 
 // (contract 0139 §5) runs its flow with the record as the event; its calls with answer: are sent within the request,
 // and the result is {record: the record as it is now, flow: the run, message: the flow's returned text, waiting_call}.
 func (e *Engine) RunAction(ctx context.Context, a Actor, model, name, action string, args map[string]any, opts ActionOpts) (*ActionResult, error) {
+	if err := e.VirtualRefusal(model, true); err != nil { // contract 0157 §5
+		return nil, err
+	}
 	var out *ActionResult
 	rctx := ctx
 	if m := e.Reg().Model(model); m != nil {

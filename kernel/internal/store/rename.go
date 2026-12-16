@@ -146,7 +146,7 @@ func TreeDepth(ctx context.Context, q pg.Querier, org string, m *meta.Model, nam
 // record from of model: a link field, an x_ link, a child row, a multilink or a dynamic link (contract 0124 §5).
 func SubmittedLinking(ctx context.Context, q pg.Querier, reg *meta.Registry, org, model, from string) (string, error) {
 	for _, rm := range reg.InstalledModels() {
-		if rm.IsChild || !rm.IsSubmittable {
+		if rm.IsChild || !rm.IsSubmittable || rm.IsVirtual() {
 			continue
 		}
 		names, err := RecordsLinking(ctx, q, reg, org, rm, model, from)

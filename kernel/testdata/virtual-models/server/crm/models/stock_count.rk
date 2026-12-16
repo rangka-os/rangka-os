@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# Contract 0157: a stored count per outlet; sku links to the virtual model as a plain value.
+name: stock_count
+label: {id: Hitung stok}
+fields:
+  - {name: item, type: data, label: {id: Barang}, in_list: true}
+  - {name: outlet, type: link, to: outlet, label: {id: Outlet}, in_list: true}
+  - {name: qty, type: int, label: {id: Jumlah}, in_list: true}
+  - {name: sku, type: link, to: marketplace_stock, label: {id: Produk marketplace}}
+permissions:
+  - {role: gudang, read: true}
+  - {role: auditor, read: true, if: "qty > 0"}

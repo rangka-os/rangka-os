@@ -363,7 +363,7 @@ func (o *op) checkValues(m *meta.Model, rec store.Record, prefix string) ([]Issu
 				continue
 			}
 			tm := o.registry().Model(f.To)
-			if tm == nil {
+			if tm == nil || tm.IsVirtual() { // contract 0157 §5: a link into a virtual model is a plain value
 				continue
 			}
 			// for key share (contract 0106 §6): a delete of the target waits for this save and then sees its link
@@ -393,7 +393,7 @@ func (o *op) checkValues(m *meta.Model, rec store.Record, prefix string) ([]Issu
 		case "multilink":
 			tm := o.registry().Model(f.To)
 			names := store.MultilinkNames(rec[f.Name])
-			if tm == nil || len(names) == 0 {
+			if tm == nil || tm.IsVirtual() || len(names) == 0 {
 				continue
 			}
 			if len(names) > store.MultilinkMax {
@@ -546,6 +546,9 @@ func (o *op) create(model string, input map[string]any, opts CreateOpts) (*Resul
 	}
 	if m.IsChild {
 		return nil, badRequest(model + " rows are saved through their parent document")
+	}
+	if m.IsVirtual() { // contract 0157 §5: read-only for everyone
+		return nil, virtualReadOnly(m)
 	}
 	if m.AppendOnly && (opts.client || o.manualRun) {
 		return nil, appendOnly(m)
@@ -708,6 +711,9 @@ func (e *Engine) getFor(ctx context.Context, a Actor, model, name, action string
 	if err != nil {
 		return nil, err
 	}
+	if m.IsVirtual() { // contract 0157 §2.4
+		return e.getVirtual(ctx, a, m, name, action)
+	}
 	rec, err := store.Get(ctx, e.DB, e.Reg(), a.Org, m, name)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, notFound(model + " " + name)
@@ -805,6 +811,9 @@ func (o *op) update(model, name string, patch map[string]any, authorize, guard b
 	m, err := o.model(model)
 	if err != nil {
 		return nil, err
+	}
+	if m.IsVirtual() { // contract 0157 §5
+		return nil, virtualReadOnly(m)
 	}
 	if m.AppendOnly {
 		return nil, appendOnly(m)
@@ -1007,6 +1016,9 @@ func (o *op) deleteRecord(model, name string) error {
 	if err != nil {
 		return err
 	}
+	if m.IsVirtual() { // contract 0157 §5
+		return virtualReadOnly(m)
+	}
 	if m.AppendOnly {
 		return appendOnly(m)
 	}
@@ -1168,6 +1180,9 @@ func (o *op) submit(model, name string, force bool) (*Result, error) {
 	m, err := o.model(model)
 	if err != nil {
 		return nil, err
+	}
+	if m.IsVirtual() { // contract 0157 §5
+		return nil, virtualReadOnly(m)
 	}
 	if m.AppendOnly { // validation refuses append_only with is_submittable; kept for a registry built otherwise
 		return nil, appendOnly(m)
@@ -1382,6 +1397,9 @@ func (o *op) cancel(model, name string) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	if m.IsVirtual() { // contract 0157 §5
+		return nil, virtualReadOnly(m)
+	}
 	if m.AppendOnly { // validation refuses append_only with is_submittable; kept for a registry built otherwise
 		return nil, appendOnly(m)
 	}
@@ -1469,6 +1487,9 @@ func (o *op) amend(model, name string) (*Result, error) {
 	m, err := o.model(model)
 	if err != nil {
 		return nil, err
+	}
+	if m.IsVirtual() { // contract 0157 §5
+		return nil, virtualReadOnly(m)
 	}
 	if m.AppendOnly { // validation refuses append_only with is_submittable; kept for a registry built otherwise
 		return nil, appendOnly(m)

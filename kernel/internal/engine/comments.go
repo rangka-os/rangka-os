@@ -538,6 +538,9 @@ func (e *Engine) ListComments(ctx context.Context, a Actor, model, name string, 
 // AddComment writes a comment on a record the caller may read (§2), checks its mentions (§5) and tells the members it
 // mentions.
 func (e *Engine) AddComment(ctx context.Context, a Actor, model, name, body string, opt CommentOpts) (*Comment, error) {
+	if err := e.VirtualRefusal(model, false); err != nil { // contract 0157 §5
+		return nil, err
+	}
 	pre, err := precheckCommentBody(body)
 	if err != nil {
 		return nil, err

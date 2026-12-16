@@ -411,6 +411,9 @@ func (s *Server) edgeData(w http.ResponseWriter, r *http.Request, d *auth.Device
 // edgeRows reads every row of model for the device: system read, the outlet's rows only, fields hidden from any
 // staff role dropped.
 func (s *Server) edgeRows(ctx context.Context, d *auth.Device, roles []string, model string) ([]edgeItem, error) {
+	if s.Engine.Reg().Model(model).IsVirtual() { // contract 0157 §5: read live, never copied to a device
+		return []edgeItem{}, nil
+	}
 	sys := engine.Actor{Org: d.Org, ID: "system", System: true}
 	recs, _, err := s.Engine.List(ctx, sys, model, engine.ListOpts{Limit: 1 << 30, Children: true})
 	if err != nil {

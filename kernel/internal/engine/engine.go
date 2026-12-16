@@ -113,6 +113,11 @@ type Engine struct {
 	wfMigrated  atomic.Pointer[meta.Registry] // the registry whose workflow migration finished (workflow_migrate.go)
 	// connectorNotices remembers the kernel.connector.needs_auth events of the current day (contract 0080 §8)
 	connectorNotices dayMemo
+
+	// VirtualCall sends one connector action within the request for a virtual model's source (contract 0157 §3): the
+	// connector runtime's Call (scrubbed, audited, never retried); nil = connector sources answer 502.
+	VirtualCall func(ctx context.Context, org, connector, action string, input map[string]any) (map[string]any, error)
+	virtual     virtualCache // the rows of recent connector source calls (contract 0157 §3)
 }
 
 // New makes an engine with the built-in hooks.

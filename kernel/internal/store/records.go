@@ -540,6 +540,9 @@ func deleteMultilinks(ctx context.Context, q pg.Querier, org string, m *meta.Mod
 
 // Get loads one record with its child rows.
 func Get(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *meta.Model, name string) (Record, error) {
+	if m.IsVirtual() { // contract 0157: no table; the engine reads a virtual record from its source
+		return nil, ErrNotFound
+	}
 	res, err := q.Query(ctx, fmt.Sprintf("select %s from %s where org_id = $1 and name = $2", selectList(m), pg.QuoteIdent(TableName(m.Name))), org, name)
 	if err != nil {
 		return nil, err
@@ -571,6 +574,9 @@ func Exists(ctx context.Context, q pg.Querier, org, model, name string) (bool, e
 
 // All loads every record of a model for an org (children when withChildren).
 func All(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *meta.Model, withChildren bool) ([]Record, error) {
+	if m.IsVirtual() { // contract 0157: no table; the engine reads virtual rows from their source
+		return []Record{}, nil
+	}
 	res, err := q.Query(ctx, fmt.Sprintf("select %s from %s where org_id = $1 order by created_at desc, name desc", selectList(m), pg.QuoteIdent(TableName(m.Name))), org)
 	if err != nil {
 		return nil, err

@@ -19,6 +19,9 @@ func RenameRecordLinks(ctx context.Context, q pg.Querier, reg *meta.Registry, or
 		return nil
 	}
 	for _, rm := range reg.InstalledModels() {
+		if rm.IsVirtual() { // contract 0157 §5: no table holds its links
+			continue
+		}
 		tn := pg.QuoteIdent(TableName(rm.Name))
 		var sets []string
 		var custom []string

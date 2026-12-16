@@ -67,6 +67,9 @@ func (e *Engine) GetFollow(ctx context.Context, a Actor, model, name string) (*F
 
 // SetFollow follows (on) or stops following a record the caller may read (§2).
 func (e *Engine) SetFollow(ctx context.Context, a Actor, model, name string, on bool) (*FollowState, error) {
+	if err := e.VirtualRefusal(model, false); err != nil { // contract 0157 §5
+		return nil, err
+	}
 	var out *FollowState
 	err := e.run(ctx, a, func(o *op) error {
 		m, _, err := o.commentRecord(model, name, true)

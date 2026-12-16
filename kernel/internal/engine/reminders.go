@@ -150,6 +150,9 @@ func (o *op) memberZone(user int64) *time.Location {
 
 // SetReminder is POST /r/{model}/{name}/reminders: a reminder for the caller on a record they may read (§3, §4).
 func (e *Engine) SetReminder(ctx context.Context, a Actor, model, name string, in ReminderInput) (*ReminderOut, error) {
+	if err := e.VirtualRefusal(model, false); err != nil { // contract 0157 §5
+		return nil, err
+	}
 	if len(in.Note) > 4*ReminderNoteMax+256 {
 		return nil, reminderInvalid("note", "too_long", fmt.Sprintf("Catatan paling panjang %d karakter.", ReminderNoteMax))
 	}

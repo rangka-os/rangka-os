@@ -23,6 +23,9 @@ var mergePolicy = meta.Approval{Name: "owner", Approvers: []string{"owner"},
 // Rename renames record name of model to newName or, with merge, merges it into the existing record newName. A merge
 // that waits for the owner's approval answers the source with Held set.
 func (e *Engine) Rename(ctx context.Context, a Actor, model, name, newName string, merge bool) (*Result, error) {
+	if err := e.VirtualRefusal(model, true); err != nil { // contract 0157 §5
+		return nil, err
+	}
 	var res *Result
 	err := e.run(ctx, a, func(o *op) error {
 		var err error
@@ -212,6 +215,9 @@ func (o *op) moveReferences(m *meta.Model, from, to, rid string, merge bool) err
 	}
 	var bulkLinks []store.BulkEditLink
 	for _, rm := range reg.InstalledModels() {
+		if rm.IsVirtual() { // contract 0157: never bulk edited
+			continue
+		}
 		for _, f := range rm.Fields {
 			if (f.Type == "link" || f.Type == "multilink") && f.To == m.Name {
 				bulkLinks = append(bulkLinks, store.BulkEditLink{Model: rm.Name, Field: f.Name})
@@ -237,7 +243,7 @@ func (o *op) moveReferences(m *meta.Model, from, to, rid string, merge bool) err
 	}
 	var binned []string
 	for _, rm := range reg.InstalledModels() {
-		if rm.IsChild || !linksTo(reg, rm, m.Name) {
+		if rm.IsChild || rm.IsVirtual() || !linksTo(reg, rm, m.Name) {
 			continue
 		}
 		o.touched[rm.Name] = true // their cached lists and dashboards read the new names

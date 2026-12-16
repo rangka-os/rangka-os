@@ -150,6 +150,9 @@ func SingleIndex(model string) string { return identName(TableName(model) + "_" 
 func Tables(reg *meta.Registry) []Table {
 	var out []Table
 	for _, m := range reg.InstalledModels() {
+		if m.IsVirtual() { // contract 0157 §1: no table
+			continue
+		}
 		out = append(out, ModelTable(m))
 		if m.IsChild { // a table row holds no multilink (validator multilink_child)
 			continue

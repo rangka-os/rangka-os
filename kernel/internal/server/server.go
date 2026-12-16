@@ -622,6 +622,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.Sched.SetPolls(cfg.Org, pollSpecs(reg))
 	e.CallTarget = callTarget
 	e.CallEnvironment = callEnvironment
+	e.VirtualCall = s.virtualCall // contract 0157 §3: a virtual model's connector source, within the request
 	// a run a person started sends its calls with answer: within the request (contract 0139 §2)
 	e.RunJob = func(ctx context.Context, id int64, timeout time.Duration) (engine.JobOutcome, error) {
 		o, err := s.Queue.RunNow(ctx, id, timeout)
@@ -1325,6 +1326,18 @@ func (s *Server) runCallJob(ctx context.Context, j *jobs.Job) (any, error) {
 		res["resume_job"] = id
 	}
 	return res, nil
+}
+
+// virtualCall sends one action of a virtual model's connector source within the request (contract 0157 §3): the
+// runtime's Call, once; a vendor's HTTP 404 is engine.ErrVirtualNotFound (the record a get asked for is gone).
+func (s *Server) virtualCall(ctx context.Context, org, connector, action string, input map[string]any) (map[string]any, error) {
+	ctx = pg.WithOrg(ctx, org)
+	out, err := s.Connectors.Call(ctx, org, connector, action, input)
+	var ce *connectors.CallError
+	if errors.As(err, &ce) && ce.Status == http.StatusNotFound {
+		return nil, engine.ErrVirtualNotFound
+	}
+	return out, err
 }
 
 // runPollJob runs one poll of a connector trigger (contract 0002 §A.1).

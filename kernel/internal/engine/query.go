@@ -171,7 +171,13 @@ func (e *Engine) matchingIn(ctx context.Context, q pg.Querier, a Actor, m *meta.
 		return nil, err
 	}
 	children := opts.Children || strings.Contains(opts.Filter, ".")
-	all, err := store.All(ctx, q, e.Reg(), a.Org, m, children)
+	var all []store.Record
+	byVendor := false // contract 0157 §2.3: a vendor that searched q itself is not second-guessed
+	if m.IsVirtual() {
+		all, byVendor, err = e.virtualRows(ctx, a, m, opts)
+	} else {
+		all, err = store.All(ctx, q, e.Reg(), a.Org, m, children)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, requestCancelled()
@@ -226,7 +232,7 @@ func (e *Engine) matchingIn(ctx context.Context, q pg.Querier, a Actor, m *meta.
 				continue
 			}
 		}
-		if text != "" && !matchText(m, r, text, hidden) && !e.matchLinkTitle(ctx, a, rs, m, r, text, titles, links) {
+		if text != "" && !byVendor && !matchText(m, r, text, hidden) && !e.matchLinkTitle(ctx, a, rs, m, r, text, titles, links) {
 			continue
 		}
 		out = append(out, r)
@@ -279,7 +285,7 @@ func (e *Engine) readableLink(ctx context.Context, a Actor, rs *RowScope, to, na
 // must fail on it instead of reading the record as missing (a predicate like grand_total == 0 would match).
 func (e *Engine) readableLinkErr(ctx context.Context, a Actor, rs *RowScope, to, name string, links map[string]map[string]any) (store.Record, bool, error) {
 	tm := e.Reg().Models[to]
-	if tm == nil || name == "" {
+	if tm == nil || name == "" || tm.IsVirtual() { // contract 0157 §5: a link into a virtual model is a plain value
 		return nil, false, nil
 	}
 	rec, err := store.Get(ctx, e.DB, e.Reg(), a.Org, tm, name)

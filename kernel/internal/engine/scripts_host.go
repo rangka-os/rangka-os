@@ -265,6 +265,9 @@ func (h *scriptHost) writeModel(op, model string) (*meta.Model, error) {
 	if err != nil {
 		return nil, refused("%s: %v", op, err)
 	}
+	if m.IsVirtual() { // contract 0157 §5
+		return nil, refused("%s: %s is a virtual model; it is read-only (contract 0157 §5)", op, model)
+	}
 	if m.AppendOnly {
 		return nil, refused("%s: %s is a ledger; a script never writes a ledger or stock row (contract 0108 §3)", op, model)
 	}

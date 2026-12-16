@@ -12,6 +12,9 @@ import (
 )
 
 // Actions are the permission actions of a model's permissions: list (schema 0.4 $defs.permission).
+// virtualWriteAction are the actions a virtual model refuses for everyone (contract 0157 §5).
+var virtualWriteAction = map[string]bool{"create": true, "write": true, "delete": true, "import": true, "submit": true, "cancel": true, "amend": true, "rename": true}
+
 var Actions = []string{"read", "create", "write", "delete", "submit", "cancel", "amend", "export", "import", "print", "customize", "rename"}
 
 var knownAction = func() map[string]bool {
@@ -313,6 +316,12 @@ func (e *Engine) Authorize(ctx context.Context, a Actor, model, action string, r
 	if m := e.Reg().Model(model); m != nil && m.AppendOnly && (action == "create" || action == "write" || action == "delete" || action == "import") {
 		return appendOnly(m)
 	}
+	if m := e.Reg().Model(model); m.IsVirtual() && virtualWriteAction[action] { // contract 0157 §5
+		return virtualReadOnly(m)
+	}
+	if m := e.Reg().Model(model); m.IsVirtual() && action == "print" {
+		return VirtualUnsupported(m)
+	}
 	if err := e.planReadOnly(a, e.Reg().Model(model), action, rec); err != nil { // attachments, print (contract 0028 §4)
 		return err
 	}
@@ -345,9 +354,9 @@ func (e *Engine) Unconditional(a Actor, model, action string) bool {
 // Allowed gives the model-level answer for every action (conditional grants count as allowed), for /meta.
 func (e *Engine) Allowed(a Actor, model string) map[string]bool {
 	out := make(map[string]bool, len(Actions))
-	ledger, renames := false, false
+	ledger, renames, virtual := false, false, false
 	if m := e.Reg().Model(model); m != nil {
-		ledger, renames = m.AppendOnly, m.AllowRename()
+		ledger, renames, virtual = m.AppendOnly, m.AllowRename(), m.IsVirtual()
 	}
 	for _, act := range Actions {
 		out[act] = e.authorize(context.Background(), e.DB, nil, a, model, act, nil) == nil
@@ -356,6 +365,9 @@ func (e *Engine) Allowed(a Actor, model string) map[string]bool {
 		}
 		if act == "rename" && !renames {
 			out[act] = false // contract 0124 §1: only a model with allow_rename renames
+		}
+		if virtual && (virtualWriteAction[act] || act == "print" || act == "customize") {
+			out[act] = false // contract 0157 §5: read-only; nothing printed from a record kept nowhere
 		}
 	}
 	return out

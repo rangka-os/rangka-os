@@ -64,7 +64,7 @@ type SharedPage struct {
 }
 
 // shareable reports whether a model's records may be shared, followed and tagged: a document model, not a child.
-func shareable(m *meta.Model) bool { return m != nil && !m.IsChild }
+func shareable(m *meta.Model) bool { return m != nil && !m.IsChild && !m.IsVirtual() }
 
 // isPermissionErr reports whether err is a refusal by grant or row scope (the only refusals a share can lift).
 func isPermissionErr(err error) bool {
@@ -210,6 +210,9 @@ type ShareInput struct {
 
 // Share shares a record with a member, or changes the access of their live share (§4.1). created reports a new share.
 func (e *Engine) Share(ctx context.Context, a Actor, model, name string, in ShareInput) (out *ShareOut, created bool, err error) {
+	if err := e.VirtualRefusal(model, false); err != nil { // contract 0157 §5
+		return nil, false, err
+	}
 	if in.Access != ShareRead && in.Access != ShareWrite {
 		return nil, false, assignInvalid("access", "invalid", "Akses harus read atau write.")
 	}

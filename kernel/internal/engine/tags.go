@@ -104,6 +104,9 @@ func tagInvalid(code, msg string) error { return assignInvalid("tags", code, msg
 
 // SetTags makes a record's tags exactly tags (§3), audited as tags.changed with what was added and removed.
 func (e *Engine) SetTags(ctx context.Context, a Actor, model, name string, tags []string) (*TagList, error) {
+	if err := e.VirtualRefusal(model, false); err != nil { // contract 0157 §5
+		return nil, err
+	}
 	var clean []string
 	seen := map[string]bool{}
 	for _, raw := range tags {

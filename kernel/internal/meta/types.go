@@ -643,6 +643,9 @@ func parseModel(app string, doc *rk.Doc) *Model {
 	}
 	m.Single = boolean(raw, "single") && !m.IsChild
 	m.Virtual = parseVirtual(raw) // contract 0157
+	if m.Virtual != nil {         // no table: no history, no Sampah (contract 0157 §5)
+		m.TrackChanges, m.Trash = false, false
+	}
 	m.byName = indexFields(m.Fields)
 	return m
 }

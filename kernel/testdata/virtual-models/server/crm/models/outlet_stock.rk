@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# Contract 0157: stock per outlet summed from stock_count by a read-only statement, under the caller's row scope.
+name: outlet_stock
+label: {id: Stok per outlet}
+virtual:
+  source: query
+  models: [stock_count]
+  query: |
+    select s.outlet as name, sum(s.qty) as qty, count(*) as lines, :today as as_of
+    from stock_count s group by s.outlet
+fields:
+  - {name: qty, type: int, label: {id: Jumlah}, in_list: true}
+  - {name: lines, type: int, label: {id: Baris}, in_list: true}
+  - {name: as_of, type: date, label: {id: Per tanggal}}
+permissions:
+  - {role: gudang, read: true}
+  - {role: auditor, read: true}

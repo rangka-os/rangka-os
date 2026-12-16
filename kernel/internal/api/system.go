@@ -396,6 +396,9 @@ func (s *Server) orgUsage(ctx context.Context, org string) map[string]any {
 		}
 	}
 	for _, m := range reg.InstalledModels() {
+		if m.IsVirtual() { // contract 0157: no table, no stored records
+			continue
+		}
 		if n, err := store.Count(ctx, s.DB, org, m.Name); err == nil {
 			records += n
 			if m.Name == "outlet" {

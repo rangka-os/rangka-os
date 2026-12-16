@@ -72,6 +72,9 @@ var errRollback = errors.New("rollback")
 // rolls everything back. Nothing is committed on a dry run, so no row, NOTIFY, queued job or OnWrite
 // call survives it.
 func (e *Engine) CreateMany(ctx context.Context, a Actor, model string, inputs []map[string]any, opts ManyOpts) ([]ManyResult, error) {
+	if err := e.VirtualRefusal(model, true); err != nil { // contract 0157 §5
+		return nil, err
+	}
 	items := make([]ImportItem, len(inputs))
 	for i, in := range inputs {
 		items[i] = ImportItem{Input: in}
@@ -86,6 +89,9 @@ func (e *Engine) CreateMany(ctx context.Context, a Actor, model string, inputs [
 // rolls everything back. A target's validation error is kept per target and the records that use it are not tried
 // (ErrTargetFailed).
 func (e *Engine) ImportMany(ctx context.Context, a Actor, model string, targets []ImportTarget, items []ImportItem, opts ManyOpts) (tres []ManyResult, out []ManyResult, err error) {
+	if err := e.VirtualRefusal(model, true); err != nil { // contract 0157 §5
+		return nil, nil, err
+	}
 	err = e.run(ctx, a, func(o *op) error {
 		tres = make([]ManyResult, len(targets)) // per attempt (contract 0025)
 		out = make([]ManyResult, len(items))

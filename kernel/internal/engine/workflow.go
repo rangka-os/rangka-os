@@ -55,6 +55,9 @@ type verbOverlay struct {
 
 // Transition runs transition on model/name as a (§3). A kernel actor runs it as Go code: only auto transitions.
 func (e *Engine) Transition(ctx context.Context, a Actor, model, name, transition string, values map[string]any) (*TransitionResult, error) {
+	if err := e.VirtualRefusal(model, true); err != nil { // contract 0157 §5
+		return nil, err
+	}
 	var res *TransitionResult
 	err := e.run(ctx, a, func(o *op) error {
 		m, err := o.model(model)

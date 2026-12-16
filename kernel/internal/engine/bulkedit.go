@@ -55,7 +55,7 @@ func BulkEditableType(t string) bool { return listEditableTypes[t] || bulkOnlyTy
 
 // listEditableModel reports whether a list may edit records of m at all: a document model, not single, not a ledger.
 func listEditableModel(m *meta.Model) bool {
-	return m != nil && !m.IsChild && !m.Single && !m.AppendOnly
+	return m != nil && !m.IsChild && !m.Single && !m.AppendOnly && !m.IsVirtual()
 }
 
 // ListEditable reports whether a may edit field f of m from a list (§1): its type, no compute, not read-only (for
@@ -161,6 +161,9 @@ func bulkNotEditable(f *meta.Field, sent string) error {
 // StartBulkEdit checks a bulk edit request (§3 Start), stores it and queues its job. via is the caller's principal kind
 // (session, dev): the job falls back to the actor captured here only for the dev-open user, who is no member.
 func (e *Engine) StartBulkEdit(ctx context.Context, a Actor, via string, in BulkEditInput) (*BulkEdit, error) {
+	if err := e.VirtualRefusal(in.Model, true); err != nil { // contract 0157 §5
+		return nil, err
+	}
 	ctx = pg.WithOrg(ctx, a.Org)
 	m := e.Reg().Model(in.Model)
 	if m == nil || m.IsChild {

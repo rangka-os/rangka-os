@@ -81,6 +81,9 @@ func Find(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *
 // never waits for those; a write that changes the name or a unique field upgrades it to for update, and a delete takes
 // for update (LockForDelete).
 func GetForUpdate(ctx context.Context, q pg.Querier, reg *meta.Registry, org string, m *meta.Model, name string) (Record, error) {
+	if m.IsVirtual() { // contract 0157: nothing to lock
+		return nil, ErrNotFound
+	}
 	res, err := q.Query(ctx, fmt.Sprintf("select 1 from %s where org_id = $1 and name = $2 for no key update", pg.QuoteIdent(TableName(m.Name))), org, name)
 	if err != nil {
 		return nil, err

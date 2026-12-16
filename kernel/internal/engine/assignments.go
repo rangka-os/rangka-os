@@ -406,6 +406,9 @@ func (o *op) assignedNotice(m *meta.Model, name string, r *store.Assignment, to 
 // Assign hands a record the caller may read to members who may read it (§2–§5): one open assignment per assignee
 // (an assignee who already has one gets it back unchanged), each new one audited and told to its assignee.
 func (e *Engine) Assign(ctx context.Context, a Actor, model, name string, in AssignInput, opt AssignOpts) (*AssignResult, error) {
+	if err := e.VirtualRefusal(model, false); err != nil { // contract 0157 §5
+		return nil, err
+	}
 	ids := []int64{}
 	seen := map[int64]bool{}
 	for _, id := range in.Assignees {

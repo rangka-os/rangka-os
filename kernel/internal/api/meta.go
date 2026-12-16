@@ -93,6 +93,10 @@ func (s *Server) metaFor(ctx context.Context, e *engine.Engine, a engine.Actor, 
 			raw["workflow"] = workflowServed(wf)
 		}
 		raw["prints"] = printsMeta(reg, m.Name)
+		if m.IsVirtual() { // contract 0157 §7: the source, not its statement or action mapping
+			raw["virtual"] = virtualServed(reg, m)
+			raw["prints"] = []any{}
+		}
 		if !m.IsChild { // contract 0101 §6: whether the model keeps a history (false for append_only too)
 			raw["track_changes"] = m.TrackChanges
 			raw["trash"] = m.Trash         // contract 0104 §8: whether a delete goes to Sampah

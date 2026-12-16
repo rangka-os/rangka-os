@@ -56,6 +56,18 @@ function validate(doc, ctx) {
 `ctx` carries `run_id` (stable across retries of one queued run, so a script can make itself idempotent), `script`,
 `on`, `model`, `before` and, for `api`, `caller`. The form events never run on the server.
 
+An app's script can also check or fill another app's document: `extends: <model>.<event>` replaces `model:` and
+`on:` (`before_save`, `validate`, `after_save`, `after_submit` or `after_cancel` of a model of a unit the app
+requires). It runs after the model's own scripts of that event, in the order `after:` and `before:` declare between
+units ([contract 0156](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0156-extension-points-between-apps.md)).
+
+```yaml
+script: cek_limit
+extends: sales_order.validate
+after: [pajak]
+runs: [form, server]
+```
+
 ## What a script can call
 
 Every call goes through the engine as the script's identity: grants, row scope, field visibility, rules and the

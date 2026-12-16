@@ -168,6 +168,33 @@ the record as the flows left it. Writes made by a flow, by a connector event flo
 record-event flows, so a flow cannot trigger itself.
 Money and stock never depend on a flow driven by an LLM.
 
+## Extending another app's documents
+
+A module or an app adds behaviour to another unit's model with `extends: <model>.<event>` in place of `on:`
+([contract 0156](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0156-extension-points-between-apps.md)).
+The flow is a record-event flow in every other way; what `extends:` adds is the declaration and an order:
+
+```yaml
+# modules/pajak/flows/ppn_faktur.rk
+name: ppn_faktur
+label: {id: Catat PPN keluaran}
+extends: sales_invoice.submitted
+after: [accounting]        # run after accounting's extensions of this event
+steps:
+  - {create: tax_entry, set: {invoice: event.name, amount: event.tax_amount}}
+```
+
+- A flow extends `created`, `updated`, `submitted`, `cancelled`, `deleted` or `transitioned`; a script
+  (`extends: sales_order.validate` in place of `model:` and `on:`) extends `before_save`, `validate`, `after_save`,
+  `after_submit` or `after_cancel`.
+- The model must belong to a unit the extender names in `requires:` or `optional:` (an app: `modules:` or
+  `optional:`), never its own. The site company module may extend any installed model.
+- It runs only when both units are installed: extending an `optional:` module's model is inert where it is absent.
+- Order of one write: the event's own `on:` flows by name, then the extensions. Between extensions, `after: [unit]`
+  and `before: [unit]` decide; otherwise unit name, then file name. A cycle is the validator error `extends_cycle`.
+- The process canvas lists an extension on its stage as "Tambahan dari <app> · ke-2 dari 3", and the catalogue shows
+  what a module extends and who extends it.
+
 ## When a value changes
 
 `on: <model>.changed` runs after an update, a submit, a cancel or a workflow transition that gave one of the watched

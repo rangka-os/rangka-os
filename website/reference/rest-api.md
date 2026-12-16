@@ -767,7 +767,7 @@ A process is a declared `processes/<name>.rk` file or one inferred from an app's
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/processes` | `{data: [{name, label, inferred, stages, source}]}`, only processes with a stage the caller may read |
-| GET | `/processes/{name}` | `{name, label, inferred, source, groups, nodes, edges, layout}`; 404 `not_found` for an unknown process or one with no visible stage |
+| GET | `/processes/{name}` | `{name, label, inferred, source, groups, nodes, edges, layout}`; 404 `not_found` for an unknown process or one with no visible stage. The trigger of an extension another unit declares (contract 0156) carries `extension: {unit, unit_title, event, order, of, after, before}`, and consecutive extensions of one event are joined by edges of kind `extension` |
 | POST | `/processes/{name}/ops` | `{edits: [{node, key, value}]}` → `{title, ops}`; compute only. 400 `bad_edit` for an unknown or hidden node or key. Send the result to `POST /changesets` |
 | PUT | `/processes/{name}/layout` | `{groups: {id: {collapsed?, x?, y?}}, nodes: {id: {x, y}}}` → 200 layout, written to `site/canvas/<name>.json`. Owner only (403 `permission_denied`); 400 `bad_layout` for other keys |
 
@@ -787,7 +787,7 @@ A process is a declared `processes/<name>.rk` file or one inferred from an app's
 | GET | `/files` · `/files/{path}` | Every metadata file with kind and layer; one file's text and parsed form (`/files/meta/…` is an older alias) |
 | POST | `/tokens` | Create an API token: `{name, expires_in_days, scopes}` → `201`, the token shown once; scopes are `secrets:write`, `secrets:host` (an owner only), `members:write` and `webhooks:write` (an owner only). Browser sessions only: a token caller gets `403 forbidden` |
 | GET | `/plan` | The tenant's plan, every plan of `features.rk`, usage against the limits (`ok`, `near` from 80%, `full`, `over`), notices and what is read-only after a downgrade ([contract 0028](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0028-plan-limits.md)) |
-| GET | `/catalogue` | Every module, app and connector this kernel can install, with its state for the site; for people who may propose change sets. Read only for now ([contract 0036](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0036-catalogue-in-the-platform.md)) |
+| GET | `/catalogue` | Every module, app and connector this kernel can install, with its state for the site; for people who may propose change sets. Read only for now ([contract 0036](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0036-catalogue-in-the-platform.md)). Module and app entries carry `extends` (`[{kind, name, model, model_label, event, after, before}]`) and `extended_by` (`[{unit, kind, name, model, event}]`, in run order), contract 0156 |
 
 ### Audit log and access log (contract 0123)
 

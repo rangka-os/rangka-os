@@ -293,6 +293,22 @@ and `steps` (flow steps).
   and warns (`patch_not_idempotent`) when the second run still writes.
 - Organisations never write patches: their data changes are flows, imports or people.
 
+## 7a2. Extending another app's documents (app authors)
+
+When a module or app must add a check or a posting to a model of another unit, declare it (contract 0156) instead
+of an `on:` flow on that model or an overlay:
+
+- A flow: `extends: <model>.<event>` replaces `on:` (`created`, `updated`, `submitted`, `cancelled`, `deleted`,
+  `transitioned`). A script: `extends: <model>.<event>` replaces `model:` and `on:` (`before_save`, `validate`,
+  `after_save`, `after_submit`, `after_cancel`).
+- Only models of units the manifest names in `requires:` or `optional:` (an app: `modules:` or `optional:`), never
+  the unit's own model (`extends_own`, `extends_requires`). `optional:` makes it inert where that module is absent.
+- Order with `after: [unit]` / `before: [unit]` when it matters (tax after the journal); otherwise extensions run by
+  unit, then file name, always after the event's own flows and scripts. Never create a cycle (`extends_cycle`).
+- An extension flow is never run by `run_flow` or a flow action (`extends_called`). `changed` and `date` are not
+  extension points: use `on:` for them.
+- Organisations do not need it: a site flow with `on:` already sees every model.
+
 ## 7b. Scripts: the last way out
 
 A script (contract 0108) is JavaScript the kernel runs in a sandbox: `scripts/<name>.rk` (`script`, `model`, `on`,

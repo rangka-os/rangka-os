@@ -88,9 +88,11 @@ environment), 0101 (record uids), 0134 (data patches) · Issue: rangka-os/rangka
   records as of its first read of them. Two writers of the same row still conflict (40001, which the engine runs
   again), but a transaction that reads records, then takes a lock, then counts rows to decide whether to insert would
   not see what the previous lock holder committed. The booking page (0130 §4) therefore takes its advisory lock first
-  in the create's transaction (`engine.WithInsertLock`, the same lock again in its insert check). Other find-or-create
-  paths behind an advisory lock (a hook's `find` with create, an employee record sync) keep their order: in database
-  mode, two of them racing in transactions that already read records may both create (see What stays out).
+  in the create's transaction (`engine.WithInsertLock`, the same lock again in its insert check). Every other
+  find-or-create path behind a lock (a hook's `find` with create, a flow's check then write, an employee record sync,
+  a tree's re-parent, the outlet limit) is race-safe since contract 0162 §2: a unit of work notes the control
+  database's snapshot when it starts, a lock whose last holder committed after that runs it again, and the retry takes
+  that lock before its snapshot.
 - The kernel role needs `CREATEDB` and the right to create the `postgres_fdw` extension (a superuser, or
   `rds_superuser` on RDS); a non-superuser role connects to the org databases with its password.
 
@@ -199,9 +201,10 @@ restoring a backup into a new database started in another mode moves an installa
 - Org databases on another server than the one in `RANGKA_DB_ISOLATION_HOST`, and per-organisation credentials: one
   role reaches every org database.
 - A move between modes while the kernel runs.
-- Read-committed reads of an organisation's records in database mode. The find-or-create paths that lock after reading
-  records (hook `find` with create, employee record sync) are not reordered; running every database-mode transaction
-  serializable would make Postgres catch those races, at the price of retries on kernel tables, and is a follow-up.
+- Read-committed reads of an organisation's records in database mode: a unit of work still reads them as of its first
+  read. The race this left in find-or-create paths that lock after reading records (hook `find` with create, employee
+  record sync) is fixed by contract 0162 §2 (a start snapshot checked by every such lock, and a retry that takes the
+  lock first), in every mode, without running transactions serializable.
 
 ## Consequences
 

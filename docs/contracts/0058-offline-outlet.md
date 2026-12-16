@@ -206,6 +206,8 @@ Status: accepted (15 Nov 2026) · Owner of the change: rangka-os (kernel, web ap
 - Nothing in a heartbeat changes money, stock or numbering; it is status only.
 - rangka-edge also sends its scanners and scales (`devices`) and its self-update (`update`); the kernel keeps both
   (contract 0138 §4).
+- rangka-edge also sends a printer's real-time status (`paper`, `cover`, `online`, `checked_at`); the kernel keeps
+  known values, shows them, and tells the outlet and head office once when a printer's paper runs out (contract 0162 §1).
 
 ## Conflict rules (0006 §5, restated for this path)
 1. Sales win: the kernel accepts the prices and discounts the device charged; a difference with the current price

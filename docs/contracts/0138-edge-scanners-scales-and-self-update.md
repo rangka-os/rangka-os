@@ -111,6 +111,7 @@ rejected event:
   refused | error, anything else `unknown`; version 64, error 200.
 
 Both are optional and stored only when sent (a browser sends neither); `GET /api/v1/devices` returns them in `status`.
+Printers gain rangka-edge's real-time status (`paper`, `cover`, `online`, `checked_at`) in contract 0162 §1.
 Pengaturan › **Perangkat outlet** (`#/pengaturan/perangkat`, owner and head office) shows the paired devices per outlet
 with their last heartbeat (version, queue, printers, scanners and scales, update state) and the outlet's update form.
 

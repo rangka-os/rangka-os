@@ -67,6 +67,11 @@ audit:     {retention_days: 365}                    # see "Audit log" below
 - `database` mode needs a role with `CREATEDB` that may create the `postgres_fdw` extension. Set
   `RANGKA_DB_ISOLATION_HOST` (`host[:port]`) when the database server reaches itself at another address than the kernel
   does.
+- In `database` mode a unit of work reads an organisation's records as of its first read of them. A find-or-create
+  behind a lock (a stock balance, a lot, a flow that checks before it writes, a member's user record) still creates
+  once: each unit of work notes the control database's snapshot when it starts, a lock released after that runs it
+  again, and the retry takes that lock first ([contract
+  0162](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0162-printer-status-and-fresh-locks.md)).
 
 ## Secrets
 

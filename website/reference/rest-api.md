@@ -518,7 +518,7 @@ rangka-edge updates itself per outlet ([contract 0138](https://github.com/rangka
 
 | Method | Path | |
 | --- | --- | --- |
-| GET | `/devices?outlet=` | `{items: [{id, outlet, code, name, kind, revoked_at, last_seen_at, status, status_at}]}`; `status` is the last heartbeat: version, queue, printers, and from rangka-edge `devices` (scanners and scales: name, driver, status, error, last_read_at) and `update` (state, version, error, checked_at) |
+| GET | `/devices?outlet=` | `{items: [{id, outlet, code, name, kind, revoked_at, last_seen_at, status, status_at}]}`; `status` is the last heartbeat: version, queue, printers, and from rangka-edge `devices` (scanners and scales: name, driver, status, error, last_read_at) and `update` (state, version, error, checked_at); a printer rangka-edge asks for its real-time status also has `paper` (ok, near_end, out), `cover` (closed, open), `online` and `checked_at` (contract 0162) |
 | GET | `/devices/updates` | `{items: [{outlet, mode: rollout \| hold, manifest_url, version, updated_by, updated_at}]}` |
 | PUT | `/devices/updates/{outlet}` | `{mode, version?, manifest_url?}` → the setting; a hold needs a version like `1.4.2`, a manifest must be `https://`; 422 `update_invalid`, `unknown_outlet`; rangka-edge reads it from `/edge/config` as `update: {manifest_url, version}` |
 | DELETE | `/devices/updates/{outlet}` | `204`: the outlet's devices follow their own release source again |

@@ -113,6 +113,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0156](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0156-extension-points-between-apps.md) | Extension points between apps: a flow or a script declares `extends: <model>.<event>` on a model of a unit it requires, ordered by `after:`/`before:` between units, shown in the process canvas and the catalogue | implemented |
 | [0155](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0155-request-profiler.md) | Request profiler: an owner records one organisation's requests with their SQL statements and timings for up to 30 minutes | implemented |
 | [0158](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0158-web-pages-and-blog.md) | Web pages and a blog: `type: page` portal pages of blocks (hero, Markdown, gallery, a menu read from a catalogue, map, contact through an intake form) rendered as cacheable HTML on the server, posts with categories, pictures, sitemap and robots, edited from Halaman publik as change sets | implemented |
+| [0157](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0157-virtual-models.md) | Virtual models: `virtual:` (source `connector` or `query`) reads a model's records from a connector action or a read-only statement over the organisation's own models, with no table; grants, row scope and filters apply after the fetch; read-only, every write path refused | implemented |
 
 The base contract (v0) follows.
 

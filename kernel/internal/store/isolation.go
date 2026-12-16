@@ -987,3 +987,13 @@ func alignOrgColumns(ctx context.Context, db *pg.Pool, database string, tables [
 	}
 	return nil
 }
+
+// DesiredTables are reg's catalogue tables as the recorded mode stores them (Tables, partitioned in schema and
+// database mode): what the migrator plans against, for a preview that must plan the same steps.
+func DesiredTables(ctx context.Context, q pg.Querier, reg *meta.Registry) ([]Table, error) {
+	st, err := IsolationOf(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	return isolate(Tables(reg), st.Mode), nil
+}

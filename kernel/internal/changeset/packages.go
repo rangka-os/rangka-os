@@ -574,7 +574,11 @@ func (s *Service) plannedSteps(ctx context.Context, reg *meta.Registry, live *st
 	if err != nil {
 		return nil, nil, err
 	}
-	steps, notes := store.PlanSteps(store.Tables(reg), afterLive, time.Now(), false, store.KeepTables(reg))
+	desired, err := store.DesiredTables(ctx, s.DB, reg) // contract 0160: the tables as this installation's mode stores them
+	if err != nil {
+		return nil, nil, err
+	}
+	steps, notes := store.PlanSteps(desired, afterLive, time.Now(), false, store.KeepTables(reg))
 	return append(append([]store.Step{}, data...), steps...), notes, nil
 }
 

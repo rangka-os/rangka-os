@@ -266,6 +266,18 @@ Every step records its reverse.
 - **Change sets never apply destructive DDL.** Validate and preview report such a step as an error that names
   `rangka migrate --allow-destructive`; an operator runs it.
 
+## Tenant isolation
+
+```sh
+rangka isolation show [--json]                      # the recorded mode and where each organisation's records are
+rangka isolation move --to shared|schema|database   # with rangka serve stopped
+```
+
+`db.isolation` (or `RANGKA_DB_ISOLATION`) is recorded by the first migration of a new database and cannot change on a
+live installation ([contract 0160](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0160-tenant-isolation-modes.md)).
+`move` refuses while other sessions are connected to the database (`--force` overrides); a move that stops halfway
+finishes when run again. Set `db.isolation` in `system.rk` to the new mode before the next start.
+
 ## Backup and restore
 
 ```text

@@ -46,6 +46,28 @@ audit:     {retention_days: 365}                    # see "Audit log" below
   action the site names (`notify.whatsapp.call`, `notify.sms.call`). Connectors integrate the business with outside
   services (WhatsApp, SMS, QRIS, marketplaces) — see [Connectors](/ecosystem/connectors).
 
+## Tenant isolation
+
+`db.isolation` says where each organisation's records live ([contract
+0160](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0160-tenant-isolation-modes.md)):
+
+| Mode | Records of an organisation | Kernel tables (users, sessions, jobs, audit…) |
+| --- | --- | --- |
+| `shared` (default) | the shared `r_<model>` tables, kept apart by `org_id` and row-level security | the database in `DATABASE_URL` |
+| `schema` | a partition of every model table in schema `rk_org_<id>` of the same database | the same database |
+| `database` | a database `<db>__<id>` of its own on the same server, reached through `postgres_fdw` | the database in `DATABASE_URL` |
+
+- The first start of a new database records the mode; `RANGKA_DB_ISOLATION` in the operator's environment wins over
+  `system.rk`. An installation that ran before this setting existed stays `shared` (a note says so at start).
+- A different value on a live installation stops the start. Change it with the kernel stopped:
+  `rangka isolation move --to schema` (shared, schema and database in any direction; `rangka isolation show` lists
+  where each organisation is).
+- Every request, report and job runs the same SQL in every mode, and backups are the same in every mode, so a backup
+  restored into a database started in another mode moves an installation too.
+- `database` mode needs a role with `CREATEDB` that may create the `postgres_fdw` extension. Set
+  `RANGKA_DB_ISOLATION_HOST` (`host[:port]`) when the database server reaches itself at another address than the kernel
+  does.
+
 ## Secrets
 
 ### Push notifications

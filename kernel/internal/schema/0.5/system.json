@@ -44,7 +44,7 @@
             "database"
           ],
           "default": "shared",
-          "description": "shared tables + RLS for small orgs; own schema or database for large ones"
+          "description": "Where each organisation's records live (contract 0160): shared tables with row-level security, a schema per organisation, or a database per organisation. Recorded by the first start of a new database; RANGKA_DB_ISOLATION in the operator's environment wins; a live installation changes it only with rangka isolation move."
         }
       }
     },

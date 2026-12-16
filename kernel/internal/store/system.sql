@@ -713,6 +713,48 @@ alter table rk_portal_uploads enable row level security;
 alter table rk_portal_uploads force row level security;
 drop policy if exists rk_org on rk_portal_uploads;
 create policy rk_org on rk_portal_uploads using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- web pages (contract 0158 §4): the posts of a blog page, written by the page's sharers in the app. A slug is unique per
+-- (org, page) and fixed once the post was published; published_at is set by the first publish and kept after.
+create table if not exists rk_web_posts (
+  id           text primary key,            -- wp_<32 hex>
+  org_id       text not null,
+  page         text not null,               -- the blog page (portal/<page>.rk, type page with blog)
+  slug         text not null,
+  title        text not null,
+  summary      text not null default '',
+  body         text not null default '',    -- the Markdown subset of contract 0111 §3
+  category     text not null default '',
+  cover        text not null default '',    -- wm_<32 hex> or an https address
+  status       text not null default 'draft',   -- draft | published
+  published_at timestamptz,
+  created_by   text not null,
+  created_at   timestamptz not null default now(),
+  updated_by   text not null,
+  updated_at   timestamptz not null default now()
+);
+create unique index if not exists rk_web_posts_slug on rk_web_posts (org_id, page, slug);
+create index if not exists rk_web_posts_list_idx on rk_web_posts (org_id, page, status, published_at desc);
+alter table rk_web_posts enable row level security;
+alter table rk_web_posts force row level security;
+drop policy if exists rk_org on rk_web_posts;
+create policy rk_org on rk_web_posts using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- pictures of web pages and posts (contract 0158 §4): the bytes in the row (at most 1 MB, 500 per org), public by id
+create table if not exists rk_web_media (
+  id           text primary key,            -- wm_<32 hex>
+  org_id       text not null,
+  content_type text not null,               -- image/jpeg, image/png or image/webp, sniffed
+  size         integer not null,
+  width        integer not null,
+  height       integer not null,
+  data         bytea not null,
+  created_by   text not null,
+  created_at   timestamptz not null default now()
+);
+create index if not exists rk_web_media_org_idx on rk_web_media (org_id, created_at desc);
+alter table rk_web_media enable row level security;
+alter table rk_web_media force row level security;
+drop policy if exists rk_org on rk_web_media;
+create policy rk_org on rk_web_media using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
 -- login protection (contract 0099 §3, §7): failures and locks per key, made from what the caller typed (never from
 -- whether the account exists): p:<sha256 email>|<address> (pair), i:<address> (address, IPv6 by /64), a:<sha256 email>
 -- (account). In no backup archive; rows untouched for 2 days are pruned by rangka serve.

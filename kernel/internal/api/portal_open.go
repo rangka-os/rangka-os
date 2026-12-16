@@ -485,7 +485,8 @@ func (s *Server) portalLogo(w http.ResponseWriter, r *http.Request) {
 	if s.Engine != nil && s.DB != nil {
 		p = s.Engine.Reg().Portal(page)
 	}
-	if p == nil || org == "" || p.Type != "catalogue" || !p.Index || !p.Open() {
+	// an indexable catalogue (contract 0109 §1) or a web page (contract 0158 §2)
+	if p == nil || org == "" || !((p.Type == "catalogue" && p.Index) || p.Type == "page") || !p.Open() {
 		s.portalMiss(w, http.StatusNotFound, nil, nil)
 		return
 	}

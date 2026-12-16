@@ -1305,6 +1305,16 @@ func assessReport(a *Assessment, p string, old, nw map[string]any) {
 // share roles could open it without the owner, and an edit may change a form whose address is already printed:
 // medium. A delete is high like every delete.
 func assessSitePortal(a *Assessment, p string, existed bool, nw map[string]any) {
+	if nw["type"] == "page" { // a web page writes nothing (contract 0158 §5): low, edited or new, unless others may publish it
+		for _, r := range meta.AsList(nw["share"]) {
+			if r != "owner" {
+				a.raise("medium", "web page "+p+" that other roles may open to the public and post on")
+				return
+			}
+		}
+		a.raise("low", "web page "+p+" (closed until the owner opens it; writes no record)")
+		return
+	}
 	if existed {
 		a.raise("medium", "edits public form "+p+" (its address may already be open)")
 		return

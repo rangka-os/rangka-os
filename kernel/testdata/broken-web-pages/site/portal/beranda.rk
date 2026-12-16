@@ -15,7 +15,7 @@ blocks:
   - type: text
     markdown:
       id: |
-        ## Tentang kami
+        # Tentang kami
         Kami menyangrai biji kopi sendiri setiap **Senin** dan memanggang roti setiap pagi.
 
         - Kopi susu gula aren

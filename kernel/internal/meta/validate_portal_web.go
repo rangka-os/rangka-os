@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/rangka-os/rangka-os/kernel/internal/rk"
 )
 
 // Web pages (contract 0158 "Validation"): the checks of a page file. check_web_page in rangka_validate.py is the
@@ -104,7 +106,7 @@ func (v *validator) webBlock(p *Portal, where, t string, keys []string, blk map[
 				v.rep.extra("error", path, where+"/"+k, "web_link", fmt.Sprintf(`"%s" is not a phone number`, s))
 			}
 		}
-		if s, ok := blk["email"].(string); ok && !webEmailOK(s) {
+		if s, ok := blk["email"].(string); ok && !WebEmailOK(s) {
 			v.rep.extra("error", path, where+"/email", "web_link", fmt.Sprintf(`"%s" is not an e-mail address`, s))
 		}
 		v.webHours(path, where+"/hours", asMap(blk["hours"]))
@@ -124,8 +126,8 @@ func (v *validator) webBlock(p *Portal, where, t string, keys []string, blk map[
 	}
 }
 
-// webEmailOK: one "@" with a name before it and a dot inside the domain, no spaces.
-func webEmailOK(s string) bool {
+// WebEmailOK: one "@" with a name before it and a dot inside the domain, no spaces.
+func WebEmailOK(s string) bool {
 	at := strings.Index(s, "@")
 	if at < 1 || strings.Count(s, "@") != 1 || strings.ContainsAny(s, " \t\r\n<>\"'") {
 		return false
@@ -172,4 +174,29 @@ func (v *validator) webHomes() {
 		q := v.reg.Portals[n]
 		v.rep.extra("error", q.Doc.Path, "home", "web_home_twice", fmt.Sprintf(`page "%s" is already the home page`, homes[0]))
 	}
+}
+
+// WebDraft is a page file given as JSON (the app's editor before it saves) parsed as a site page named name.
+func WebDraft(name string, raw map[string]any) *Portal {
+	return parsePortal("", name, "", &rk.Doc{Path: "portal/" + name + ".rk", Data: raw})
+}
+
+// CheckWebDraft runs a page draft through the page checks of the validators (slots and blocks against the installed
+// pages); it returns the first error as "<where>: <message>", or "" when there is none. The schema's bounds are
+// checked when the change set validates; the renderer reads only what it understands.
+func CheckWebDraft(reg *Registry, raw map[string]any) string {
+	p := WebDraft("draft", raw)
+	if len(p.Web.Blocks) > WebBlocksMax {
+		return fmt.Sprintf("blocks: at most %d blocks", WebBlocksMax)
+	}
+	v := &validator{reg: reg, rep: &Report{}}
+	if v.portalSlots(p) {
+		v.webPage(p)
+	}
+	for _, it := range append(v.rep.Items, v.rep.Extra...) {
+		if it.Level == "error" {
+			return it.Where + ": " + it.Message
+		}
+	}
+	return ""
 }

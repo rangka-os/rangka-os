@@ -64,6 +64,7 @@ func (s *Server) portalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /p/{org}/{page}/estimate", s.portalCatalogueEstimate)
 	s.portalOrderRoutes(mux)
 	s.portalBookingRoutes(mux)
+	s.webRoutes(mux) // contract 0158
 }
 
 // ---- members ----
@@ -451,6 +452,9 @@ const portalShellCSP = "default-src 'none'; script-src 'self'; style-src 'self';
 
 // GET /p/{org}/{page}/{token}: the page shell, with the link's status (200, 404, 410). The shell reads …/data.
 func (s *Server) portalShell(w http.ResponseWriter, r *http.Request) {
+	if s.webShell(w, r) { // a web page, a post or a picture (contract 0158)
+		return
+	}
 	portalHeaders(w, false)
 	hit, status, err := s.portalResolve(r)
 	if status == http.StatusTooManyRequests || status == http.StatusInternalServerError {

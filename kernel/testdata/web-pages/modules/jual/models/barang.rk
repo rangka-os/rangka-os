@@ -10,6 +10,8 @@ fields:
   - {name: habis, type: check, label: {id: Habis}}
   - {name: dijual, type: check, label: {id: Dijual}, default: 'true'}
   - {name: keterangan, type: text, label: {id: Keterangan}}
+  - {name: modal, type: currency, label: {id: Modal}, hidden_for: [kasir]}   # never on a web page (contract 0158 §3)
+  - {name: pemasok_hp, type: phone, label: {id: HP pemasok}, personal: true}
 permissions:
   - {role: kasir, read: true}
   - {role: kantor, read: true, create: true, write: true}

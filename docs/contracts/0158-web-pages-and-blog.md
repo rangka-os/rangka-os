@@ -44,7 +44,7 @@ blocks:                                   # 1 to 30, shown in this order
     image: wm_3f9a…                       # optional
     button: {label: {id: Pesan lewat WhatsApp}, href: "https://wa.me/6281234567890"}   # or {label, page: katalog}
   - type: text
-    markdown: {id: "## Tentang kami\nKami menyangrai sendiri…"}   # at most 20000, the Markdown subset of 0111 §3
+    markdown: {id: "# Tentang kami\nKami menyangrai sendiri…"}   # at most 20000, the Markdown subset of 0111 §3
   - type: gallery
     title: {id: Suasana}                  # optional
     images: [{src: wm_3f9a…, alt: {id: Ruang depan}}]   # 1 to 24

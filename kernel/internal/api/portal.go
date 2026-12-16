@@ -529,7 +529,7 @@ func (s *Server) portalData(w http.ResponseWriter, r *http.Request) {
 		doc["customer"] = s.portalValue(ctx, hit.actor, f, rec[f.Name])
 	}
 	if f := portalShown(m, p.Amount); f != nil {
-		doc["amount"] = map[string]any{"label": fieldLabel(f), "value": rec[f.Name], "currency": portalDocCurrency(reg, hit.org, m, rec)}
+		doc["amount"] = map[string]any{"label": fieldLabel(f), "value": rec[f.Name], "currency": portalDocCurrency(reg, hit.org, m, rec), "type": f.Type}
 	}
 	if f := portalShown(m, p.Due); f != nil {
 		doc["due"] = map[string]any{"label": fieldLabel(f), "value": rec[f.Name]}
@@ -743,7 +743,8 @@ func (s *Server) portalPayment(ctx context.Context, hit *portalHit, doc string) 
 		return nil
 	}
 	out := map[string]any{"fields": s.portalFields(ctx, hit.actor, pm, p.PayFields, row), "qris": nil}
-	if f := portalShown(pm, p.PayQRIS); f != nil {
+	// QRIS is a rupiah payment (EMVCo currency 360): an org whose base currency is not IDR never shows one (contract 0159 §5)
+	if f := portalShown(pm, p.PayQRIS); f != nil && s.Engine.Reg().IsRupiahOrg(hit.org) {
 		if payload, _ := row[f.Name].(string); strings.TrimSpace(payload) != "" {
 			var label []string
 			for _, n := range p.PayQRISLabel {
@@ -967,7 +968,7 @@ func (s *Server) portalPrint(w http.ResponseWriter, r *http.Request) {
 	page, err := docprint.Render(docprint.Input{
 		Format: f, Model: m, Doc: rec, Links: links, Related: related, RelatedTruncated: truncated,
 		Letterhead: reg.Letterhead(hit.org), Org: printOrg(reg, hit.org),
-		Tax: reg.TaxSettings(hit.org), Printed: s.Engine.Now().In(s.Engine.Location()),
+		Tax: reg.TaxSettings(hit.org), Currency: reg.BaseCurrency(hit.org), Printed: s.Engine.Now().In(s.Engine.Location()),
 		Children: children,
 	})
 	if err != nil {

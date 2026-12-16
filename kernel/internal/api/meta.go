@@ -214,6 +214,7 @@ func (s *Server) metaFor(ctx context.Context, e *engine.Engine, a engine.Actor, 
 		"today":       e.Today(),
 		"scripts_env": scriptsEnv(e, a), // contract 0108, #365: rk.user and rk.tz in the form
 		"features":    s.aiFeatures(ctx, reg.SiteConfig("ai.enabled") != false),
+		"currency":    currencyMeta(reg, a.Org), // contract 0159 §6
 	}
 	return out, nil
 }

@@ -22,7 +22,7 @@
 .footnote{margin-top:6mm;padding-top:2mm;border-top:1px solid #D6D3D1;font-size:9pt}
 .footer{margin-top:4mm;text-align:center}
 {{end}}
-{{- $cur := upper (or .Doc.currency "IDR")}}
+{{- $cur := upper (or .Doc.currency .Currency)}}{{- $base := eq $cur .Currency}}
 {{template "letterhead" .}}
 <h1 class="doc-title">Faktur</h1>
 <div class="head">
@@ -64,29 +64,29 @@
       <td class="pre">{{or $row.description $row.item}}</td>
       <td class="num">{{number $row.qty}}</td>
       <td>{{$row.uom}}</td>
-      <td class="num">{{money $row.rate $cur}}</td>
+      <td class="num">{{if $base}}{{rupiah $row.rate}}{{else}}{{money $row.rate $cur}}{{end}}</td>
       <td class="num">{{if ne (sub $row.discount 0) "0"}}{{number $row.discount}}%{{end}}</td>
-      <td class="num">{{money $row.amount $cur}}</td>
+      <td class="num">{{if $base}}{{rupiah $row.amount}}{{else}}{{money $row.amount $cur}}{{end}}</td>
     </tr>
     {{- end}}
   </tbody>
 </table>
 
 <table class="totals">
-  <tr><th>Subtotal</th><td class="num">{{money .Doc.subtotal $cur}}</td></tr>
+  <tr><th>Subtotal</th><td class="num">{{if $base}}{{rupiah .Doc.subtotal}}{{else}}{{money .Doc.subtotal $cur}}{{end}}</td></tr>
   {{- if ne (sub .Doc.discount_amount 0) "0"}}
-  <tr><th>Diskon</th><td class="num">{{money (sub 0 .Doc.discount_amount) $cur}}</td></tr>
+  <tr><th>Diskon</th><td class="num">{{if $base}}{{rupiah (sub 0 .Doc.discount_amount)}}{{else}}{{money (sub 0 .Doc.discount_amount) $cur}}{{end}}</td></tr>
   {{- end}}
   {{- if ne (sub .Doc.down_payment 0) "0"}}
-  <tr><th>Uang muka</th><td class="num">{{money (sub 0 .Doc.down_payment) $cur}}</td></tr>
+  <tr><th>Uang muka</th><td class="num">{{if $base}}{{rupiah (sub 0 .Doc.down_payment)}}{{else}}{{money (sub 0 .Doc.down_payment) $cur}}{{end}}</td></tr>
   {{- end}}
   {{- if .Org.pkp}}
-  <tr><th>{{with dppfactor .Doc .Tax}}DPP nilai lain ({{.}}){{else}}DPP{{end}}</th><td class="num">{{money .Doc.dpp $cur}}</td></tr>
-  <tr><th>PPN {{number (taxrate .Doc .Tax)}}%</th><td class="num">{{money .Doc.ppn $cur}}</td></tr>
+  <tr><th>{{with dppfactor .Doc .Tax}}DPP nilai lain ({{.}}){{else}}DPP{{end}}</th><td class="num">{{if $base}}{{rupiah .Doc.dpp}}{{else}}{{money .Doc.dpp $cur}}{{end}}</td></tr>
+  <tr><th>PPN {{number (taxrate .Doc .Tax)}}%</th><td class="num">{{if $base}}{{rupiah .Doc.ppn}}{{else}}{{money .Doc.ppn $cur}}{{end}}</td></tr>
   {{- end}}
-  <tr class="grand"><th>Total</th><td class="num">{{money .Doc.grand_total $cur}}</td></tr>
+  <tr class="grand"><th>Total</th><td class="num">{{if $base}}{{rupiah .Doc.grand_total}}{{else}}{{money .Doc.grand_total $cur}}{{end}}</td></tr>
 </table>
-{{- if eq $cur "IDR"}}
+{{- if $base}}
 <p class="terbilang"><em>Terbilang: {{terbilang .Doc.grand_total}}</em></p>
 {{- end}}
 {{- with .Doc.notes}}

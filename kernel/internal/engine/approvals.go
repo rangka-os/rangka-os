@@ -11,6 +11,7 @@ import (
 
 	"github.com/rangka-os/rangka-os/kernel/internal/cel"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+	"github.com/rangka-os/rangka-os/kernel/internal/money"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
@@ -906,8 +907,16 @@ func (e *Engine) ApprovalSummary(ctx context.Context, a Actor, ap *store.Approva
 			continue
 		}
 		// the currency of the amount itself: a money field names its currency field; a currency field is rupiah
-		// (a foreign-currency document keeps its grand_total in IDR, audit 2026-11-07)
-		cur := "IDR"
+		// (a foreign-currency document keeps its grand_total in IDR, audit 2026-11-07), or the org's base currency,
+		// whose minor units are sent as a major-unit decimal text (contract 0159 §6)
+		cur := e.Reg().BaseCurrency(a.Org)
+		if f.Type == "currency" && cur != money.Base {
+			if r, ok := money.Rat(v); ok {
+				if n, ok := money.MinorFromRat(r, 0); ok {
+					v = money.MajorText(n, money.MinorUnits(cur))
+				}
+			}
+		}
 		if f.Type == "money" {
 			if cf := f.CurrencyField(); cf != "" {
 				if c, ok := rec[cf].(string); ok && c != "" {

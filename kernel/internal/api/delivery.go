@@ -116,6 +116,12 @@ func (s *Server) RenderDelivery(ctx context.Context, a engine.Actor, l locale.Lo
 	if err != nil {
 		return nil, err
 	}
+	cur := baseOf(s.Engine.Reg(), a.Org) // contract 0159 §6: money columns in the org's base currency
+	for _, sec := range doc.sections {
+		if sec.t != nil {
+			sec.t.cur = cur
+		}
+	}
 	if doc.access != nil {
 		x := *doc.access
 		data := map[string]any{"format": format}
@@ -224,6 +230,7 @@ func (s *Server) deliveryDoc(ctx context.Context, a engine.Actor, lang string, s
 
 // deliveryView renders a saved view as a sees it: a pivot view's pivot, else the view's records with its columns.
 func (s *Server) deliveryView(ctx context.Context, a engine.Actor, lang string, src engine.ScheduleSource, file bool) (*deliveryDoc, error) {
+	cur := baseOf(s.Engine.Reg(), a.Org)
 	opts, view, err := s.Engine.ApplyView(ctx, a, src.Model, src.View, engine.ListOpts{}, true)
 	if err != nil {
 		return nil, err
@@ -283,7 +290,7 @@ func (s *Server) deliveryView(ctx context.Context, a engine.Actor, lang string, 
 	for i, f := range shown {
 		head[i] = fieldHeaderIn(s.Engine.Reg(), lang, f)
 		t.numeric[i] = meta.Numeric[f.Type]
-		t.money[i] = f.Type == "currency" || f.Type == "money"
+		t.money[i] = cur.moneyCol(f)
 	}
 	t.head = [][]string{head}
 	titles := s.Engine.Titles(ctx, a)
@@ -304,6 +311,7 @@ func (s *Server) deliveryView(ctx context.Context, a engine.Actor, lang string, 
 // export (contract 0024 §4): KPIs as lines, charts as Label/Nilai/Jumlah, lists with their columns; queue widgets,
 // hidden and failed widgets are left out, and in a file a widget whose model a may not export says so instead.
 func (s *Server) deliveryDashboard(ctx context.Context, a engine.Actor, lang string, src engine.ScheduleSource, file bool) (*deliveryDoc, error) {
+	cur := baseOf(s.Engine.Reg(), a.Org)
 	today := s.Engine.Today()
 	d, _, reg, err := s.Engine.DashboardWith(ctx, a, src.Name, engine.ScheduleFilter(src, today))
 	if err != nil {
@@ -372,10 +380,10 @@ func (s *Server) deliveryDashboard(ctx context.Context, a engine.Actor, lang str
 			if wd != nil {
 				f = field(wd.Field)
 			}
-			money := f != nil && (f.Type == "currency" || f.Type == "money")
-			sec.kpis = append(sec.kpis, [2]string{"Nilai", grouped(cell(f, wo["value"]), money)})
+			money := f != nil && cur.moneyCol(f)
+			sec.kpis = append(sec.kpis, [2]string{"Nilai", groupedIn(cell(f, wo["value"]), money, cur)})
 			if wo["prev"] != nil {
-				sec.kpis = append(sec.kpis, [2]string{"Periode sebelumnya", grouped(cell(f, wo["prev"]), money)})
+				sec.kpis = append(sec.kpis, [2]string{"Periode sebelumnya", groupedIn(cell(f, wo["prev"]), money, cur)})
 			}
 			if wo["count"] != nil {
 				sec.kpis = append(sec.kpis, [2]string{"Jumlah dokumen", grouped(cell(nil, wo["count"]), false)})
@@ -385,7 +393,7 @@ func (s *Server) deliveryDashboard(ctx context.Context, a engine.Actor, lang str
 			if wd != nil {
 				f = field(wd.Field)
 			}
-			money := f != nil && (f.Type == "currency" || f.Type == "money")
+			money := f != nil && cur.moneyCol(f)
 			t := table{head: [][]string{{dt(lang, "Label", nil), dt(lang, "Nilai", nil), dt(lang, "Jumlah", nil)}}, numeric: []bool{false, true, true}, money: []bool{false, money, false}, lang: lang}
 			points, _ := wo["data"].([]any)
 			for _, p := range points {
@@ -415,7 +423,7 @@ func (s *Server) deliveryDashboard(ctx context.Context, a engine.Actor, lang str
 				if f := field(n); f != nil {
 					t.head[0][j] = fieldHeaderIn(reg, lang, f)
 					t.numeric[j] = meta.Numeric[f.Type]
-					t.money[j] = f.Type == "currency" || f.Type == "money"
+					t.money[j] = cur.moneyCol(f)
 				} else if n == "name" {
 					t.head[0][j] = dt(lang, "Nomor", nil)
 				} else {
@@ -448,7 +456,7 @@ func (s *Server) deliveryDashboard(ctx context.Context, a engine.Actor, lang str
 
 // fmtCell is a table cell as text: numbers grouped, money with Rp.
 func (t *table) fmtCell(i int, v string) string {
-	return grouped(v, i < len(t.money) && t.money[i] && i < len(t.numeric) && t.numeric[i])
+	return groupedIn(v, i < len(t.money) && t.money[i] && i < len(t.numeric) && t.numeric[i], t.cur)
 }
 
 // textLine is a table line for the summary: its non-empty cells joined by " · ".
@@ -596,13 +604,15 @@ func (d *deliveryDoc) workbook() ([]byte, error) {
 			lines = append(lines, []string{sec.note})
 		}
 		for _, kv := range sec.kpis {
-			lines = append(lines, []string{dt(d.lang, kv[0], nil), strings.TrimPrefix(strings.ReplaceAll(kv[1], ".", ""), "Rp ")})
+			lines = append(lines, []string{dt(d.lang, kv[0], nil), kpiCell(kv[1])})
 		}
 		if sec.t != nil {
 			lines = append(lines, sec.t.head...)
-			lines = append(lines, sec.t.body...)
+			for _, l := range sec.t.body {
+				lines = append(lines, sec.t.majorLine(l))
+			}
 			if sec.t.foot != nil {
-				lines = append(lines, sec.t.foot)
+				lines = append(lines, sec.t.majorLine(sec.t.foot))
 			}
 		}
 	}

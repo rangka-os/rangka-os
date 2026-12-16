@@ -220,7 +220,7 @@ func (s *Service) PreviewWith(ctx context.Context, a engine.Actor, name, fileNam
 		}
 	}
 	skipped := len(t.Rows) - len(fresh.Rows)
-	mp := MapWith(reg, im, fresh, &lookup{ctx: ctx, q: s.DB, reg: reg, org: a.Org}, now, MapOpts{Scope: scope, Chosen: opts.Values})
+	mp := MapWith(reg, im, fresh, &lookup{ctx: ctx, q: s.DB, reg: reg, org: a.Org}, now, MapOpts{Scope: scope, Chosen: opts.Values, Base: reg.BaseCurrency(a.Org)})
 	plan := mp.Records
 	rowErrs := mp.Errors
 	if rowErrs == nil {

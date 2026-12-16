@@ -28,6 +28,9 @@ type Input struct {
 	Tax              map[string]any         // Registry.TaxSettings(org); missing keys take taxDefaults
 	Printed          time.Time              // already in the org time zone
 	Children         map[string]*meta.Model // child models of table fields, by model name
+	// Currency is the org's base currency (Registry.BaseCurrency, contract 0159 §6): rupiah and terbilang print a base
+	// amount (whole minor units) in it. "" is IDR.
+	Currency string
 	// Source, when not nil, is the template text to render instead of Format.Template's file (the designer's preview,
 	// contract 0135 §5); Format.Template and Format.Root are then not read.
 	Source []byte
@@ -65,6 +68,7 @@ func Render(in Input) ([]byte, error) {
 	}
 
 	funcs := baseFuncs(in.Printed)
+	bindBase(funcs, in.Currency)
 	funcs["label"] = func(field string) string { return fieldLabel(m, field) }
 	funcs["option"] = func(field string, v any) string { return optionLabel(m, field, v) }
 	t := template.New("page").Funcs(funcs)
@@ -93,6 +97,7 @@ func Render(in Input) ([]byte, error) {
 		"Letterhead": letterhead,
 		"Org":        orEmpty(in.Org),
 		"Tax":        withTaxDefaults(in.Tax),
+		"Currency":   baseCode(in.Currency), // the org's base currency (contract 0159 §6)
 		"Model":      map[string]any{"name": m.Name, "label": m.Label.Text()},
 		"Format":     map[string]any{"name": f.Name, "label": f.Label.Text(), "paper": paperName},
 		"Printed":    in.Printed,

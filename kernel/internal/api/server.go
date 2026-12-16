@@ -523,6 +523,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/system/errors/{id}/reopen", a(s.resolveErrorGroup(false)))
 	mux.HandleFunc("GET /metrics", s.serveMetrics)
 	// request profiler (contract 0155): owner only
+	mux.HandleFunc("GET /api/v1/fx-rates", a(s.listFXRates)) // contract 0159 §4
+	mux.HandleFunc("POST /api/v1/fx-rates", a(s.saveFXRate))
+	mux.HandleFunc("DELETE /api/v1/fx-rates/{currency}/{date}", a(s.deleteFXRate))
 	mux.HandleFunc("GET /api/v1/system/profiles", a(s.listProfiles))
 	mux.HandleFunc("POST /api/v1/system/profiles", a(s.startProfile))
 	mux.HandleFunc("GET /api/v1/system/profiles/{id}", a(s.getProfile))

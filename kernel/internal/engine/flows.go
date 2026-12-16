@@ -1152,6 +1152,10 @@ func (r *flowRun) steps(list []any, label string, start int) error {
 			if err := r.runFlowStep(st, i, as); err != nil {
 				return err
 			}
+		case st["fx_rate"] != nil: // contract 0159 §4
+			if err := r.fxRateStep(st, i); err != nil {
+				return err
+			}
 		case hasKey(st, "return"): // contract 0117 §5
 			v, err := r.returnValue(st["return"], i)
 			if err != nil {

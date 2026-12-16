@@ -143,7 +143,8 @@ func seedRecordClaim(ctx context.Context, db *pg.Pool, o SeedOptions, allowUnkno
 	return err
 }
 
-// SyncOrgs upserts every org of config.rk's orgs: map into rk_orgs (name and code), in id order.
+// SyncOrgs upserts every org of config.rk's orgs: map into rk_orgs (name and code), in id order, then records or
+// checks each org's base currency (store.LockBaseCurrencies).
 func SyncOrgs(ctx context.Context, q pg.Querier, reg *meta.Registry) error {
 	ids := make([]string, 0, len(reg.Orgs))
 	for id := range reg.Orgs {
@@ -160,7 +161,7 @@ func SyncOrgs(ctx context.Context, q pg.Querier, reg *meta.Registry) error {
 			return fmt.Errorf("sync org %s (config.rk orgs): %w", id, err)
 		}
 	}
-	return nil
+	return store.LockBaseCurrencies(ctx, q, reg.BaseCurrency) // contract 0159 §2
 }
 
 // SeedDefaultsAll fills every org's empty tables from the installed modules' defaults (contract 0076). It runs after

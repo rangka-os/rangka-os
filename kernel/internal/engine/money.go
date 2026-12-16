@@ -55,12 +55,32 @@ func (s *scope) rateOf(f *meta.Field) (*big.Rat, bool) {
 	return r, true
 }
 
-// idrRate is the rate a twin uses: 1 for IDR, the document rate otherwise (false when it is missing).
+// idrRate is the rate a twin uses: 1 for the base currency (IDR unless config currency says otherwise, contract
+// 0159), the document rate otherwise (false when it is missing).
 func (s *scope) idrRate(f *meta.Field) (*big.Rat, bool) {
-	if money.IsIDR(s.currencyOf(f)) {
+	if s.isBase(s.currencyOf(f)) {
 		return one, true
 	}
 	return s.rateOf(f)
+}
+
+// base is the organisation's base currency and its exponent (contract 0159): IDR and 0 unless config currency
+// names another.
+func (s *scope) base() (string, int) {
+	c := s.e.Reg().BaseCurrency(s.org)
+	return c, money.MinorUnits(c)
+}
+
+// isBase reports whether a document currency code is the organisation's base currency (an empty code is).
+func (s *scope) isBase(code string) bool {
+	b, _ := s.base()
+	return money.SameCurrency(code, b)
+}
+
+// toBase is the twin of amount d at rate r: whole minor units of the base currency (whole rupiah for IDR).
+func (s *scope) toBase(d money.Decimal, r *big.Rat) (int64, error) {
+	_, exp := s.base()
+	return money.ToBase(d, r, exp)
 }
 
 // exact is the exact value of a number or money decimal (false for anything else, text included).
@@ -116,7 +136,7 @@ func (s *scope) settleOwn() {
 		}
 		var n int64
 		if r, ok := s.idrRate(mf); ok {
-			n, _ = money.ToIDR(decimal(s.rec, mf.Name), r)
+			n, _ = s.toBase(decimal(s.rec, mf.Name), r)
 		}
 		s.rec[tw.Name] = n
 	}
@@ -126,6 +146,18 @@ const (
 	msgBadCode  = "Kode mata uang harus tiga huruf besar, misalnya USD"
 	msgFraction = "Rupiah tidak memakai desimal"
 )
+
+// fractionMsg refuses an entered base-currency amount finer than the currency's minor unit (contract 0159 §3):
+// IDR keeps its message, a currency without decimals says so, others name how many decimals they keep.
+func fractionMsg(code string, exp int) string {
+	switch {
+	case code == money.Base:
+		return msgFraction
+	case exp == 0:
+		return code + " tidak memakai desimal"
+	}
+	return fmt.Sprintf("%s maksimal %d angka desimal", code, exp)
+}
 
 // checkMoney reports money issues of the record and its rows: an invalid currency code, a missing rate for a
 // foreign currency, an entered IDR value with a fraction, and a value or twin out of range. prefix is the
@@ -140,6 +172,9 @@ func (s *scope) checkMoney(prefix, parentPrefix, docPrefix string, seen map[stri
 		}
 	}
 	for _, f := range s.m.Fields {
+		if msg, bad := s.baseFraction(f, s.rec[f.Name]); bad {
+			add(prefix+f.Name, "bad_value", msg)
+		}
 		if f.Type != "money" {
 			continue
 		}
@@ -156,9 +191,9 @@ func (s *scope) checkMoney(prefix, parentPrefix, docPrefix string, seen map[stri
 		switch {
 		case !money.ValidCode(code):
 			add(cfPath, "bad_value", msgBadCode)
-		case money.IsIDR(code):
-			if f.Compute == "" && !d.IsWhole() {
-				add(prefix+f.Name, "bad_value", msgFraction)
+		case s.isBase(code):
+			if b, exp := s.base(); f.Compute == "" && !d.Round(exp).Equal(d) {
+				add(prefix+f.Name, "bad_value", fractionMsg(b, exp))
 			}
 		default:
 			if _, ok := s.rateOf(f); !ok {
@@ -176,7 +211,7 @@ func (s *scope) checkMoney(prefix, parentPrefix, docPrefix string, seen map[stri
 		}
 		tooLarge := !money.InRange(d)
 		if r, ok := s.idrRate(f); ok && money.ValidCode(code) {
-			if _, err := money.ToIDR(d, r); err != nil {
+			if _, err := s.toBase(d, r); err != nil {
 				tooLarge = true
 			}
 		}

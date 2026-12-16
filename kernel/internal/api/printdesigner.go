@@ -243,7 +243,7 @@ func (s *Server) renderPrintDesign(w http.ResponseWriter, r *http.Request, c *ca
 	page, err := docprint.Render(docprint.Input{
 		Format: f, Model: m, Doc: rec, Links: links, Related: related, RelatedTruncated: truncated,
 		Letterhead: reg.Letterhead(a.Org), Org: printOrg(reg, a.Org),
-		Tax: reg.TaxSettings(a.Org), Printed: s.Engine.Now().In(s.Engine.Location()),
+		Tax: reg.TaxSettings(a.Org), Currency: reg.BaseCurrency(a.Org), Printed: s.Engine.Now().In(s.Engine.Location()),
 		Children: printChildren(reg, m), Source: []byte(src),
 	})
 	if err != nil {

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
-	"github.com/rangka-os/rangka-os/kernel/internal/money"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
@@ -121,10 +120,7 @@ func (s *scope) pinned(f *meta.Field) (any, bool) {
 	if _, ok := exact(c); !ok {
 		return nil, false
 	}
-	if d, ok := c.(money.Decimal); ok && money.IsIDR(s.currencyOf(f)) {
-		c = d.Round(0)
-	}
-	return c, true
+	return s.baseRound(f, v, c), true
 }
 
 // amountText is an amount as a JSON number.

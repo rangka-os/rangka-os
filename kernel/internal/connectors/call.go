@@ -157,6 +157,9 @@ func (rt *Runtime) Call(ctx context.Context, org, connector, action string, inpu
 	if err != nil {
 		return nil, &jobs.Permanent{Err: err}
 	}
+	if err := currencyRefusal(rt.Reg(), org, connector, action, c, a); err != nil { // contract 0159 §5
+		return nil, rt.fail(ctx, org, connector, action, nil, err)
+	}
 	if err := rt.gate(ctx, org, connector, action, c); err != nil {
 		return nil, rt.fail(ctx, org, connector, action, nil, err)
 	}

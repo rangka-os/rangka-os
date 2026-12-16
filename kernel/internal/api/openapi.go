@@ -73,8 +73,7 @@ func BuildOpenAPI(e *engine.Engine, a engine.Actor, opts OpenAPIOpts) map[string
 				"totals, and its flows. The document is generated for the caller: it lists only the models, fields and operations " +
 				"the caller's role (and an integration key's scopes) allow, so two callers may get different documents. " +
 				"Field values follow the kernel's rules: an unset text, date, time or link field reads as \"\", an unset number as 0, " +
-				"an unset json, daterange or geo field as null; a password field reads as \"\" and is only written. Money is integer " +
-				"rupiah in currency fields; a money field holds a decimal text in its own currency.",
+				"an unset json, daterange or geo field as null; a password field reads as \"\" and is only written. " + moneyNote(e.Reg(), a.Org),
 			"x-rangka-contract": openAPIContract,
 		},
 		"servers":  []any{map[string]any{"url": "/", "description": "This kernel"}},
@@ -494,8 +493,8 @@ func (b *oaBuilder) fieldSchema(m *meta.Model, f *meta.Field, input bool) map[st
 
 // typeSchema maps a field type to JSON Schema (contract 0111 §1 and the store's values).
 func (b *oaBuilder) typeSchema(m *meta.Model, f *meta.Field, input bool) map[string]any {
-	if f.MoneyOf() != "" { // the IDR twin of a money field: whole rupiah
-		return withDesc(typ("integer"), "The amount of "+f.MoneyOf()+" in whole rupiah")
+	if f.MoneyOf() != "" { // the IDR twin of a money field: whole rupiah (whole minor units of another base, contract 0159)
+		return withDesc(typ("integer"), "The amount of "+f.MoneyOf()+" in "+b.baseUnits())
 	}
 	switch f.Type {
 	case "int":
@@ -505,6 +504,9 @@ func (b *oaBuilder) typeSchema(m *meta.Model, f *meta.Field, input bool) map[str
 	case "float", "percent":
 		return typ("number")
 	case "currency":
+		if !b.reg.IsRupiahOrg(b.a.Org) {
+			return withDesc(typ("number"), "Whole "+b.baseUnits())
+		}
 		return withDesc(typ("number"), "Rupiah")
 	case "money":
 		p := map[string]any{"type": "string", "pattern": `^-?[0-9]+(\.[0-9]{1,4})?$`, "example": "1250.5"}

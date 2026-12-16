@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rangka-os/rangka-os/kernel/internal/money"
 )
 
 var (
@@ -142,8 +144,9 @@ func Rupiah(v any) string {
 	return Money(v, "IDR")
 }
 
-// Money formats an amount with a currency code: IDR is whole rupiah, anything else has two decimals. The code
-// is trimmed and upper-cased; an empty code is IDR.
+// Money formats an amount with a currency code: IDR is whole rupiah, any other code has its ISO 4217 decimals (two
+// for most, none for JPY, KRW and VND, three for BHD, KWD and OMR; contract 0159 §6). The code is trimmed and
+// upper-cased; an empty code is IDR.
 func Money(v any, code string) string {
 	if m, ok := maskedText(v); ok {
 		return m
@@ -153,7 +156,7 @@ func Money(v any, code string) string {
 		return ""
 	}
 	code = strings.ToUpper(strings.TrimSpace(code))
-	decimals, prefix := 2, code+" "
+	decimals, prefix := money.MinorUnits(code), code+" " // contract 0159 §6: JPY none, KWD three, most two
 	if code == "IDR" || code == "" {
 		decimals, prefix = 0, "Rp "
 	}

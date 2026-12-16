@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
+	"github.com/rangka-os/rangka-os/kernel/internal/money"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
@@ -31,7 +32,37 @@ const maxExcelSerial = 2958465
 // Indonesian error message, "" when the cell is fine. An empty cell gives nil, "".
 // Money and decimals never pass through float64: currency becomes int64, other numbers a decimal string.
 func Convert(f *meta.Field, column, cell string) (any, string) {
+	return ConvertIn(f, column, cell, "")
+}
+
+// ConvertIn is Convert for an organisation whose base currency is base ("" or IDR: Convert). A currency cell of
+// another base is read in major units with at most the currency's decimals and becomes whole minor units: "12,50"
+// in USD is 1250 (contract 0159 §6).
+func ConvertIn(f *meta.Field, column, cell, base string) (any, string) {
 	cell = strings.TrimSpace(cell)
+	if f.Type == "currency" && base != "" && base != money.Base && cell != "" {
+		num := cell
+		if len(num) >= len(base) && strings.EqualFold(num[:len(base)], base) { // "USD 12.50"
+			num = strings.TrimSpace(num[len(base):])
+		}
+		i, frac, ok := parseNumber(num)
+		exp := money.MinorUnits(base)
+		frac = strings.TrimRight(frac, "0")
+		if !ok {
+			return nil, fmt.Sprintf(`Kolom "%s" harus angka, isinya "%s"`, column, cell)
+		}
+		if len(frac) > exp {
+			if exp == 0 {
+				return nil, fmt.Sprintf(`Kolom "%s" harus %s tanpa desimal, isinya "%s"`, column, base, cell)
+			}
+			return nil, fmt.Sprintf(`Kolom "%s" harus %s dengan paling banyak %d angka desimal, isinya "%s"`, column, base, exp, cell)
+		}
+		n, err := strconv.ParseInt(i+frac+strings.Repeat("0", exp-len(frac)), 10, 64)
+		if err != nil {
+			return nil, fmt.Sprintf(`Kolom "%s" harus angka, isinya "%s"`, column, cell)
+		}
+		return n, ""
+	}
 	if cell == "" {
 		return nil, ""
 	}

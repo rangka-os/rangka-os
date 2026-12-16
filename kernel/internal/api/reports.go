@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rangka-os/rangka-os/kernel/internal/docprint"
 	"github.com/rangka-os/rangka-os/kernel/internal/engine"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 )
@@ -158,9 +159,10 @@ type table struct {
 	foot    []string
 	numeric []bool
 	money   []bool
-	percent []bool // printed with % (a printed list, contract 0148)
-	total   int    // lines the source had, when body holds only the first ones (a delivery's summary, contract 0121)
-	lang    string // the reader's language for the summary's own words (a delivery, contract 0125); "" = Indonesian
+	percent []bool  // printed with % (a printed list, contract 0148)
+	total   int     // lines the source had, when body holds only the first ones (a delivery's summary, contract 0121)
+	lang    string  // the reader's language for the summary's own words (a delivery, contract 0125); "" = Indonesian
+	cur     baseFmt // the org's base currency: how money columns are written (contract 0159); zero = IDR
 }
 
 func valueLabel(m *meta.Model, v string) string {
@@ -324,6 +326,18 @@ func queryTable(title string, q *engine.QueryResult) table {
 
 // grouped writes a plain number the Indonesian way (1.250.000,5), with Rp for money; other text is unchanged.
 func grouped(s string, money bool) string {
+	return groupedIn(s, money, baseFmt{})
+}
+
+// groupedIn is grouped for an org's base currency: a money cell of an organisation whose base is not IDR holds minor
+// units and is written with its code and decimals ("USD 1.250,50", contract 0159 §6). IDR is grouped unchanged.
+func groupedIn(s string, money bool, cur baseFmt) string {
+	if money && !cur.rupiah() {
+		if _, err := strconv.ParseFloat(s, 64); err == nil && s != "" {
+			return docprint.Money(cur.major(s), cur.code)
+		}
+		return s
+	}
 	f, err := strconv.ParseFloat(s, 64)
 	if err != nil || s == "" {
 		return s
@@ -372,7 +386,7 @@ thead{display:table-header-group}tr{page-break-inside:avoid}</style></head><body
 		return ""
 	}
 	val := func(i int, s string) string {
-		return html.EscapeString(grouped(s, i < len(t.money) && t.money[i] && i < len(t.numeric) && t.numeric[i]))
+		return html.EscapeString(groupedIn(s, i < len(t.money) && t.money[i] && i < len(t.numeric) && t.numeric[i], t.cur))
 	}
 	for _, h := range t.head {
 		b.WriteString("<tr>")
@@ -404,6 +418,7 @@ thead{display:table-header-group}tr{page-break-inside:avoid}</style></head><body
 // writeTable sends t in the request's format as a download named base: CSV and XLSX with sub as their second line,
 // html and pdf as the printed sheet with the filters and notes under the title (contract 0148).
 func (s *Server) writeTable(w http.ResponseWriter, r *http.Request, c *caller, t table, base, sub, hint string, filters [][2]string, notes []string) {
+	t.cur = baseOf(s.Engine.Reg(), c.actor.Org)
 	format, _ := reportFormat(r)
 	if format == "html" || format == "pdf" {
 		s.writeSheet(w, r, c, s.printSheet(c, t, filters, notes), base, format, hint)
@@ -422,12 +437,28 @@ func (s *Server) writeTable(w http.ResponseWriter, r *http.Request, c *caller, t
 		cw.Write(h)
 	}
 	for _, line := range t.body {
-		cw.Write(line)
+		cw.Write(t.majorLine(line))
 	}
 	if t.foot != nil {
-		cw.Write(t.foot)
+		cw.Write(t.majorLine(t.foot))
 	}
 	cw.Flush()
+}
+
+// majorLine is line with its money cells in major units for a spreadsheet (contract 0159 §6): 125050 cents is
+// 1250.50. An IDR table's line is returned as it is.
+func (t table) majorLine(line []string) []string {
+	if t.cur.rupiah() {
+		return line
+	}
+	out := make([]string, len(line))
+	for i, v := range line {
+		out[i] = v
+		if i < len(t.money) && t.money[i] && i < len(t.numeric) && t.numeric[i] {
+			out[i] = t.cur.major(v)
+		}
+	}
+	return out
 }
 
 // htmlHint is the same request with format=html, for the 501 of a server without Chromium.

@@ -169,6 +169,8 @@ func (b *builder) effects(steps []any, vars map[string]string, out *[]string, co
 			add("data terkait dihapus")
 		case st["notify"] != nil:
 			add(b.roleWord(st["notify"]) + " dikabari")
+		case st["fx_rate"] != nil: // contract 0159 §4
+			add("kurs mata uang tercatat")
 		case meta.Str(st, "run_flow") != "":
 			// what the other flow does is what this step does (contract 0117 §4); a flow it cannot find says nothing
 			name := meta.Str(st, "run_flow")

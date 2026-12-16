@@ -152,6 +152,7 @@ func (o *op) prepare(m *meta.Model, rec store.Record, isNew bool) {
 		}
 	}
 	fill(m, rec)
+	s.fillRates() // contract 0159 §4: an empty rate of a foreign-currency document from the org's exchange rates
 	pins, drift := o.pins, o.drift && !o.driftDone
 	o.pins, o.drift = nil, false
 	if pins == nil {

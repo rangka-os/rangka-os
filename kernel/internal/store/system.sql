@@ -1873,3 +1873,33 @@ alter table rk_profile_requests enable row level security;
 alter table rk_profile_requests force row level security;
 drop policy if exists rk_org on rk_profile_requests;
 create policy rk_org on rk_profile_requests using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- base currency and exchange rates (contract 0159). rk_org_currency records the base currency an org's amounts are
+-- kept in, the first time the kernel syncs the org; a later config that names another one is refused (currency fields
+-- and money twins hold whole minor units of it, so a change would read rupiah as cents). rk_fx_rates holds one rate
+-- per org, foreign currency and day: units of the base currency per one unit of the foreign one, entered by hand or
+-- written by a flow's fx_rate step (source flow:<name>). A document in a foreign currency whose rate field is empty
+-- takes the newest rate on or before its date.
+create table if not exists rk_org_currency (
+  org_id  text primary key,
+  code    text not null,
+  set_at  timestamptz not null default now()
+);
+alter table rk_org_currency enable row level security;
+alter table rk_org_currency force row level security;
+drop policy if exists rk_org on rk_org_currency;
+create policy rk_org on rk_org_currency using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+create table if not exists rk_fx_rates (
+  org_id     text not null,
+  currency   text not null,                 -- ISO code of the foreign currency
+  base       text not null,                 -- the org's base currency when the rate was set
+  rate_date  date not null,
+  rate       numeric(24,10) not null check (rate > 0),
+  source     text not null default 'manual', -- manual | flow:<name>
+  set_by     text not null default '',
+  updated_at timestamptz not null default now(),
+  primary key (org_id, currency, rate_date)
+);
+alter table rk_fx_rates enable row level security;
+alter table rk_fx_rates force row level security;
+drop policy if exists rk_org on rk_fx_rates;
+create policy rk_org on rk_fx_rates using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));

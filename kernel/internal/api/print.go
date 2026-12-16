@@ -94,7 +94,7 @@ func (s *Server) printOn(w http.ResponseWriter, r *http.Request, c *caller, e *e
 	page, err := docprint.Render(docprint.Input{
 		Format: f, Model: m, Doc: rec, Links: s.printLinks(ctx, e, c.actor, m, rec), Related: related, RelatedTruncated: truncated,
 		Letterhead: reg.Letterhead(c.actor.Org), Org: printOrg(reg, c.actor.Org),
-		Tax: reg.TaxSettings(c.actor.Org), Printed: e.Now().In(e.Location()),
+		Tax: reg.TaxSettings(c.actor.Org), Currency: reg.BaseCurrency(c.actor.Org), Printed: e.Now().In(e.Location()),
 		Children: printChildren(reg, m),
 	})
 	if err != nil {
@@ -463,7 +463,7 @@ func (s *Server) PrintPDF(ctx context.Context, a engine.Actor, model, name, form
 	page, err := docprint.Render(docprint.Input{
 		Format: f, Model: m, Doc: rec, Links: s.printLinks(ctx, s.Engine, a, m, rec), Related: related, RelatedTruncated: truncated,
 		Letterhead: reg.Letterhead(a.Org), Org: printOrg(reg, a.Org),
-		Tax: reg.TaxSettings(a.Org), Printed: s.Engine.Now().In(s.Engine.Location()),
+		Tax: reg.TaxSettings(a.Org), Currency: reg.BaseCurrency(a.Org), Printed: s.Engine.Now().In(s.Engine.Location()),
 		Children: printChildren(reg, m),
 	})
 	if err != nil {
@@ -493,6 +493,11 @@ func (s *Server) printXML(w http.ResponseWriter, r *http.Request, c *caller, rec
 	model, name := r.PathValue("model"), r.PathValue("name")
 	if as := r.URL.Query().Get("as"); as != "" && as != "xml" {
 		writeError(w, http.StatusBadRequest, "bad_request", "format "+f.Name+" adalah file XML: as harus xml atau dikosongkan")
+		return
+	}
+	if !s.Engine.Reg().IsRupiahOrg(c.actor.Org) { // contract 0159 §5: XML files are tax files in rupiah (Coretax)
+		writeError(w, http.StatusConflict, "currency_not_idr", "File XML (pajak Coretax) hanya untuk usaha yang memakai rupiah; mata uang usaha ini "+
+			s.Engine.Reg().BaseCurrency(c.actor.Org)+".")
 		return
 	}
 	if err := s.Engine.Authorize(ctx, c.actor, model, "export", rec); err != nil {
@@ -547,7 +552,7 @@ func (s *Server) printXML(w http.ResponseWriter, r *http.Request, c *caller, rec
 	}
 	body, err := docprint.RenderXML(docprint.Input{
 		Format: f, Model: m, Doc: rec, Links: s.printLinks(ctx, s.Engine, c.actor, m, rec), Related: related, RelatedTruncated: truncated,
-		Org: printOrg(reg, c.actor.Org), Tax: reg.TaxSettings(c.actor.Org), Printed: s.Engine.Now().In(s.Engine.Location()),
+		Org: printOrg(reg, c.actor.Org), Tax: reg.TaxSettings(c.actor.Org), Currency: reg.BaseCurrency(c.actor.Org), Printed: s.Engine.Now().In(s.Engine.Location()),
 		Children: children,
 	}, relModels)
 	if err != nil {

@@ -365,10 +365,11 @@ func (s *Server) exportRecords(w http.ResponseWriter, r *http.Request, c *caller
 	}
 	cw.Write(head)
 	titles := s.Engine.Titles(r.Context(), c.actor)
+	cur := baseOf(s.Engine.Reg(), c.actor.Org) // contract 0159 §6: base amounts in major units
 	line := make([]string, len(cols))
 	for _, rec := range rows {
 		for i, f := range cols {
-			line[i] = value(titles, m, f, rec)
+			line[i] = cur.cellOf(f, value(titles, m, f, rec))
 		}
 		cw.Write(line)
 	}
@@ -401,6 +402,7 @@ func (s *Server) exportDashboard(w http.ResponseWriter, r *http.Request, c *call
 		Data: withFormat(engine.DashAccessData(d), format)}) {
 		return
 	}
+	cur := baseOf(reg, c.actor.Org)
 	titles := s.Engine.Titles(r.Context(), c.actor)
 	cw := sheetOut(w, r, exportFile(name, s.Engine.Today()))
 	if cw == nil {
@@ -463,9 +465,9 @@ func (s *Server) exportDashboard(w http.ResponseWriter, r *http.Request, c *call
 			if wd != nil {
 				f = field(wd.Field)
 			}
-			cw.Write([]string{"Nilai", cell(f, wo["value"])})
+			cw.Write([]string{"Nilai", cur.cellOf(f, cell(f, wo["value"]))})
 			if wo["prev"] != nil {
-				cw.Write([]string{"Periode sebelumnya", cell(f, wo["prev"])})
+				cw.Write([]string{"Periode sebelumnya", cur.cellOf(f, cell(f, wo["prev"]))})
 			}
 			if wo["count"] != nil {
 				cw.Write([]string{"Jumlah dokumen", cell(nil, wo["count"])})
@@ -479,10 +481,14 @@ func (s *Server) exportDashboard(w http.ResponseWriter, r *http.Request, c *call
 				head = append(head, cell(nil, sm["label"]))
 			}
 			cw.Write(head)
+			var vf *meta.Field // the summed field: its values are base amounts when it is a currency field
+			if wd != nil {
+				vf = field(wd.Field)
+			}
 			points, _ := wo["data"].([]any)
 			for _, p := range points {
 				pm, _ := p.(map[string]any)
-				row := []string{cell(nil, pm["label"]), cell(nil, pm["value"]), cell(nil, pm["count"])}
+				row := []string{cell(nil, pm["label"]), cur.cellOf(vf, cell(nil, pm["value"])), cell(nil, pm["count"])}
 				parts, _ := pm["parts"].([]any)
 				for j := range series {
 					var v any
@@ -491,7 +497,7 @@ func (s *Server) exportDashboard(w http.ResponseWriter, r *http.Request, c *call
 							v = pt["value"]
 						}
 					}
-					row = append(row, cell(nil, v))
+					row = append(row, cur.cellOf(vf, cell(nil, v)))
 				}
 				cw.Write(row)
 			}
@@ -527,7 +533,7 @@ func (s *Server) exportDashboard(w http.ResponseWriter, r *http.Request, c *call
 				line := make([]string, len(cols))
 				for j, n := range cols {
 					if f := field(n); f != nil {
-						line[j] = value(titles, m, f, rec)
+						line[j] = cur.cellOf(f, value(titles, m, f, rec))
 					} else if n == "status" {
 						line[j] = cell(nil, engine.StatusLabel(fmt.Sprint(rec[n])))
 					} else {

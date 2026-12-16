@@ -69,6 +69,9 @@ type Mapping struct {
 type MapOpts struct {
 	Scope  map[string]any
 	Chosen map[string]map[string]string
+	// Base is the organisation's base currency (contract 0159 §6): a currency column of an org whose base is not IDR
+	// is read in major units (12,50) and stored as whole minor units (1250). "" is IDR.
+	Base string
 }
 
 // maxUnresolvedRows bounds the rows listed per unresolved value or target.
@@ -85,6 +88,12 @@ type mapper struct {
 	targetIdx  map[lookupKey]int
 	unresolved []Unresolved
 	unresIdx   map[string]int
+	base       string // MapOpts.Base
+}
+
+// convert is ConvertIn with the upload's base currency.
+func (mp *mapper) convert(f *meta.Field, column, cell string) (any, string) {
+	return ConvertIn(f, column, cell, mp.base)
 }
 
 type lookupKey struct{ model, field, value string }
@@ -120,7 +129,7 @@ func MapWith(reg *meta.Registry, imp *meta.Import, t *Table, lk Lookup, now time
 	}
 	scope := opts.Scope
 	mp := &mapper{reg: reg, lk: lk, now: now, found: map[lookupKey]lookupResult{}, chosen: opts.Chosen,
-		targetIdx: map[lookupKey]int{}, unresIdx: map[string]int{}}
+		targetIdx: map[lookupKey]int{}, unresIdx: map[string]int{}, base: opts.Base}
 	model, lineModel := models(reg, imp)
 	var linesField string
 	if imp.Lines != nil {
@@ -415,7 +424,7 @@ func (mp *mapper) setValue(dst map[string]any, model *meta.Model, name, path str
 		dst[name] = v
 		return
 	}
-	v, msg := Convert(f, column, cell)
+	v, msg := mp.convert(f, column, cell)
 	if msg != "" {
 		mp.fail(r, column, msg)
 		return
@@ -520,7 +529,7 @@ func (mp *mapper) target(f *meta.Field, mv meta.MapValue, tm *meta.Model, tname,
 	if !seen {
 		var v any = cell
 		if tf := tm.Field(mv.Match); tf != nil {
-			cv, msg := Convert(tf, column, cell)
+			cv, msg := mp.convert(tf, column, cell)
 			if msg != "" {
 				return nil, msg
 			}

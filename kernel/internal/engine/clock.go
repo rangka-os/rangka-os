@@ -6,7 +6,6 @@ import (
 
 	"github.com/rangka-os/rangka-os/kernel/internal/cel"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
-	"github.com/rangka-os/rangka-os/kernel/internal/money"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
 
@@ -131,9 +130,8 @@ func (s *scope) refreshClock(clock map[string]bool, children, strict bool) error
 		c, err := store.Coerce(f, v)
 		if err != nil {
 			c = store.Zero(f)
-		}
-		if d, ok := c.(money.Decimal); ok && money.IsIDR(s.currencyOf(f)) {
-			c = d.Round(0)
+		} else {
+			c = s.baseRound(f, v, c)
 		}
 		s.rec[f.Name] = c
 		s.settleOwn()

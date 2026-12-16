@@ -37,7 +37,7 @@ func sheetCells(t table) docprint.Sheet {
 			if i >= len(t.numeric) || !t.numeric[i] {
 				continue
 			}
-			out[i] = grouped(x, i < len(t.money) && t.money[i])
+			out[i] = groupedIn(x, i < len(t.money) && t.money[i], t.cur)
 			if i < len(t.percent) && t.percent[i] && out[i] != "" {
 				out[i] += "%"
 			}
@@ -56,6 +56,7 @@ func sheetCells(t table) docprint.Sheet {
 
 // printSheet is t as the caller's printed page: its cells, the filters and notes, the org's letterhead, now.
 func (s *Server) printSheet(c *caller, t table, filters [][2]string, notes []string) docprint.Sheet {
+	t.cur = baseOf(s.Engine.Reg(), c.actor.Org)
 	sh := sheetCells(t)
 	sh.Filters, sh.Notes = filters, notes
 	sh.Letterhead = s.Engine.Reg().Letterhead(c.actor.Org)

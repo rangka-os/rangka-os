@@ -9,7 +9,6 @@ import (
 
 	"github.com/rangka-os/rangka-os/kernel/internal/cel"
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
-	"github.com/rangka-os/rangka-os/kernel/internal/money"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
@@ -384,7 +383,7 @@ func (s *scope) applyDefaults() {
 			continue
 		}
 		if c, err := store.Coerce(f, v); err == nil {
-			s.rec[f.Name] = c
+			s.rec[f.Name] = s.baseRound(f, v, c)
 		}
 	}
 }
@@ -488,9 +487,8 @@ func (s *scope) compute() {
 		c, err := store.Coerce(f, v)
 		if err != nil {
 			c = store.Zero(f)
-		}
-		if d, ok := c.(money.Decimal); ok && money.IsIDR(s.currencyOf(f)) {
-			c = d.Round(0) // IDR documents stay whole rupiah; later computes see the rounded value
+		} else {
+			c = s.baseRound(f, v, c) // base-currency amounts are rounded as computed; later computes see the rounded value
 		}
 		s.rec[f.Name] = c
 		s.settleOwn()

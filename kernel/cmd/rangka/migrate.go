@@ -45,13 +45,20 @@ func cmdMigrate(args []string) int {
 		return fail(err)
 	}
 	defer db.Close()
-	res, err := server.Migrate(ctx, db, reg, store.MigrateOpts{DryRun: *dry, AllowDestructive: *destructive, Source: "migrate", SubmittedNotes: true, Before: preBackup(db, &c, reg, *filesDir)}, nil)
+	iso, err := store.RequestedIsolation(server.SiteString(reg, "db.isolation"))
+	if err != nil {
+		return fail(err)
+	}
+	res, err := server.Migrate(ctx, db, reg, store.MigrateOpts{DryRun: *dry, AllowDestructive: *destructive, Source: "migrate", SubmittedNotes: true, Before: preBackup(db, &c, reg, *filesDir), Isolation: iso}, nil)
 	if err != nil && !errors.Is(err, store.ErrDestructive) {
 		return fail(err)
 	}
 	if !*dry && err == nil {
 		if err := server.SyncOrgs(ctx, db, reg); err != nil {
 			return fail(err)
+		}
+		if err := store.ReconcileIsolation(ctx, db, reg); err != nil { // contract 0160 §5
+			return fail(fmt.Errorf("isolation: %w", err))
 		}
 		if err := server.SeedDefaultsAll(ctx, db, reg, func(f string, a ...any) { fmt.Printf("-- "+f+"\n", a...) }); err != nil {
 			return fail(err)

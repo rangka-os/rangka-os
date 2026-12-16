@@ -74,7 +74,7 @@ func TestPreMigrateBackup(t *testing.T) {
 	if _, err := store.MigrateWith(ctx, db, reg, store.MigrateOpts{Source: "test", Before: failing}); err == nil {
 		t.Fatal("migration ran although the backup failed")
 	}
-	res, err := db.Query(ctx, `select 1 from information_schema.columns where table_name='r_deal' and column_name='area'`)
+	res, err := db.Query(ctx, `select 1 from information_schema.columns where table_schema = 'public' and table_name='r_deal' and column_name='area'`)
 	if err != nil {
 		t.Fatal(err)
 	}

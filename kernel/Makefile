@@ -17,7 +17,7 @@ RANGKA_AI_DIR ?= $(WS)/rangka-ai
 AI_PORT ?= 8787
 MODULE  ?=
 
-.PHONY: build test test-unit vet validate compare-python compare-scaffold run-demo sync-schemas proto-expected rename-module check-rkqjs clean
+.PHONY: build test test-isolation test-unit vet validate compare-python compare-scaffold run-demo sync-schemas proto-expected rename-module check-rkqjs clean
 
 build:
 	$(GO) build -o $(BIN) ./cmd/rangka
@@ -29,6 +29,18 @@ test:
 	echo "temporary postgres: $$URL"; \
 	RANGKA_WORKSPACE="$(WS)" RANGKA_TEST_DATABASE_URL="$$URL" $(GO) test -count=1 -timeout 30m ./...; rc=$$?; \
 	PGTEMP_STATE=.pgtemp-test scripts/pgtemp.sh stop; exit $$rc
+
+# The suites whose behaviour depends on where organisations' records live, once per tenant isolation mode (contract
+# 0160): ISOLATION_PKGS in shared, schema and database mode on one temporary Postgres.
+ISOLATION_PKGS ?= ./internal/store ./internal/engine ./internal/api ./internal/backup ./internal/sandbox ./internal/jobs ./internal/server
+test-isolation:
+	@URL=$$(PGTEMP_STATE=.pgtemp-iso scripts/pgtemp.sh start) || exit 1; \
+	echo "temporary postgres: $$URL"; rc=0; \
+	for m in shared schema database; do \
+	  echo "== isolation $$m"; \
+	  RANGKA_TEST_ISOLATION=$$m RANGKA_WORKSPACE="$(WS)" RANGKA_TEST_DATABASE_URL="$$URL" $(GO) test -count=1 -p 1 -timeout 60m $(ISOLATION_PKGS) || rc=1; \
+	done; \
+	PGTEMP_STATE=.pgtemp-iso scripts/pgtemp.sh stop; exit $$rc
 
 # Tests that need no database (DB tests skip).
 test-unit:

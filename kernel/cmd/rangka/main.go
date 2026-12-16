@@ -44,6 +44,8 @@ Usage:
     (pauses the scheduled flows and connector polls, at most 30 days; queued jobs still run, contract 0070)
   rangka sandbox create|reset|delete [--org <id>] [--fixtures <dir>] [--email <owner>] [--apps <dir>] [--site <dir>] [--db <url>]
     (the ruang coba, contract 0052: a sandbox org <org>-coba with demo data that sends nothing outside)
+  rangka isolation show [--json] [--db <url>] | isolation move --to shared|schema|database [--force] [--apps <dir>] [--site <dir>] [--db <url>]
+    (contract 0160: where each organisation's records live; move changes the mode with the kernel stopped)
   rangka install <name ...> [--offline] | install --allow-unsigned <dir|file.rkpkg> [--deploy-target dev|desktop]
   rangka install --adopt [--offline] | install --adopt --clean
     (contract 0004 §10: move unit folders equal to an official version into rangka.lock; --clean removes what is left)
@@ -86,7 +88,8 @@ Settings can also come from the environment or a .env file in the current direct
   RANGKA_MASTER_KEY or RANGKA_MASTER_KEY_FILE (serve: the key-encryption key of the db secrets driver),
   RANGKA_PACKAGES (the package cache), RANGKA_PACKAGE_INDEX (the package index URL), RANGKA_BACKUP_DIR (purge backups),
   RANGKA_FILES_DRIVER (local or s3) and RANGKA_S3_* (the bucket, endpoint and key pair, contract 0097),
-  RANGKA_VAPID_PUBLIC_KEY, RANGKA_VAPID_PRIVATE_KEY, RANGKA_VAPID_SUBJECT, RANGKA_FCM_CREDENTIALS (serve: push notifications). Values already set in the environment win.
+  RANGKA_VAPID_PUBLIC_KEY, RANGKA_VAPID_PRIVATE_KEY, RANGKA_VAPID_SUBJECT, RANGKA_FCM_CREDENTIALS (serve: push notifications),
+  RANGKA_DB_ISOLATION, RANGKA_DB_ISOLATION_HOST (a new installation's tenant isolation mode, contract 0160). Values already set in the environment win.
 
 Start a new project: npm create @rangka-os@latest my-shop
 `)
@@ -132,6 +135,8 @@ func main() {
 		code = cmdScheduler(os.Args[2:])
 	case "sandbox":
 		code = cmdSandbox(os.Args[2:])
+	case "isolation":
+		code = cmdIsolation(os.Args[2:])
 	case "translations":
 		code = cmdTranslations(os.Args[2:])
 	case "catalogue":

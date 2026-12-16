@@ -120,6 +120,13 @@ func Create(ctx context.Context, e *engine.Engine, realOrg string, owner Owner, 
 	if err != nil {
 		return nil, err
 	}
+	// contract 0160 §5: in schema and database mode the sandbox gets its own schema or database before its data
+	if err := store.ProvisionOrg(ctx, db, e.Reg(), sb); err != nil {
+		if derr := drop(ctx, db, sb); derr != nil {
+			err = fmt.Errorf("%w (and removing the half-made sandbox failed: %v)", err, derr)
+		}
+		return nil, err
+	}
 	out, err := seed(ctx, e, sb, fx)
 	if err != nil {
 		if derr := drop(ctx, db, sb); derr != nil {
@@ -326,9 +333,12 @@ func wipe(ctx context.Context, db *pg.Pool, sb string, all bool) error {
 	return tx.Commit(ctx)
 }
 
-// drop deletes the sandbox org sb with everything in it.
+// drop deletes the sandbox org sb with everything in it, its own schema or database included (contract 0160 §8).
 func drop(ctx context.Context, db *pg.Pool, sb string) error {
-	return wipe(ctx, db, sb, true)
+	if err := wipe(ctx, db, sb, true); err != nil {
+		return err
+	}
+	return store.DropOrgStorage(ctx, db, sb)
 }
 
 // Status is a real org's sandbox as the console shows it (contract 0052 §5).

@@ -213,7 +213,9 @@ var neverTables = map[string]bool{"rk_auth_throttle": true, "rk_oauth_states": t
 // localTables are in no archive, not even a whole-database one: they say which database this is, and a restored
 // copy is another database. rk_installation's id names the owner of the S3 attachments prefix (contract 0097 §6), so
 // a copy never passes for the database that wrote the bucket. Restore never loads them from an older archive either.
-var localTables = map[string]bool{"rk_installation": true}
+// rk_isolation and rk_isolation_orgs say how this database stores its organisations (contract 0160 §8): a restore
+// records its own mode and provisions the restored organisations again.
+var localTables = map[string]bool{"rk_installation": true, "rk_isolation": true, "rk_isolation_orgs": true}
 
 // kernelTables have a user_id but belong to the installation: the TOTP secrets of two-factor sign-in are sealed under
 // the _kernel data key, which no organisation's archive holds (contract 0100 §9). A whole-database archive keeps them

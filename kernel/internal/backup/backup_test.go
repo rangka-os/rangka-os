@@ -508,7 +508,7 @@ func TestSymlinks(t *testing.T) {
 // from the manifest and keep their rows.
 func TestRestoreAddsArchivedColumns(t *testing.T) {
 	ctx := context.Background()
-	s := newSource(t)
+	s := oldSource(t)
 	if _, err := s.db.Exec(ctx, `alter table r_lead add column x_legacy numeric(18,2);
 		update r_lead set x_legacy = 12.5;
 		create table _del_20260101_old (name text, tags text[], at timestamp with time zone);
@@ -594,7 +594,7 @@ func TestOrgBackup(t *testing.T) {
 	// installation; rk_installation is in no archive at all, contract 0097 §6) and the organisations' SAML SP key pairs (contract 0096 §1, like rk_keys); consent states in flight
 	// (contract 0090), push devices (contract 0098 §2), a visitor's unsent uploads (contract 0129 §2) and background report
 	// results (contract 0154 §4) are never archived
-	if want := []string{"rk_ai_usage", "rk_auth_throttle", "rk_connector_env_seen", "rk_device_unlock_fails", "rk_installation", "rk_keys", "rk_oauth_states", "rk_passkey_challenges", "rk_passkeys", "rk_pdf_usage", "rk_plan_changes", "rk_portal_uploads", "rk_push_subscriptions", "rk_report_runs", "rk_scheduler_state", "rk_site_plan",
+	if want := []string{"rk_ai_usage", "rk_auth_throttle", "rk_connector_env_seen", "rk_device_unlock_fails", "rk_installation", "rk_isolation", "rk_isolation_orgs", "rk_keys", "rk_oauth_states", "rk_passkey_challenges", "rk_passkeys", "rk_pdf_usage", "rk_plan_changes", "rk_portal_uploads", "rk_push_subscriptions", "rk_report_runs", "rk_scheduler_state", "rk_site_plan",
 		"rk_sso_keys", "rk_two_factor", "rk_two_factor_recovery", "rk_upstream_states"}; !reflect.DeepEqual(m.Excluded, want) {
 		t.Errorf("excluded = %v, want %v", m.Excluded, want)
 	}
@@ -791,6 +791,10 @@ func TestRestoreMissingBlob(t *testing.T) {
 // ownerPool is a fresh empty database owned by, and connected as, a NOSUPERUSER NOBYPASSRLS role.
 func ownerPool(t *testing.T) *pg.Pool {
 	t.Helper()
+	if testdb.Isolation() == store.IsolationDatabase {
+		// an org database needs CREATEDB and postgres_fdw, which a plain owner role does not have (contract 0160 §4)
+		t.Skip("database mode needs a role with CREATEDB and postgres_fdw (contract 0160 §4)")
+	}
 	ctx := context.Background()
 	admin := pool(t, os.Getenv("RANGKA_TEST_DATABASE_URL"))
 	role := "rk_owner_" + strings.ToLower(store.RandomName(8))
@@ -989,7 +993,7 @@ func TestTwoFactorAndSignInCountersInArchives(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(m.Excluded, []string{"rk_auth_throttle", "rk_installation", "rk_oauth_states", "rk_passkey_challenges", "rk_portal_uploads", "rk_push_subscriptions", "rk_report_runs"}) { // neverTables and localTables (0099 §7, 0097 §6, 0090, 0098 §2, 0127 §2, 0129 §2, 0154 §4)
+	if !reflect.DeepEqual(m.Excluded, []string{"rk_auth_throttle", "rk_installation", "rk_isolation", "rk_isolation_orgs", "rk_oauth_states", "rk_passkey_challenges", "rk_portal_uploads", "rk_push_subscriptions", "rk_report_runs"}) { // neverTables and localTables (0099 §7, 0097 §6, 0090, 0098 §2, 0127 §2, 0129 §2, 0154 §4)
 		t.Errorf("whole-database excluded = %v", m.Excluded)
 	}
 	if m.UnsealedTwoFactor != 1 {
@@ -1091,7 +1095,7 @@ func wholeUIDs(t *testing.T, db *pg.Pool, deals int64) {
 	if n := count(t, db, "select count(distinct _rid) from r_deal"); n != deals {
 		t.Fatalf("%d distinct uids for %d deals", n, deals)
 	}
-	if n := count(t, db, "select count(*) from information_schema.columns where table_name = 'r_deal' and column_name = '_rid' and is_nullable = 'NO'"); n != 1 {
+	if n := count(t, db, "select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'r_deal' and column_name = '_rid' and is_nullable = 'NO'"); n != 1 {
 		t.Fatal("the restored uid column is not not null")
 	}
 }
@@ -1099,7 +1103,7 @@ func wholeUIDs(t *testing.T, db *pg.Pool, deals int64) {
 // R2: an archive taken before the uid backfill finished restores, whole and per org; the restore fills the uids and
 // tightens the column the safe way.
 func TestRestoreHalfBackfilled(t *testing.T) {
-	s := newSource(t)
+	s := oldSource(t)
 	s.halfFilled(t)
 	deals := count(t, s.db, "select count(*) from r_deal where org_id = 'kopi-senja'")
 	for _, org := range []string{"", "kopi-senja"} {
@@ -1116,7 +1120,7 @@ func TestRestoreHalfBackfilled(t *testing.T) {
 func TestRestorePreMigrateHalfBackfilled(t *testing.T) {
 	t.Setenv("RANGKA_ENV", "production")
 	ctx := context.Background()
-	s := newSource(t)
+	s := oldSource(t)
 	s.halfFilled(t)
 	deals := count(t, s.db, "select count(*) from r_deal")
 	p := filepath.Join(s.apps, "crm", "models", "deal.rk")

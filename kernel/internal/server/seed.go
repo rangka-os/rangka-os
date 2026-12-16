@@ -64,6 +64,10 @@ func Seed(ctx context.Context, db *pg.Pool, reg *meta.Registry, o SeedOptions) (
 	if err := auth.EnsureOrg(ctx, db, o.Org, titleCase(o.Org)); err != nil {
 		return nil, err
 	}
+	// contract 0160 §5: the org's own schema or database before its fixtures go in
+	if err := store.ReconcileIsolation(ctx, db, reg); err != nil {
+		return nil, fmt.Errorf("seed: isolation: %w", err)
+	}
 	fx, err := engine.LoadFixtures(o.FixturesDir)
 	if err != nil {
 		return nil, err

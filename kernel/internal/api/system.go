@@ -34,6 +34,9 @@ func (s *Server) Status(ctx context.Context, org string) map[string]any {
 	lat, err := s.DB.Ping(ctx)
 	open, idle := s.DB.Stats()
 	caps["db"] = map[string]any{"driver": sysStr(reg, "db.driver", "postgres"), "ok": err == nil, "latency_ms": float64(lat.Microseconds()) / 1000, "pool": map[string]any{"open": open, "idle": idle}}
+	if iso, ierr := store.IsolationOf(ctx, s.DB); ierr == nil { // contract 0160 §9: the recorded mode
+		caps["db"].(map[string]any)["isolation"] = iso.Mode
+	}
 	cs := s.Engine.Cache.Stats()
 	cc := map[string]any{"driver": cs.Driver, "ok": cs.OK, "hits": cs.Hits, "misses": cs.Misses, "keys": cs.Keys}
 	if cs.Driver == "valkey" { // contract 0136 §2

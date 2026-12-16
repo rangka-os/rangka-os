@@ -198,7 +198,7 @@ func Restore(ctx context.Context, db *pg.Pool, archive string, o RestoreOptions)
 			return nil, partly(err)
 		}
 		_, _, _ = store.BackfillRIDsFor(pg.WithOrg(ctx, ""), db, 10*time.Minute) // step 8 below
-		return m, nil
+		return m, isolate(ctx, db, reg, partly)
 	}
 	if err := copyTree(filepath.Join(tmp, "files"), files, 0o750, 0o640); err != nil {
 		return nil, partly(err)
@@ -229,7 +229,17 @@ func Restore(ctx context.Context, db *pg.Pool, archive string, o RestoreOptions)
 	// 8. the record uids the archive did not have, after the verify (it checks the rows as archived); a backfill that
 	// cannot finish here is finished by the restored kernel at start
 	_, _, _ = store.BackfillRIDsFor(pg.WithOrg(ctx, ""), db, 10*time.Minute)
-	return m, nil
+	return m, isolate(ctx, db, reg, partly)
+}
+
+// isolate moves each restored organisation into its own schema or database in schema and database mode (contract
+// 0160 §8), once the rows are verified as archived and their record uids filled: until then they are in the holding
+// partitions.
+func isolate(ctx context.Context, db *pg.Pool, reg *meta.Registry, partly func(error) error) error {
+	if err := store.ReconcileIsolation(pg.WithOrg(ctx, ""), db, reg); err != nil {
+		return partly(fmt.Errorf("isolation: %w", err))
+	}
+	return nil
 }
 
 // ridNullable drops not null from every document table's record uid before the rows are loaded.
@@ -546,9 +556,12 @@ func load(ctx context.Context, db *pg.Pool, tables []TableSum, dir string) error
 	if err != nil {
 		return err
 	}
-	names := make([]string, len(live))
-	for i, t := range live {
-		names[i] = pg.QuoteIdent(t.name)
+	names := make([]string, 0, len(live))
+	for _, t := range live {
+		if t.name == "rk_isolation" || t.name == "rk_isolation_orgs" { // the mode this migration recorded (contract 0160 §8)
+			continue
+		}
+		names = append(names, pg.QuoteIdent(t.name))
 	}
 	// the target was empty before the restore: whatever is there now (rk_migrations, rk_meta_files) the
 	// migration wrote, and the archive has the source's own rows for it
@@ -563,7 +576,7 @@ func load(ctx context.Context, db *pg.Pool, tables []TableSum, dir string) error
 	// the owner role a hosted install runs as. The owner may lift the force for this transaction; it is put
 	// back before commit, and a failed load rolls the ALTERs back with everything else.
 	r, err := tx.Query(ctx, `select quote_ident(relname) from pg_class
-		where relnamespace = 'public'::regnamespace and relkind = 'r' and relforcerowsecurity`)
+		where relnamespace = 'public'::regnamespace and relkind in ('r', 'p') and relforcerowsecurity`)
 	if err != nil {
 		return err
 	}

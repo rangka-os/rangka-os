@@ -316,7 +316,12 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 		}
 	} else {
 		warnIfBypassRLS(ctx, db, cfg.Logf)
-		mo := store.MigrateOpts{Source: "serve", SubmittedNotes: true, Before: cfg.preBackup(db, reg, fstore)}
+		iso, err := store.RequestedIsolation(sysString(reg, "db.isolation"))
+		if err != nil {
+			db.Close()
+			return nil, err
+		}
+		mo := store.MigrateOpts{Source: "serve", SubmittedNotes: true, Before: cfg.preBackup(db, reg, fstore), Isolation: iso}
 		if cfg.HoldPatches {
 			mo.PatchOrgs = []string{} // no org: the caller runs them
 		}
@@ -325,15 +330,20 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 			db.Close()
 			return nil, fmt.Errorf("migrate: %w", err)
 		}
-		// once at boot: a site that removed an app with submitted documents says so in the log (audit 14 Nov N1)
+		// once at boot: a site that removed an app with submitted documents says so in the log (audit 14 Nov N1);
+		// a db.isolation the installation does not apply too (contract 0160 §2)
 		for _, n := range res.Notes {
-			if strings.Contains(n, "submitted document") {
+			if strings.Contains(n, "submitted document") || strings.HasPrefix(n, "db.isolation ") {
 				logFor(logx.CompMigrate)("migrate: %s", n)
 			}
 		}
 		if err := SyncOrgs(ctx, db, reg); err != nil {
 			db.Close()
 			return nil, err
+		}
+		if err := store.ReconcileIsolation(ctx, db, reg); err != nil { // contract 0160 §5
+			db.Close()
+			return nil, fmt.Errorf("isolation: %w", err)
 		}
 		if err := SeedDefaultsAll(ctx, db, reg, cfg.Logf); err != nil {
 			db.Close()
@@ -889,7 +899,8 @@ func upstreams(cfg any, lookup func(string) (string, bool)) ([]auth.Upstream, er
 func (s *Server) Start(ctx context.Context) {
 	s.API.Stop = ctx.Done()   // file clean-ups after a purge run after the answer and end at shutdown (contract 0104 §6)
 	s.Tel.Exporter.Start(ctx) // OTLP export, when the environment turned it on (contract 0131 §4)
-	s.wg.Add(6)
+	s.wg.Add(7)
+	go func() { defer s.wg.Done(); s.isolationLoop(ctx) }() // contract 0160 §5
 	go func() { defer s.wg.Done(); s.noticeChoresLoop(ctx) }()
 	go func() { defer s.wg.Done(); s.historyLoop(ctx) }()
 	go func() {
@@ -1184,6 +1195,9 @@ func (c Config) reloadRegistry(ctx context.Context, db *pg.Pool, blobs files.Sto
 	}
 	if err := SyncOrgs(ctx, db, reg); err != nil {
 		return nil, err
+	}
+	if err := store.ReconcileIsolation(ctx, db, reg); err != nil { // contract 0160 §5
+		return nil, fmt.Errorf("isolation: %w", err)
 	}
 	// contract 0076: a module installed by this change set brings its defaults into empty tables
 	if err := SeedDefaultsAll(ctx, db, reg, c.Logf); err != nil {

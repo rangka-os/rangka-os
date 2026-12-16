@@ -224,8 +224,24 @@ func (s *Service) Providers(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// directory sign-in of the same one organisation (contract 0153 §8)
+	ldap := []map[string]string{}
+	if s.DB != nil && org != "" {
+		res, err := s.DB.Query(r.Context(), `select o.id, x.label from rk_org_ldap x join rk_orgs o on o.id = x.org_id
+			where x.enabled and not o.sandbox and o.id = $1`, org)
+		if err == nil {
+			for _, row := range res.Rows {
+				st := &sso.LDAPSettings{Org: row[0].(string), Label: row[1].(string)}
+				ldap = append(ldap, map[string]string{"org": st.Org, "label": st.ButtonLabel(),
+					"href": "/auth/ldap/" + url.PathEscape(st.Org) + "/login"})
+			}
+		}
+	}
 	out := map[string]any{"password": s.PasswordSetting(), "upstream": ups, "saml": saml, "password_min_length": s.MinPasswordLength(),
 		"passkeys": s.PasskeysAvailable()} // contract 0127 §4: "Masuk dengan passkey"
+	if len(ldap) > 0 {
+		out["ldap"] = ldap // only when on: everyone else gets the answer of before (contract 0153 §8)
+	}
 	if rp, err := s.PasskeyRPID(); err == nil && s.PasskeysAvailable() {
 		out["passkey_rp_id"] = rp // the page offers passkeys only on this host or below it, as browsers allow
 	}

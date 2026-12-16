@@ -3,13 +3,11 @@ package api
 import (
 	"errors"
 	"net/http"
-	"sort"
 	"strconv"
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
 	"github.com/rangka-os/rangka-os/kernel/internal/connectors"
-	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/sso"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 )
@@ -48,29 +46,14 @@ func (s *Server) ssoView(r *http.Request, org string) (map[string]any, error) {
 	for _, row := range res.Rows {
 		tokens = append(tokens, map[string]any{"id": row[0], "name": row[1], "created_by": row[2], "created_at": row[3], "last_used_at": row[4], "expires_at": row[5]})
 	}
-	reg := s.Engine.Reg()
-	names := []string{}
-	for n := range reg.Roles {
-		if n != "owner" {
-			names = append(names, n)
-		}
-	}
-	sort.Strings(names)
-	roles := []map[string]any{}
-	for _, n := range names {
-		label := meta.LabelOf(meta.AsMap(reg.Roles[n].Data)["label"]).Text()
-		if label == "" {
-			label = n
-		}
-		roles = append(roles, map[string]any{"name": n, "label": label})
-	}
 	return map[string]any{
-		"saved":    saved,
-		"settings": st,
+		"saved":         saved,
+		"settings":      st,
+		"idp_cert_info": st.CertInfos(s.samlNow()), // contract 0153 §7
 		"sp": map[string]any{"entity_id": sso.EntityID(base, org), "acs_url": sso.ACSURL(base, org), "metadata_url": sso.EntityID(base, org),
 			"login_url": sso.LoginURL(base, org), "certificate": st.SPCertPEM, "certificate_regenerated_at": st.SPKeyRegeneratedAt},
 		"scim":  map[string]any{"url": sso.SCIMURL(base), "tokens": tokens},
-		"roles": roles,
+		"roles": s.ssoRoles(),
 	}, nil
 }
 
@@ -131,13 +114,10 @@ func (s *Server) putSSO(w http.ResponseWriter, r *http.Request, c *caller) {
 	ended := int64(0)
 	if turnedOn {
 		// password and sign-in-link sessions of the organisation's non-owners end at once (contract 0096 §4)
-		res, err := tx.Query(ctx, `delete from rk_sessions x using rk_members m where x.org_id = $1 and x.method in ('password', 'link')
-			and m.org_id = x.org_id and m.user_id = x.user_id and m.role <> 'owner' returning 1`, org)
-		if err != nil {
+		if ended, err = endPasswordSessions(ctx, tx, org); err != nil {
 			fail(w, err)
 			return
 		}
-		ended = int64(len(res.Rows))
 	}
 	data := map[string]any{"changed": ssoChanged(old, &in), "enabled": in.Enabled, "sso_required": in.SSORequired, "jit": in.JIT}
 	if turnedOn {
@@ -188,6 +168,7 @@ func ssoChanged(a, b *sso.Settings) []string {
 		}
 		return true
 	}())
+	add("require_group", a.RequireGroup == b.RequireGroup)
 	add("jit", a.JIT == b.JIT)
 	add("jit_role", a.JITRole == b.JITRole)
 	add("domains", eq(a.Domains, b.Domains))

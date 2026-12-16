@@ -28,6 +28,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/realtime"
 	"github.com/rangka-os/rangka-os/kernel/internal/sandbox"
 	"github.com/rangka-os/rangka-os/kernel/internal/secrets"
+	"github.com/rangka-os/rangka-os/kernel/internal/sso"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 	"github.com/rangka-os/rangka-os/kernel/internal/telemetry"
 )
@@ -58,6 +59,7 @@ type Server struct {
 	AI           *AIConfig           // rangka-ai sidecar; nil = assistant off (contract 0020)
 	Connectors   *connectors.Runtime // connector webhooks (/hooks/…); nil = 404
 	Secrets      *secrets.Service    // connector secrets (contract 0017); nil = every auth field reports unset
+	LDAP         sso.LDAPEnv         // directory connections: the egress check and the operator's plaintext flag (contract 0153 §6)
 	Internal     *Internal           // /_rangka/ endpoints for the hosting side; nil = they do not exist (contract 0040 §1)
 	Push         *push.Service       // push notifications (contract 0098); nil = not available
 	Log          func(format string, args ...any)
@@ -92,6 +94,7 @@ type Server struct {
 	portal   ratelimit.Limiter // customer link requests per address (portal.go, contract 0073 §6)
 	samlLim  ratelimit.Limiter // SAML assertion consumer per address and per organisation (saml.go, contract 0096 §2.2)
 	scimLim  ratelimit.Limiter // SCIM requests per token (scim.go, contract 0096 §5.1)
+	ldapLim  ratelimit.Limiter // directory sign-in per address and the owner's test per organisation (ldap.go, contract 0153)
 	pushSubs ratelimit.Limiter // device subscriptions per member (push.go, contract 0098 §2)
 
 	formKeyMu sync.Mutex // guards formKey
@@ -664,6 +667,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/sso/scim-tokens/{id}", a(s.deleteSCIMToken))
 	// SCIM 2.0 (contract 0096 §5): SCIM tokens only
 	s.scimRoutes(mux)
+	// LDAP / Active Directory sign-in and its settings (contract 0153)
+	s.ldapRoutes(mux)
 	mux.HandleFunc("GET /.well-known/openid-configuration", s.Auth.Discovery)
 	mux.HandleFunc("GET /oauth/authorize", s.Auth.Authorize)
 	mux.HandleFunc("POST /oauth/authorize", s.Auth.Authorize)

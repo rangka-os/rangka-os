@@ -196,7 +196,7 @@ type ErrSecondStep struct{ Step, Token string }
 
 func (e *ErrSecondStep) Error() string { return "second step needed: " + e.Step }
 
-// openSignIn ends a sign-in that has checked the password (method password or link): a full session, or a pending
+// openSignIn ends a sign-in that has checked the password (method password, link or ldap): a full session, or a pending
 // one when secondStep asks for it. att's pair and account keys are cleared only by a full session.
 func (s *Service) openSignIn(ctx context.Context, u *User, method string, system bool, att attempt) (*SignInResult, error) {
 	// an organisation that limits the role to other addresses opens no session from here (contract 0114 §5.2)
@@ -221,6 +221,8 @@ func (s *Service) openSignIn(ctx context.Context, u *User, method string, system
 		var data map[string]any
 		if system {
 			data = map[string]any{"system": true}
+		} else if method == SessionLDAP {
+			data = map[string]any{"via": "ldap"} // contract 0153 §2
 		}
 		store.Audit(ctx, s.DB, u.Org, u.Email, "auth.login", "user/"+u.Email, "signed in", data)
 		return &SignInResult{Token: tok, User: u, RecoveryLeft: -1}, nil
@@ -272,7 +274,7 @@ func (e *ErrNeedsSecondStep) Is(target error) bool { return target == ErrUnauthe
 // enrol, or two_factor when the person has enrolled meanwhile) lasting at most PendingTTL, and *ErrNeedsSecondStep is
 // returned. Upstream, PIN and system-less checks are untouched: only methods that the second step covers.
 func (s *Service) holdStaleSession(ctx context.Context, id string, userID int64, method string, passed bool) error {
-	if passed || (method != SessionPassword && method != SessionLink) || s.TwoFactorMode() == TwoFactorOff {
+	if passed || (method != SessionPassword && method != SessionLink && method != SessionLDAP) || s.TwoFactorMode() == TwoFactorOff {
 		return nil
 	}
 	must, err := s.MustUseTwoFactor(ctx, s.DB, userID)

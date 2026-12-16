@@ -240,6 +240,7 @@ const (
 	SessionUpstream = "upstream"
 	SessionPin      = "pin"  // a cashier PIN on a paired device (contract 0058 §2)
 	SessionSAML     = "saml" // an organisation's SAML provider (contract 0096 §3.5): pinned to that organisation
+	SessionLDAP     = "ldap" // an organisation's directory (contract 0153 §2): pinned to that organisation
 )
 
 // SAMLSessionTTL is the longest a SAML session lasts (contract 0096 §3.5); the assertion's SessionNotOnOrAfter may
@@ -352,7 +353,7 @@ func (s *Service) SwitchOrgFrom(ctx context.Context, cookie, org, ip string) (*U
 	if res.Rows[0][1].(string) == SessionPin { // a PIN session belongs to its device's organisation (contract 0058 §2)
 		return nil, ErrNoMembership
 	}
-	if res.Rows[0][1].(string) == SessionSAML { // one organisation's provider vouches for nobody elsewhere (contract 0096 §3.5)
+	if m := res.Rows[0][1].(string); m == SessionSAML || m == SessionLDAP { // one organisation's provider vouches for nobody elsewhere (contract 0096 §3.5, 0153 §2)
 		return nil, ErrSSOSessionPinned
 	}
 	if res.Rows[0][1].(string) == SessionSupport || res.Rows[0][3].(string) != "" { // contract 0152 §4: one organisation, one member

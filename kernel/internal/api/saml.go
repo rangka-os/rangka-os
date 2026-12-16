@@ -3,15 +3,12 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
-	"github.com/rangka-os/rangka-os/kernel/internal/pg"
-	"github.com/rangka-os/rangka-os/kernel/internal/plan"
 	"github.com/rangka-os/rangka-os/kernel/internal/ratelimit"
 	"github.com/rangka-os/rangka-os/kernel/internal/sso"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
@@ -157,42 +154,64 @@ func (s *Server) samlLogin(w http.ResponseWriter, r *http.Request) {
 // provider vouched for) opened in the last linkFreshness, or the account's password in the body. An owner always
 // confirms with the password.
 func (s *Server) samlLink(w http.ResponseWriter, r *http.Request) {
-	org, ctx := r.PathValue("org"), r.Context()
-	p, err := s.Auth.Resolve(r)
-	ck, cerr := r.Cookie(auth.CookieName)
-	if err != nil || p == nil || p.Via != "session" || p.User == nil || cerr != nil {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", msgSSOLinkSignIn)
-		return
-	}
-	if p.Impersonation != nil { // contract 0152 §4.3: the member's sign-in methods are theirs alone
-		writeError(w, http.StatusForbidden, "impersonation_forbidden", msgImpForbidden)
-		return
-	}
-	method, created, err := s.Auth.SessionMethod(ctx, ck.Value)
-	if err != nil {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", msgSSOLinkSignIn)
-		return
-	}
-	if method != auth.SessionPassword && method != auth.SessionLink && method != auth.SessionUpstream {
-		writeError(w, http.StatusForbidden, "reauth_required", msgSSOLinkReauth)
-		return
-	}
-	m, err := loadMembership(ctx, s.DB, org, p.User.ID)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	if !m.member {
-		writeError(w, http.StatusForbidden, "no_membership", msgSSOLinkSignIn)
-		return
-	}
+	org := r.PathValue("org")
 	var body struct {
 		To       string `json:"to"`
 		Password string `json:"password"`
 	}
 	readJSON(r, &body)
+	u, ok := s.linkGuard(w, r, org, body.Password)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	q.Set("to", body.To)
+	r.URL.RawQuery = q.Encode()
+	to, f := s.samlBegin(w, r, org, u.ID)
+	if f != nil {
+		writeError(w, f.status, f.code, f.message)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"location": to})
+}
+
+// linkGuard checks that the caller may link an identity of org's provider (SAML or LDAP) to their own account
+// (contract 0096 §3.2, 0153 §4.3) and answers the refusal itself. The session must prove control of the account: a
+// password, sign-in-link or upstream session (never a SAML or LDAP session, which a provider vouched for) opened in
+// the last linkFreshness, or the account's password. An owner always confirms with the password. Wrong passwords are
+// limited per account and per address.
+func (s *Server) linkGuard(w http.ResponseWriter, r *http.Request, org, password string) (*auth.User, bool) {
+	ctx := r.Context()
+	p, err := s.Auth.Resolve(r)
+	ck, cerr := r.Cookie(auth.CookieName)
+	if err != nil || p == nil || p.Via != "session" || p.User == nil || cerr != nil {
+		writeError(w, http.StatusUnauthorized, "unauthenticated", msgSSOLinkSignIn)
+		return nil, false
+	}
+	if p.Impersonation != nil { // contract 0152 §4.3: the member's sign-in methods are theirs alone
+		writeError(w, http.StatusForbidden, "impersonation_forbidden", msgImpForbidden)
+		return nil, false
+	}
+	method, created, err := s.Auth.SessionMethod(ctx, ck.Value)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "unauthenticated", msgSSOLinkSignIn)
+		return nil, false
+	}
+	if method != auth.SessionPassword && method != auth.SessionLink && method != auth.SessionUpstream {
+		writeError(w, http.StatusForbidden, "reauth_required", msgSSOLinkReauth)
+		return nil, false
+	}
+	m, err := loadMembership(ctx, s.DB, org, p.User.ID)
+	if err != nil {
+		fail(w, err)
+		return nil, false
+	}
+	if !m.member {
+		writeError(w, http.StatusForbidden, "no_membership", msgSSOLinkSignIn)
+		return nil, false
+	}
 	confirmed := false
-	if body.Password != "" {
+	if password != "" {
 		// wrong passwords are limited per account and per address (checked before, charged after a wrong one), so a
 		// stolen session cookie cannot be used to guess the account's password
 		userKey, ipKey := "linkfail:user:"+strconv.FormatInt(p.User.ID, 10), "linkfail:ip:"+s.clientKey(r)
@@ -202,36 +221,28 @@ func (s *Server) samlLink(w http.ResponseWriter, r *http.Request) {
 			store.Audit(ctx, s.DB, org, p.User.Email, "auth.sso_link_refused", "user/"+p.User.Email, "too many wrong passwords confirming an SSO link", map[string]any{"code": "too_many_attempts"})
 			w.Header().Set("Retry-After", strconv.Itoa((&ratelimit.Refused{RetryAfter: max(retryU, retryI)}).RetrySeconds()))
 			writeError(w, http.StatusTooManyRequests, "too_many_attempts", msgSSOLinkTooMany)
-			return
+			return nil, false
 		}
-		ok, err := s.Auth.CheckOwnPassword(ctx, p.User.ID, body.Password)
+		ok, err := s.Auth.CheckOwnPassword(ctx, p.User.ID, password)
 		if err != nil {
 			fail(w, err)
-			return
+			return nil, false
 		}
 		if !ok {
 			_, _ = s.samlLimiter().Wait(ctx, userKey, samlLinkFailUserRate) // charge only; Free gated the try
 			_, _ = s.samlLimiter().Wait(ctx, ipKey, samlLinkFailIPRate)
 			store.Audit(ctx, s.DB, org, p.User.Email, "auth.sso_link_refused", "user/"+p.User.Email, "wrong password confirming an SSO link", map[string]any{"code": "bad_login"})
 			writeError(w, http.StatusUnauthorized, "bad_login", auth.ErrBadLogin.Error())
-			return
+			return nil, false
 		}
 		confirmed = true
 	}
 	fresh := s.samlNow().Sub(created) <= linkFreshness
 	if !confirmed && (m.role == "owner" || !fresh) {
 		writeError(w, http.StatusForbidden, "reauth_required", msgSSOLinkReauth)
-		return
+		return nil, false
 	}
-	q := r.URL.Query()
-	q.Set("to", body.To)
-	r.URL.RawQuery = q.Encode()
-	to, f := s.samlBegin(w, r, org, p.User.ID)
-	if f != nil {
-		writeError(w, f.status, f.code, f.message)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"location": to})
+	return p.User, true
 }
 
 // linkFreshness is how recent a non-SAML sign-in must be to link an account without typing the password again.
@@ -366,217 +377,11 @@ func (s *Server) samlConsume(r *http.Request, org string) (*auth.User, time.Dura
 	return u, ttl, auth.SafePath(to), nil
 }
 
-// samlResolve finds the person of a verified assertion inside st.Org (contract 0096 §3.1–§3.4).
+// samlResolve finds the person of a verified assertion inside st.Org (contract 0096 §3.1–§3.4), with the group gate
+// of contract 0153 §5.
 func (s *Server) samlResolve(ctx context.Context, st *sso.Settings, id *sso.Identity, linkUser int64) (*auth.User, *samlFail) {
-	org, issuer := st.Org, sso.Issuer(st.Org, st.IDPEntityID)
-	audit := func(uid int64, rule string) {
-		var email string
-		if res, err := s.DB.Query(ctx, "select email from rk_users where id = $1", uid); err == nil && len(res.Rows) > 0 {
-			email = res.Rows[0][0].(string)
-		}
-		store.Audit(ctx, s.DB, org, email, "auth.identity_linked", "user/"+email, "linked to SSO", map[string]any{"via": "saml", "rule": rule})
-	}
-	// link links uid unless the account already has another subject at this issuer
-	link := func(uid int64, rule string) *samlFail {
-		res, err := s.DB.Query(ctx, "select 1 from rk_identities where issuer = $1 and user_id = $2 limit 1", issuer, uid)
-		if err != nil {
-			return failInternal(err)
-		}
-		if len(res.Rows) > 0 {
-			return &samlFail{http.StatusForbidden, "sso_link_required", msgSSOLinkRequired, "account already linked to another subject at this provider"}
-		}
-		if err := auth.LinkIdentity(ctx, s.DB, issuer, id.NameID, uid); errors.Is(err, auth.ErrConflict) {
-			return &samlFail{http.StatusConflict, "sso_identity_conflict", msgSSOConflict, "subject linked to another account meanwhile"}
-		} else if err != nil {
-			return failInternal(err)
-		}
-		audit(uid, rule)
-		return nil
-	}
-	uid, err := auth.UserByIdentity(ctx, s.DB, issuer, id.NameID)
-	switch {
-	case err == nil:
-		// 1. known link; a link request for another account is a conflict
-		if linkUser != 0 && linkUser != uid {
-			return nil, &samlFail{http.StatusConflict, "sso_identity_conflict", msgSSOConflict, "subject linked to another account"}
-		}
-	case !errors.Is(err, store.ErrNotFound):
-		return nil, failInternal(err)
-	case linkUser != 0:
-		// 2. a signed-in member asked to link
-		if m, err := loadMembership(ctx, s.DB, org, linkUser); err != nil {
-			return nil, failInternal(err)
-		} else if !m.member {
-			return nil, &samlFail{http.StatusForbidden, "no_membership", auth.ErrNoMembership.Error(), "linking account left the organisation"}
-		}
-		if f := link(linkUser, "explicit"); f != nil {
-			return nil, f
-		}
-		uid = linkUser
-	default:
-		found, f := s.samlMatch(ctx, st, id)
-		if f != nil {
-			return nil, f
-		}
-		switch {
-		case found.uid != 0:
-			if f := link(found.uid, found.rule); f != nil {
-				return nil, f
-			}
-			uid = found.uid
-		case found.exists:
-			return nil, &samlFail{http.StatusForbidden, "sso_link_required", msgSSOLinkRequired, found.why}
-		case st.JIT && id.Email != "" && st.DomainOK(id.Email):
-			u, f := s.samlCreate(ctx, st, id, issuer)
-			if f != nil {
-				return nil, f
-			}
-			uid = u
-		default:
-			return nil, &samlFail{http.StatusForbidden, "sso_not_member", msgSSONotMember, "no account for this subject"}
-		}
-	}
-	m, err := loadMembership(ctx, s.DB, org, uid)
-	if err != nil {
-		return nil, failInternal(err)
-	}
-	if !m.member {
-		return nil, &samlFail{http.StatusForbidden, "no_membership", auth.ErrNoMembership.Error(), "linked account has no membership"}
-	}
-	if st.AttrGroups != "" && len(st.RoleMap) > 0 && m.role != "owner" {
-		if role := st.RoleFor(id.Groups); role != "" && role != m.role && s.checkRole(role) == nil {
-			if err := s.samlSetRole(ctx, org, uid, m.role, role); err != nil {
-				return nil, failInternal(err)
-			}
-		}
-	}
-	if name := strings.TrimSpace(id.Name); name != "" {
-		s.DB.Query(ctx, "update rk_users set full_name = $1 where id = $2 and full_name = ''", name, uid)
-	}
-	u, err := auth.LoadUser(ctx, s.DB, uid, org)
-	if errors.Is(err, auth.ErrNoMembership) {
-		return nil, &samlFail{http.StatusForbidden, "no_membership", auth.ErrNoMembership.Error(), "membership removed meanwhile"}
-	}
-	if err != nil {
-		return nil, failInternal(err)
-	}
-	return u, nil
-}
-
-// samlFound is the outcome of matching an unlinked subject: an account to link (uid, by rule), or an existing
-// account that may not be linked automatically (exists, why).
-type samlFound struct {
-	uid       int64
-	rule, why string
-	exists    bool
-}
-
-// samlMatch applies rules 3 and 4 of contract 0096 §3.1: a person this organisation's SCIM provisioned, then an
-// e-mail in the configured domains whose account belongs to this organisation alone.
-func (s *Server) samlMatch(ctx context.Context, st *sso.Settings, id *sso.Identity) (samlFound, *samlFail) {
-	org := st.Org
-	res, err := s.DB.Query(ctx, `select x.user_id from rk_scim_users x join rk_members m on m.org_id = x.org_id and m.user_id = x.user_id
-		where x.org_id = $1 and x.active and m.role <> 'owner' and (lower(x.user_name) = lower($2) or ($3 <> '' and lower(x.user_name) = $3))
-		order by x.user_id limit 1`, org, id.NameID, id.Email)
-	if err != nil {
-		return samlFound{}, failInternal(err)
-	}
-	if len(res.Rows) > 0 {
-		// like rule 4: an account another organisation also holds is never linked by what this provider says
-		uid := res.Rows[0][0].(int64)
-		el, err := s.DB.Query(ctx, "select 1 from rk_members where user_id = $1 and org_id <> $2 limit 1", uid, org)
-		if err != nil {
-			return samlFound{}, failInternal(err)
-		}
-		if len(el.Rows) > 0 {
-			return samlFound{exists: true, why: "SCIM-provisioned account has a membership in another organisation"}, nil
-		}
-		return samlFound{uid: uid, rule: "scim"}, nil
-	}
-	if id.Email == "" {
-		return samlFound{}, nil
-	}
-	res, err = s.DB.Query(ctx, `select u.id, exists (select 1 from rk_members m where m.user_id = u.id and m.org_id = $2),
-		exists (select 1 from rk_members m where m.user_id = u.id and m.org_id <> $2),
-		exists (select 1 from rk_members m where m.user_id = u.id and m.org_id = $2 and m.role = 'owner') from rk_users u where u.email = $1`, id.Email, org)
-	if err != nil {
-		return samlFound{}, failInternal(err)
-	}
-	if len(res.Rows) == 0 {
-		return samlFound{}, nil
-	}
-	uid, here, elsewhere, owner := res.Rows[0][0].(int64), res.Rows[0][1].(bool), res.Rows[0][2].(bool), res.Rows[0][3].(bool)
-	switch {
-	case here && owner:
-		// an owner is the break-glass way in: linked only explicitly, with the password (contract 0096 §3.1)
-		return samlFound{exists: true, why: "owners are never linked by e-mail"}, nil
-	case !here && !st.JIT:
-		return samlFound{}, &samlFail{http.StatusForbidden, "sso_not_member", msgSSONotMember, "account is not a member here"}
-	case !here:
-		return samlFound{exists: true, why: "account exists but is not a member here"}, nil
-	case !st.DomainOK(id.Email):
-		return samlFound{exists: true, why: "e-mail domain not in the configured domains"}, nil
-	case elsewhere:
-		return samlFound{exists: true, why: "account has a membership in another organisation"}, nil
-	}
-	return samlFound{uid: uid, rule: "email"}, nil
-}
-
-// samlCreate makes a member from a first sign-in (jit, contract 0096 §3.4) through the checked member write.
-func (s *Server) samlCreate(ctx context.Context, st *sso.Settings, id *sso.Identity, issuer string) (int64, *samlFail) {
-	role := st.RoleFor(id.Groups)
-	if role == "" {
-		role = st.JITRole
-	}
-	if err := s.checkRole(role); err != nil {
-		return 0, failInternal(fmt.Errorf("jit role %q unusable", role))
-	}
-	var uid int64
-	err := s.memberTx(ctx, func(tx *pg.Tx) error {
-		var err error
-		uid, _, err = s.writeMember(ctx, tx, st.Org, memberInput{Email: id.Email, Name: id.Name, Role: role,
-			actor: samlAuditActorOfIdP, via: "saml", note: "member created at first SSO sign-in",
-			link: &memberLink{issuer: issuer, upstream: "saml", subject: id.NameID}})
-		return err
-	})
-	var me *memberError
-	var pe *plan.Error
-	switch {
-	case errors.As(err, &pe):
-		return 0, &samlFail{http.StatusForbidden, pe.Code, pe.Msg, "plan limit"}
-	case errors.As(err, &me):
-		return 0, &samlFail{http.StatusForbidden, "sso_link_required", msgSSOLinkRequired, "member write refused: " + me.code}
-	case err != nil:
-		return 0, failInternal(err)
-	}
-	s.syncMemberRecord(ctx, st.Org, uid)
-	return uid, nil
-}
-
-// samlSetRole writes a role the provider's groups give (contract 0096 §3.3) as a member change: revoke the person's
-// sessions and tokens here, clear the cashier PIN, audit. Owners never reach it.
-func (s *Server) samlSetRole(ctx context.Context, org string, uid int64, from, to string) error {
-	err := s.memberTx(ctx, func(tx *pg.Tx) error {
-		res, err := tx.Query(ctx, "update rk_members set role = $3 where org_id = $1 and user_id = $2 and role <> 'owner' returning 1", org, uid, to)
-		if err != nil || len(res.Rows) == 0 {
-			return err
-		}
-		if err := s.Auth.RevokeMember(ctx, tx, uid, org); err != nil {
-			return err
-		}
-		if err := auth.ClearPIN(ctx, tx, org, uid); err != nil {
-			return err
-		}
-		res, err = tx.Query(ctx, "select email from rk_users where id = $1", uid)
-		if err != nil {
-			return err
-		}
-		email := res.Rows[0][0].(string)
-		return store.Audit(ctx, tx, org, samlAuditActorOfIdP, "member.upsert", "user/"+email, "role from SSO groups",
-			map[string]any{"via": "saml", "role": to, "previous_role": from, "revoked": true})
-	})
-	if err == nil {
-		s.syncMemberRecord(ctx, org, uid)
-	}
-	return err
+	return s.idpResolve(ctx, idpPerson{org: st.Org, issuer: sso.Issuer(st.Org, st.IDPEntityID), via: "saml",
+		subject: id.NameID, email: id.Email, name: id.Name, linkUser: linkUser,
+		role: st.RoleFor(id.Groups), mapRoles: st.AttrGroups != "" && len(st.RoleMap) > 0, requireGroup: st.RequireGroup,
+		jit: st.JIT, jitRole: st.JITRole, domainOK: st.DomainOK})
 }

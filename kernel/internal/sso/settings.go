@@ -45,13 +45,16 @@ type Settings struct {
 	AttrName    string     `json:"attr_name"`
 	AttrGroups  string     `json:"attr_groups"`
 	RoleMap     []RoleRule `json:"role_map"`
-	JIT         bool       `json:"jit"`
-	JITRole     string     `json:"jit_role"`
-	Domains     []string   `json:"domains"`
-	SSORequired bool       `json:"sso_required"`
-	SCIMRole    string     `json:"scim_role"`
-	UpdatedBy   string     `json:"updated_by"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	// RequireGroup refuses a sign-in whose groups match no role_map row and ends a linked non-owner's membership
+	// (contract 0153 §5)
+	RequireGroup bool      `json:"require_group"`
+	JIT          bool      `json:"jit"`
+	JITRole      string    `json:"jit_role"`
+	Domains      []string  `json:"domains"`
+	SSORequired  bool      `json:"sso_required"`
+	SCIMRole     string    `json:"scim_role"`
+	UpdatedBy    string    `json:"updated_by"`
+	UpdatedAt    time.Time `json:"updated_at"`
 
 	SPKeyPEM  string `json:"-"`
 	SPCertPEM string `json:"-"`
@@ -61,7 +64,8 @@ type Settings struct {
 }
 
 const cols = `org_id, enabled, label, idp_entity_id, idp_sso_url, idp_certs, metadata_url, attr_email, attr_name,
-	attr_groups, role_map::text, jit, jit_role, domains, sso_required, scim_role, coalesce(k.key_pem, ''), coalesce(k.cert_pem, ''), updated_by, updated_at, k.regenerated_at`
+	attr_groups, role_map::text, jit, jit_role, domains, sso_required, scim_role, coalesce(k.key_pem, ''), coalesce(k.cert_pem, ''), updated_by, updated_at, k.regenerated_at,
+	require_group`
 
 // Load reads org's settings; ErrNotFound when it has none.
 func Load(ctx context.Context, q pg.Querier, org string) (*Settings, error) {
@@ -79,6 +83,7 @@ func Load(ctx context.Context, q pg.Querier, org string) (*Settings, error) {
 		Domains: strs(r[13]), SSORequired: r[14].(bool), SCIMRole: r[15].(string), SPKeyPEM: r[16].(string),
 		SPCertPEM: r[17].(string), UpdatedBy: r[18].(string)}
 	s.UpdatedAt, _ = r[19].(time.Time)
+	s.RequireGroup, _ = r[21].(bool)
 	if t, ok := r[20].(time.Time); ok {
 		s.SPKeyRegeneratedAt = &t
 	}
@@ -172,17 +177,17 @@ func Save(ctx context.Context, q pg.Querier, s *Settings, now time.Time) error {
 		rm = []RoleRule{}
 	}
 	_, err := q.Query(ctx, `insert into rk_org_sso (org_id, enabled, label, idp_entity_id, idp_sso_url, idp_certs, metadata_url,
-		attr_email, attr_name, attr_groups, role_map, jit, jit_role, domains, sso_required, scim_role, updated_by, updated_at)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16, $17, $18)
+		attr_email, attr_name, attr_groups, role_map, jit, jit_role, domains, sso_required, scim_role, updated_by, updated_at, require_group)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16, $17, $18, $19)
 		on conflict (org_id) do update set enabled = excluded.enabled, label = excluded.label, idp_entity_id = excluded.idp_entity_id,
 		idp_sso_url = excluded.idp_sso_url, idp_certs = excluded.idp_certs, metadata_url = excluded.metadata_url,
 		attr_email = excluded.attr_email, attr_name = excluded.attr_name, attr_groups = excluded.attr_groups,
 		role_map = excluded.role_map, jit = excluded.jit, jit_role = excluded.jit_role, domains = excluded.domains,
 		sso_required = excluded.sso_required, scim_role = excluded.scim_role, updated_by = excluded.updated_by,
-		updated_at = excluded.updated_at`,
+		updated_at = excluded.updated_at, require_group = excluded.require_group`,
 		s.Org, s.Enabled, s.Label, s.IDPEntityID, s.IDPSSOURL, pg.Array(nonNil(s.IDPCerts)), s.MetadataURL, s.AttrEmail,
 		s.AttrName, s.AttrGroups, pg.JSON{V: rm}, s.JIT, s.JITRole, pg.Array(nonNil(s.Domains)), s.SSORequired, s.SCIMRole,
-		s.UpdatedBy, now)
+		s.UpdatedBy, now, s.RequireGroup)
 	return err
 }
 
@@ -193,13 +198,14 @@ func nonNil(a []string) []string {
 	return a
 }
 
-// Required reports whether org refuses password sign-in to its non-owners (contract 0096 §4): settings enabled with
-// sso_required on.
+// Required reports whether org refuses password sign-in to its non-owners (contract 0096 §4): SAML settings enabled
+// with sso_required on, or directory settings enabled with required on (contract 0153 §1).
 func Required(ctx context.Context, q pg.Querier, org string) (bool, error) {
 	if org == "" {
 		return false, nil
 	}
-	res, err := q.Query(ctx, "select 1 from rk_org_sso where org_id = $1 and enabled and sso_required", org)
+	res, err := q.Query(ctx, `select 1 from rk_org_sso where org_id = $1 and enabled and sso_required
+		union all select 1 from rk_org_ldap where org_id = $1 and enabled and required`, org)
 	if err != nil {
 		return false, err
 	}
@@ -281,6 +287,9 @@ func (s *Settings) Normalize(roleOK func(string) bool) error {
 		rules = append(rules, rr)
 	}
 	s.RoleMap = rules
+	if s.RequireGroup && (len(s.RoleMap) == 0 || s.AttrGroups == "") {
+		return &FieldError{"require_group", "Isi atribut grup dan minimal satu baris grup → peran dulu."}
+	}
 	if s.JIT {
 		if err := role("jit_role", s.JITRole); err != nil {
 			return err

@@ -42,6 +42,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/sandbox"
 	"github.com/rangka-os/rangka-os/kernel/internal/schema"
 	"github.com/rangka-os/rangka-os/kernel/internal/secrets"
+	"github.com/rangka-os/rangka-os/kernel/internal/sso"
 	"github.com/rangka-os/rangka-os/kernel/internal/store"
 	"github.com/rangka-os/rangka-os/kernel/internal/telemetry"
 	"github.com/rangka-os/rangka-os/kernel/internal/valkey"
@@ -552,6 +553,8 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 		cfg.Logf("secrets: driver vault without VAULT_ADDR; connector secrets read as unset")
 	}
 	// the connector runtime (contract 0002 §A): calls run as "call" jobs, webhooks start flows
+	// directory sign-in dials through the connector egress policy; plaintext only for a development directory (contract 0153 §6)
+	s.API.LDAP = sso.LDAPEnv{Control: egress.Control(), AllowPlaintext: os.Getenv("RANGKA_LDAP_PLAINTEXT") == "dev"}
 	s.Connectors = &connectors.Runtime{Resolver: connectors.Resolver{Reg: e.Reg, Secrets: s.API.Secrets, ActiveEnv: activeEnv(db)}, DB: db, Now: cfg.Now, Log: logFor(logx.CompConnector), Egress: egress, PublicURL: strCfg(reg, "auth.issuer", ""),
 		StartFlow: func(ctx context.Context, qr pg.Querier, org, flow string, event map[string]any, key string) error {
 			_, err := s.Queue.Enqueue(ctx, qr, "flow", org, map[string]any{"flow": flow, "event": event}, engine.EnqueueOpts{UniqueKey: key})

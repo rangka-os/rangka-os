@@ -1274,6 +1274,40 @@ create table if not exists rk_scim_users (
   primary key (org_id, user_id)
 );
 create unique index if not exists rk_scim_users_name on rk_scim_users (org_id, lower(user_name));
+-- company directory sign-in (contract 0153): one LDAP / Active Directory per organisation, searched with a service
+-- account whose password is sealed with the organisation's data key (AAD rk_org_ldap|<org>). No RLS, like rk_org_sso:
+-- the sign-in route reads it before any organisation is chosen. require_group on both providers gates sign-in on a
+-- mapped group (contract 0153 §5).
+alter table rk_org_sso add column if not exists require_group boolean not null default false;
+create table if not exists rk_org_ldap (
+  org_id              text primary key,
+  enabled             boolean not null default false,
+  label               text not null default '',
+  url                 text not null default '',
+  start_tls           boolean not null default false,
+  ca_cert             text not null default '',
+  bind_dn             text not null default '',
+  bind_password_ct    bytea,
+  bind_password_nonce bytea,
+  bind_password_dek   text not null default '',
+  user_base           text not null default '',
+  user_attr           text not null default 'uid',
+  user_filter         text not null default '',
+  attr_id             text not null default '',
+  attr_email          text not null default 'mail',
+  attr_name           text not null default '',
+  attr_groups         text not null default 'memberOf',
+  group_base          text not null default '',
+  nested              boolean not null default false,
+  role_map            jsonb not null default '[]',
+  require_group       boolean not null default false,
+  jit                 boolean not null default false,
+  jit_role            text not null default '',
+  domains             text[] not null default '{}',
+  required            boolean not null default false,
+  updated_by          text not null default '',
+  updated_at          timestamptz not null default now()
+);
 -- a member's devices for push notifications (contract 0098 §2): Web Push subscriptions (endpoint, p256dh, auth) and
 -- FCM registration tokens (endpoint holds the token). Scoped to the membership: removing the member or the user
 -- removes them. key_hash = sha256(endpoint): the same browser in the same org is one row, whoever subscribed it last.

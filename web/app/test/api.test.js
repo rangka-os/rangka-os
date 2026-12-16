@@ -678,6 +678,26 @@ test("providers: saml buttons keep only this kernel's /auth/saml/<org>/login (co
   assert.strictEqual((await RA({ fetch: stub([new Error("offline")]) }).providers()).saml.length, 0);
 });
 
+test("providers: ldap forms keep only this kernel's /auth/ldap/<org>/login; ldapLogin posts JSON (contract 0153 §8)", async () => {
+  const body = { password: true, upstream: [], saml: [], ldap: [
+    { org: "kopi-senja", label: "Akun kantor", href: "/auth/ldap/kopi-senja/login" },
+    { org: "x", href: "/auth/ldap/x/login" },
+    { org: "evil", label: "Evil", href: "https://evil.example/auth/ldap/x/login" },
+    { org: "path", label: "Path", href: "/auth/ldap/x/login/../../logout" }] };
+  const p = await RA({ fetch: stub([json(200, body)]) }).providers();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(p.ldap)), [
+    { org: "kopi-senja", label: "Akun kantor", href: "/auth/ldap/kopi-senja/login" }, { org: "x", label: "LDAP", href: "/auth/ldap/x/login" }]);
+  assert.strictEqual((await RA({ fetch: stub([json(200, { password: true, upstream: [] })]) }).providers()).ldap.length, 0);
+  assert.strictEqual((await RA({ fetch: stub([new Error("offline")]) }).providers()).ldap.length, 0);
+  let seen;
+  const f = stub((url, init) => { seen = { url, init }; return json(200, { user: { email: "sari@corp.example" }, location: "/app/" }); });
+  const r = await RA({ fetch: f }).ldapLogin("/auth/ldap/kopi-senja/login", "sari", "rahasia", "/app/#/deal");
+  assert.strictEqual(r.location, "/app/");
+  assert.match(String(seen.url), /\/auth\/ldap\/kopi-senja\/login$/);
+  assert.strictEqual(seen.init.method, "POST");
+  assert.deepStrictEqual(JSON.parse(seen.init.body), { username: "sari", password: "rahasia", to: "/app/#/deal" });
+});
+
 test("providers: password policy and upstream list, defaults when unanswered", async () => {
   const body = { password: "owners", upstream: [{ id: "kantor", label: "Kantor" }, { id: "x" }, {}] };
   const p = await RA({ fetch: stub([json(200, body)]) }).providers();

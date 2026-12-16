@@ -286,20 +286,26 @@
 
     api.me = function () { return json("GET", "/auth/me").then(normaliseMe); };
     api.login = function (email, password) { return json("POST", "/auth/login", { email: email, password: password }); };
+    /** POST /auth/ldap/<org>/login (contract 0153 §2): the directory user name and password; answers like api.login
+     *  ({user, location} or {step}). href is a providers().ldap href. */
+    api.ldapLogin = function (href, username, password, to) { return json("POST", href, { username: username, password: password, to: to || "" }); };
     /** GET /auth/providers (contract 0042, 0096 §7): {password: true|false|"owners", upstream: [{id, label}],
-     *  saml: [{org, label, href}], minLength, passkeys, passkeyRpId} (passkeys: "Masuk dengan passkey" can be offered on a page whose host is passkeyRpId or below it, contract 0127; minLength: the kernel's password_min_length, contract 0099 §1, 12 when
+     *  saml: [{org, label, href}], ldap: [{org, label, href}] (contract 0153 §8), minLength, passkeys, passkeyRpId} (passkeys: "Masuk dengan passkey" can be offered on a page whose host is passkeyRpId or below it, contract 0127; minLength: the kernel's password_min_length, contract 0099 §1, 12 when
      *  not said). Anything the kernel does not answer (an older kernel, a network error) reads as the password form
-     *  alone, as before. A saml href is kept only when it is this kernel's /auth/saml/<org>/login. */
+     *  alone, as before. A saml href is kept only when it is this kernel's /auth/saml/<org>/login, an ldap one only when
+     *  it is /auth/ldap/<org>/login. */
     api.providers = function () {
       return json("GET", "/auth/providers").then(function (b) {
         var pw = b && (b.password === false || b.password === "owners") ? b.password : true;
         var ups = b && Array.isArray(b.upstream) ? b.upstream.filter(function (u) { return u && u.id; }) : [];
         var min = b && typeof b.password_min_length === "number" ? b.password_min_length : 12;
         var saml = b && Array.isArray(b.saml) ? b.saml.filter(function (x) { return x && x.org && /^\/auth\/saml\/[^/?#]+\/login$/.test(String(x.href || "")); }) : [];
+        var ldap = b && Array.isArray(b.ldap) ? b.ldap.filter(function (x) { return x && x.org && /^\/auth\/ldap\/[^/?#]+\/login$/.test(String(x.href || "")); }) : [];
         return { password: pw, upstream: ups.map(function (u) { return { id: String(u.id), label: String(u.label || u.id) }; }),
-          saml: saml.map(function (x) { return { org: String(x.org), label: String(x.label || x.org), href: String(x.href) }; }), minLength: min,
+          saml: saml.map(function (x) { return { org: String(x.org), label: String(x.label || x.org), href: String(x.href) }; }),
+          ldap: ldap.map(function (x) { return { org: String(x.org), label: String(x.label || "LDAP"), href: String(x.href) }; }), minLength: min,
           passkeys: !!(b && b.passkeys === true), passkeyRpId: b && typeof b.passkey_rp_id === "string" ? b.passkey_rp_id : "" };
-      }, function () { return { password: true, upstream: [], saml: [], minLength: 12, passkeys: false, passkeyRpId: "" }; });
+      }, function () { return { password: true, upstream: [], saml: [], ldap: [], minLength: 12, passkeys: false, passkeyRpId: "" }; });
     };
     api.logout = function () { return json("POST", "/auth/logout"); };
     /* ----- two-factor sign-in and Pengaturan → Keamanan (contracts 0099, 0100). api.login answers {user}, or {step:

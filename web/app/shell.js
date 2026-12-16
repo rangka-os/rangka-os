@@ -857,6 +857,38 @@
       h(R.Button, { variant: "primary", type: "submit", size: "lg", loading: busy, disabled: busy }, T("Masuk")));
   }
 
+  /** The directory sign-in form of an organisation (contract 0153 §8): user name and password posted to its
+   *  /auth/ldap/<org>/login; a second step continues like the password form's. */
+  function LdapSignInForm(p) {
+    var us = useState(""), user = us[0], setUser = us[1];
+    var ps = useState(""), pw = ps[0], setPw = ps[1];
+    var er = useState(null), err = er[0], setErr = er[1];
+    var bs = useState(false), busy = bs[0], setBusy = bs[1];
+    function go(e) {
+      if (e) e.preventDefault();
+      if (busy) return;
+      setBusy(true);
+      setErr(null);
+      var loc = global.location || {};
+      api.ldapLogin(p.provider.href, user, pw, (loc.pathname || "/app/") + (loc.search || "")).then(function (b) {
+        setBusy(false);
+        var step = RA.signInStep ? RA.signInStep(b) : "";
+        if (step && p.onStep) p.onStep(step, user, RA.stepMethods ? RA.stepMethods(b) : null); else p.onDone();
+      }, function (x) {
+        setBusy(false);
+        setErr(x.status === 401 ? T("Nama pengguna atau kata sandi salah") : x.status === 0 ? T("Tidak bisa terhubung ke server. Coba lagi.") : x.message);
+      });
+    }
+    return h("form", { className: "ap-signin-form ap-signin-ldap", onSubmit: go, noValidate: true, "aria-label": "Masuk dengan " + p.provider.label },
+      err ? h(R.Alert, { tone: "bad", title: err }) : null,
+      h(R.Field, { id: p.idPrefix + "-ldap-user", label: T("Nama pengguna"), value: user, autoComplete: "username", autoFocus: true, required: true,
+        hint: T("Nama pengguna akun kantormu, bukan email."), onChange: function (e) { setUser(e.target.value); } }),
+      h(R.Field, { id: p.idPrefix + "-ldap-password", label: T("Kata sandi"), type: "password", value: pw, autoComplete: "current-password", required: true,
+        onChange: function (e) { setPw(e.target.value); } }),
+      h(R.Button, { variant: "primary", type: "submit", size: "lg", loading: busy, disabled: busy }, "Masuk dengan " + p.provider.label),
+      h("button", { type: "button", className: "ap-signin-owner", onClick: p.onBack }, T("Cara masuk lain")));
+  }
+
   /** Where an upstream sign-in returns to: the page the person is on (the hash stays on this side). */
   function upstreamHref(id) {
     var loc = global.location || {}, to = (loc.pathname || "/app/") + (loc.search || "");
@@ -878,6 +910,7 @@
   function SignInOptions(p) {
     var ps = useState(null), prov = ps[0], setProv = ps[1];
     var os = useState(false), ownerForm = os[0], setOwnerForm = os[1];
+    var ls = useState(null), ldapProv = ls[0], setLdapProv = ls[1]; // the directory whose form is open (contract 0153)
     var ss = useState(p.initialStep ? { step: p.initialStep, email: p.email, methods: null } : null), step = ss[0], setStep = ss[1]; // {step, email, methods} while a second step is asked
     function restart() { api.logout().then(null, function () {}); setStep(null); }
     useEffect(function () {
@@ -901,13 +934,21 @@
         h(RA.TwoFactorEnrol, { api: api, email: step.email, idPrefix: p.idPrefix + "-enrol", passkeys: passkeys, onDone: function () { p.onDone(); }, onCancel: restart }));
     }
     if (!prov) return h("div", { className: "ap-signin-wait", role: "status", "aria-busy": "true" }, h(R.Spinner, null));
-    var form = h(SignInForm, { idPrefix: p.idPrefix, email: p.email, onDone: p.onDone, onStep: function (st, em, methods) { setStep({ step: st, email: em, methods: methods }); } });
+    var onStep = function (st, em, methods) { setStep({ step: st, email: em, methods: methods }); };
+    if (ldapProv) {
+      return h("div", { className: "ap-signin-options" },
+        h(LdapSignInForm, { idPrefix: p.idPrefix, provider: ldapProv, onDone: p.onDone, onStep: onStep, onBack: function () { setLdapProv(null); } }));
+    }
+    var form = h(SignInForm, { idPrefix: p.idPrefix, email: p.email, onDone: p.onDone, onStep: onStep });
     var passkeyBtn = passkeys && RA.PasskeySignInButton
       ? h(RA.PasskeySignInButton, { key: "passkey", api: api, onDone: function () { p.onDone(); } }) : null;
     var buttons = prov.upstream.map(function (u) {
       return h("a", { key: u.id, className: "rk-btn rk-btn-primary rk-btn-lg ap-signin-upstream", href: upstreamHref(u.id) }, "Masuk dengan " + u.label);
     }).concat((prov.saml || []).map(function (x) {
       return h("a", { key: "saml-" + x.org, className: "rk-btn rk-btn-primary rk-btn-lg ap-signin-upstream ap-signin-saml", href: samlHref(x.href) }, "Masuk dengan " + x.label);
+    })).concat((prov.ldap || []).map(function (x) {
+      return h("button", { key: "ldap-" + x.org, type: "button", className: "rk-btn rk-btn-primary rk-btn-lg ap-signin-upstream ap-signin-ldap-open",
+        onClick: function () { setLdapProv(x); } }, "Masuk dengan " + x.label);
     }));
     var showForm = prov.password === true || (prov.password === "owners" && ownerForm);
     var ownerLink = prov.password === "owners" && !ownerForm

@@ -868,6 +868,44 @@ def test_sign_in_saml(page, ctx):
     assert page.get_by_label("Kata sandi").is_visible(), "the password form stays for owners and other members"
 
 
+def test_sign_in_ldap(page, ctx):
+    """An organisation with directory sign-in (contract 0153 §8): its button opens a user name and password form that
+    posts JSON to /auth/ldap/<org>/login; a wrong password says so, "Cara masuk lain" goes back, and a right one signs
+    in (the mock hands the right one to the real password sign-in so the kernel sets the session)."""
+    body = {"password": True, "upstream": [], "saml": [], "ldap": [{"org": "kopi-senja", "label": "Akun kantor", "href": "/auth/ldap/kopi-senja/login"},
+                                                                   {"org": "evil", "label": "Evil", "href": "https://evil.example/login"}]}
+    page.route(re.compile(r".*/auth/providers$"), lambda route: _json(route, 200, body))
+    seen = []
+
+    def ldap(route):
+        b = json.loads(route.request.post_data or "{}")
+        seen.append((route.request.headers.get("content-type", ""), b))
+        if b.get("username") != "sari" or b.get("password") != "rahasia-kantor":
+            return _json(route, 401, {"error": {"code": "bad_login", "message": "email atau kata sandi salah"}})
+        route.continue_(url=ctx.base + "/auth/login", post_data=json.dumps({"email": OWNER[0], "password": OWNER[1]}))
+    ctx.allow_http(401, r"^/auth/ldap/kopi-senja/login$")
+    page.route(re.compile(r".*/auth/ldap/kopi-senja/login$"), ldap)
+    page.goto(ctx.base + "/app/")
+    open_btn = page.get_by_role("button", name="Masuk dengan Akun kantor", exact=True)
+    open_btn.wait_for(timeout=15000)
+    assert not page.get_by_role("button", name="Masuk dengan Evil").count(), "a foreign href is not shown"
+    open_btn.click()
+    form = page.locator("form.ap-signin-ldap")
+    form.wait_for(timeout=5000)
+    assert not page.get_by_label("Email").count(), "the directory form replaces the password form"
+    page.get_by_role("button", name="Cara masuk lain").click()
+    page.get_by_label("Email").wait_for(timeout=5000)
+    open_btn.click()
+    page.get_by_label("Nama pengguna").fill("sari")
+    page.get_by_label("Kata sandi").fill("salah")
+    form.get_by_role("button", name="Masuk dengan Akun kantor").click()
+    page.get_by_text("Nama pengguna atau kata sandi salah").wait_for(timeout=5000)
+    page.get_by_label("Kata sandi").fill("rahasia-kantor")
+    form.get_by_role("button", name="Masuk dengan Akun kantor").click()
+    expect_signed_in(page, ctx)
+    assert seen and seen[-1][0].startswith("application/json") and seen[-1][1].get("to", "").startswith("/app/"), seen
+
+
 def test_sign_in_password_disabled(page, ctx):
     page.route(re.compile(r".*/auth/providers$"), lambda route: _json(route, 200, {"password": False, "upstream": [{"id": "kantor", "label": "Kantor"}]}))
     page.goto(ctx.base + "/app/")

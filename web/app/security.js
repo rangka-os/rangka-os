@@ -103,7 +103,7 @@
   /* ----- sessions and the IP allowlist (contract 0114) */
 
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
-  var METHODS = { password: T("kata sandi"), link: T("tautan masuk"), upstream: T("akun organisasi"), saml: "SSO", pin: T("PIN kasir"), passkey: T("passkey") };
+  var METHODS = { password: T("kata sandi"), link: T("tautan masuk"), upstream: T("akun organisasi"), saml: "SSO", ldap: "LDAP", pin: T("PIN kasir"), passkey: T("passkey") };
 
   /** What a session runs on, from GET /api/v1/me/sessions: "Chrome di Android", the paired device of a PIN session,
    *  a system session, or "Perangkat tidak dikenal". */

@@ -19,8 +19,8 @@ to **previewed**. A person approves and applies it in the app or the Console.
    - MCP: `rangka_changeset_propose {title, reason, ops}`. Each op is `create` or `replace` with the full `.rk` text,
      `patch` with an RFC 6902 list, or `delete`, on a change-set path such as `config.rk`, `custom/<model>.rk`,
      `models/x_<name>.rk`, `flows/<name>.rk`, `mappings/<name>.rk` (connector field mappings, contract 0081),
-     `reports/<name>.rk` (pivot and query reports, contract 0120), `portal/<name>.rk` (a public form: `type: intake`
-     only, contract 0129), `print/<name>.rk` and `print/<name>.html` (a print format and its Go template, contract
+     `reports/<name>.rk` (pivot and query reports, contract 0120), `portal/<name>.rk` (a public form, `type: intake`,
+     contract 0129, or a web page of blocks, `type: page`, contract 0158), `print/<name>.rk` and `print/<name>.html` (a print format and its Go template, contract
      0135: `create`/`replace` the full template text; `patch` works on `.rk` files only), `themes/<name>.rk`.
    - In a checkout: edit the file, then run `rangka validate --apps <apps> --site <site>`.
 3. **Validate.** MCP: `rangka_changeset_validate {id}`. If it is `invalid`, read the errors (file, line, code), fix the
@@ -35,7 +35,8 @@ to **previewed**. A person approves and applies it in the app or the Console.
 The kernel computes risk; you cannot set it.
 
 - **low**: themes, layouts, site dashboards, pivot reports (`reports/` with `type: pivot`), a new public form
-  (`portal/`) that only the owner may share: nothing is public until the owner switches its address on.
+  (`portal/`) that only the owner may share: nothing is public until the owner switches its address on. A web page
+  (`portal/` with `type: page`) stays low when edited, since it writes no record; other `share` roles make it medium.
   A site print format or template (`print/`): the record is read as the person printing, so a layout only changes
   how readable data looks. It is medium when the `.rk` adds or changes `related` or is `output: xml`.
 - **medium**: `config.rk` changes such as `apps:` (adding or removing an app), new fields, plain new company models

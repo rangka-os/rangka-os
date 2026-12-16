@@ -360,6 +360,30 @@ assignments, follow and tags, and for `write` the record's `PATCH` and its tags.
 exports, dashboards, links (Terkait), history, timeline, attachments, prints, verbs and every linked record keep your
 role's grants. Revoking works on the next request; a member who leaves loses their shares and follows.
 
+## Web pages and posts
+
+Posts of blog pages and pictures of web pages (contract 0158 §4). A post's writer is the owner or a role in the blog
+page's `share`; pictures and the preview are for those, or for a member who may propose change sets. The pages
+themselves are site files written by change sets (`portal/<name>.rk`, `type: page`).
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/web/posts?page=` | `{data: [post], total}`: every post of the blog page, newest change first. 404 `web_page_unknown` (not a blog page), 403 `portal_share_forbidden` |
+| POST | `/web/posts` | `{page, title, slug?, summary?, body?, category?, cover?, status?}` → 201 the post. `slug` defaults to the title (`-2`, `-3` on a clash); `status` `draft` (default) or `published`. 400 `web_post_title`, `web_post_slug`, `web_post_category`, `web_post_text`, `web_image`; 409 `web_post_slug_taken`, `web_posts_full` (2,000 a blog) |
+| GET, PATCH, DELETE | `/web/posts/{id}` | PATCH takes the keys given; publishing sets `published_at` once; the slug is fixed after the first publish (409 `web_post_slug_fixed`). DELETE → 204 |
+| GET | `/web/media` | `{data: [{id, url, content_type, size, width, height, created_by, created_at}]}` newest first |
+| POST | `/web/media` | multipart `file` → 201 the picture. JPEG, PNG or WebP by its bytes (415 `web_media_type`), at most 1 MB and 4,000 px a side (413 `web_media_too_large`), 500 an org (409 `web_media_full`) |
+| DELETE | `/web/media/{id}` | 204; a page or post naming it shows no picture there |
+| POST | `/web/preview` | `{name, page?: <the page file as JSON>, post?: {title, body, …}}` → `text/html`: the page or post as it would render for your org, nothing saved. 422 `web_preview` names the first block problem |
+
+A post is `{id, page, slug, title, summary, body, category, cover, cover_url, status, published_at, created_by,
+created_at, updated_by, updated_at, path, url}`. Audit: `web.post.create`, `.update`, `.publish`, `.unpublish`,
+`.delete`, `web.media.upload`, `.delete`.
+
+The public side is not under `/api/v1`: `GET /p/{org}` (the home page), `/p/{org}/{page}` (`?kategori=`, `?hal=` on a
+blog), `/p/{org}/{page}/@{slug}` (a post), `/p/{org}/-/{media id}` (a picture), `/p/{org}/sitemap.xml` and
+`/robots.txt`.
+
 ## Bulk edit
 
 Set one field to one value on up to 1,000 records as a queued job (contract 0119). Inline editing in a list is the

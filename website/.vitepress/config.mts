@@ -92,6 +92,7 @@ export default defineConfig({
           { text: 'Public forms', link: '/guide/public-forms' },
           { text: 'Process canvas', link: '/guide/process-canvas' },
           { text: 'Booking pages', link: '/guide/booking-pages' },
+          { text: 'Web pages and a blog', link: '/guide/web-pages' },
           { text: 'Zafdoz in the app', link: '/guide/assistant' }
         ] }
       ],

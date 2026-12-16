@@ -308,3 +308,5 @@
 .pd-vp .pd.is-overview:not(.is-narrow) { grid-template-columns: auto 310px 300px; row-gap: 32px; }
 .pd-vp .pd.is-overview .pd-c-pile.is-grid { width: 480px; }
 .pd.is-overview .pd-c-pile { justify-content: flex-start; }
+/* an extension another app adds to this stage (contract 0156): who added it and its place, wrapping on a phone */
+.pd-d-list .pd-ext { display: block; margin-left: 0; white-space: normal; }

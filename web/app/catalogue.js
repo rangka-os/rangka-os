@@ -75,6 +75,30 @@
     var ban = /blokir|ban(ned)?\b/i.test(reason) ? "" : " Nomor atau akun usaha bisa diblokir oleh penyedianya.";
     return reason + ban + " Pemasangannya perlu persetujuan pemilik usaha.";
   }
+  /* Extension points (contract 0156 §6): what a unit adds to other units' documents, and who adds to its own. */
+  var EXT_WHEN = { created: "saat dibuat", updated: "saat diubah", submitted: "saat diajukan", cancelled: "saat dibatalkan",
+    deleted: "saat dihapus", transitioned: "saat pindah tahap", before_save: "sebelum disimpan", validate: "saat diperiksa sebelum disimpan",
+    after_save: "sesudah disimpan", after_submit: "sesudah diajukan", after_cancel: "sesudah dibatalkan" };
+  function extendsText(x, L) {
+    var seen = {}, out = [];
+    (x.extends || []).forEach(function (e) {
+      var t = (L(e.model_label) || e.model) + " (" + (EXT_WHEN[e.event] || e.event) + ")";
+      if (!seen[t]) { seen[t] = 1; out.push(t); }
+    });
+    return out.join(", ");
+  }
+  function extendedByText(x, byName, L) {
+    var seen = {}, out = [];
+    (x.extended_by || []).forEach(function (e) {
+      if (seen[e.unit]) return;
+      seen[e.unit] = 1;
+      var u = byName[e.unit];
+      out.push(u ? (L(u.title) || u.name) : e.unit);
+    });
+    return out.join(", ");
+  }
+  RA.catalogueExtendsText = extendsText;
+  RA.catalogueExtendedByText = extendedByText;
   RA.catalogueUnofficialText = unofficialText;
   RA.catalogueTierMark = tierMark;
   RA.catalogueTierText = tierText;
@@ -146,6 +170,8 @@
       rows.push([T("Menambah"), models.length ? models.join(", ") : T("Tidak menambah data baru")]);
       rows.push([T("Butuh"), (x.requires || []).length ? nameList(x.requires, p.byName) : T("Tidak butuh yang lain")]);
       rows.push([T("Dipakai oleh"), (x.required_by || []).length ? nameList(x.required_by, p.byName) : T("Tidak ada")]);
+      if ((x.extends || []).length) rows.push([T("Memperluas"), extendsText(x, L)]);
+      if ((x.extended_by || []).length) rows.push([T("Diperluas oleh"), extendedByText(x, p.byName, L)]);
       if (x.in_plan === false) rows.push([T("Paket"), "Tidak termasuk paket " + (x.plan || "kamu")]);
     }
     // Pasang / Lepas (contract 0036 §4): the kernel builds the change set; the shell's change-set card takes it from there

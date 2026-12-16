@@ -16,6 +16,7 @@
   function T(s, v) { var i = global.RangkaI18n; return i ? i.t(s, v) : !v ? s : String(s).replace(/\{(\w+)\}/g, function (m, k) { return k in v ? String(v[k]) : m; }); } // UI text in the person's language (contract 0125)
 
   var RA = global.RangkaApp = global.RangkaApp || {};
+  RA.processExtText = extText; // hoisted; pure, for node tests
   var React = global.React, R = global.Rangka;
   if (!React || !R || !global.document) return;
   var h = React.createElement, useState = React.useState, useEffect = React.useEffect, useContext = React.useContext, useMemo = React.useMemo;
@@ -58,7 +59,16 @@
     }
     return T("Terjadwal");
   }
-  var EVENT_VERB = { submitted: "diajukan", created: T("baru tercatat"), cancelled: "dibatalkan", updated: "berubah", deleted: "dihapus", transitioned: "berpindah tahap" };
+  var EVENT_VERB = { submitted: "diajukan", created: T("baru tercatat"), cancelled: "dibatalkan", updated: "berubah", deleted: "dihapus", transitioned: "berpindah tahap",
+    // the script events an extension runs on (contract 0156)
+    before_save: "akan disimpan", validate: "disimpan", after_save: "tersimpan", after_submit: "diajukan", after_cancel: "dibatalkan" };
+  /** where an extension (contract 0156) comes from and its place among the extensions of its event */
+  function extText(x) {
+    if (!x) return "";
+    var from = "Tambahan dari " + (L(x.unit_title) || x.unit);
+    return x.of > 1 ? from + " · ke-" + x.order + " dari " + x.of : from;
+  }
+
   /** trigger detail → {model?, text} */
   function triggerInfo(meta, detail) {
     var d = String(detail || "").trim();
@@ -98,7 +108,7 @@
   /* ---------------------------------------------------------------- graph → owner story */
   function itemKey(id) {
     var f = id.split("#")[0], p = id.split("#")[1] || "", stem = f.replace(/^.*\//, "").replace(/\.rk$/, "");
-    if (/\/flows\//.test(f)) return { key: f, desc: stem };
+    if (/\/(flows|scripts)\//.test(f)) return { key: f, desc: stem }; // a flow, or an extension script (contract 0156)
     var m = p.match(/^\/(automations|actions|on_submit|on_cancel)\/\d+/);
     if (m) return { key: f + "#" + m[0], desc: stem + "#" + m[0] };
     return null;
@@ -121,7 +131,8 @@
       }
       var k = itemKey(n.id); if (!k) return;
       var it = items[k.key];
-      if (!it) { it = items[k.key] = { key: k.key, desc: k.desc, group: n.group, trigger: null, title: "", effects: [], checks: 0, nodes: [], said: "", sum: "" }; order.push(it); }
+      if (!it) { it = items[k.key] = { key: k.key, desc: k.desc, group: n.group, trigger: null, title: "", effects: [], checks: 0, nodes: [], said: "", sum: "", ext: null }; order.push(it); }
+      if (n.extension) it.ext = n.extension;
       it.nodes.push(n);
       if (!it.said && n.description && L(n.description)) it.said = L(n.description);
       if (!it.sum && n.summary && L(n.summary)) it.sum = L(n.summary);
@@ -143,7 +154,7 @@
       var ptr = (it.key.split("#")[1] || "");
       var edge = it.trigger ? it.trigger.short : /on_submit/.test(ptr) ? T("saat diajukan") : /on_cancel/.test(ptr) ? T("saat dibatalkan") : /actions/.test(ptr) ? "tombol" : "otomatis";
       var trig = it.nodes.filter(function (n) { return n.kind === "trigger"; })[0];
-      var row = { fx: it.effects.slice(), raw: trig ? trig.detail : (it.key.split("#")[1] || ""), file: it.key.split("#")[0], key: it.key, edge: edge, title: title, text: sentence, authored: !!authored, when: it.trigger && !it.trigger.model ? it.trigger.text : "", nodes: it.nodes };
+      var row = { fx: it.effects.slice(), raw: trig ? trig.detail : (it.key.split("#")[1] || ""), file: it.key.split("#")[0], key: it.key, edge: edge, title: title, text: sentence, authored: !!authored, when: it.trigger && !it.trigger.model ? it.trigger.text : "", nodes: it.nodes, ext: it.ext, extText: extText(it.ext) };
       // place by the trigger's model when that model has a stage; otherwise where the kernel grouped it
       var home = (it.trigger && it.trigger.model && byModel[it.trigger.model]) || byId[it.group];
       // the "when" line names the document only when it is not the stage's own
@@ -338,7 +349,8 @@
           }))) : null,
         gr.auto.length ? h("div", { className: "pd-d-block" }, h("h4", null, T("Berjalan sendiri")),
           h("ul", { className: "pd-d-list is-auto" }, gr.auto.map(function (a) {
-            return h("li", { key: a.key }, h("span", { className: "pd-ic pd-ic-auto" }, h(R.Icon, { name: "spark", size: 14 })), h("span", null, a.title ? h("b", null, a.title + ". ") : null, a.text));
+            return h("li", { key: a.key }, h("span", { className: "pd-ic pd-ic-auto" }, h(R.Icon, { name: "spark", size: 14 })), h("span", null, a.title ? h("b", null, a.title + ". ") : null, a.text,
+              a.extText ? h("em", { className: "pv-rule-tag pd-ext" }, a.extText) : null));
           }))) : null,
         gr.rules.length ? h("div", { className: "pd-d-block" }, h("h4", null, T("Yang dijaga saat menyimpan")),
           h("ul", { className: "pd-d-list" }, gr.rules.map(function (r, i) {
@@ -355,6 +367,8 @@
         h("h3", { className: "pd-d-title" }, a.title || uc(a.edge)),
         h("p", { className: "pd-d-text" }, a.text),
         h("p", { className: "pd-d-sub" }, "Kapan: " + a.edge + "."),
+        a.ext ? h("p", { className: "pd-d-sub pd-ext" }, extText(a.ext) + ". " + (a.ext.of > 1 ? T("Tambahan untuk kejadian ini berjalan berurutan, sesudah langkah bawaan.") : T("Berjalan sesudah langkah bawaan."))) : null,
+        p.tech && a.ext && (a.ext.after.length || a.ext.before.length) ? h("code", { className: "pd-cel" }, (a.ext.after.length ? "after: [" + a.ext.after.join(", ") + "]" : "") + (a.ext.after.length && a.ext.before.length ? " " : "") + (a.ext.before.length ? "before: [" + a.ext.before.join(", ") + "]" : "")) : null,
         p.tech ? h("div", { className: "pd-d-block" }, h("h4", null, T("Langkah di berkas")), h(Steps, { nodes: a.nodes }), h("code", { className: "pd-file" }, a.file)) : null);
     }
     return h("aside", { className: "pd-detail", role: "dialog", "aria-label": T("Rincian") },

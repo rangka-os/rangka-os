@@ -6126,6 +6126,26 @@ def enable_rename(apps):
         f.write(text.replace("\ntitle_field: customer_name\n", "\ntitle_field: customer_name\nallow_rename: true\n", 1))
 
 
+EXT_FLOW_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: {name}
+label: {{id: {label}}}
+extends: customer.created
+{order}if: event.customer_name == 'Uji perluasan'
+steps:
+  - {{notify: owner, template: {{id: 'Pelanggan {{event.name}} dicatat'}}}}
+"""
+
+
+def enable_extensions(apps):
+    """Contract 0156: crm and sales extend core's customer.created (inert unless the customer is named Uji perluasan),
+    crm after: [sales], so the canvas and the catalogue have extensions to show."""
+    for unit, label, order in (("sales", "Catat pelanggan untuk penjualan", ""), ("crm", "Catat pelanggan untuk CRM", "after: [sales]\n")):
+        d = os.path.join(apps, unit, "flows")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, f"ext_{unit}.rk"), "w") as f:
+            f.write(EXT_FLOW_RK.format(name=f"ext_{unit}", label=label, order=order))
+
+
 def enable_item_active(apps):
     """Give the temp catalogue's item an active check field (masters that can be switched off, rangka-apps#63)."""
     p = os.path.join(apps, "core", "models", "item.rk")
@@ -6407,6 +6427,43 @@ def test_process_canvas(page, ctx):
     writes = [u for m, u in seen if m in ("PUT", "POST") and "/api/v1/processes" in u]
     assert not writes, f"read-only canvas wrote: {writes}"
     check_fits(page, ctx, "process canvas")
+
+
+def test_extensions_in_canvas_and_catalogue(page, ctx):
+    """Contract 0156 §5, §6: the customer stage of the core process lists what CRM and Penjualan add to it, each with
+    who added it and its place (Penjualan first, CRM after: [sales]); the catalogue says what CRM extends and who
+    extends Inti."""
+    if mock_feature(page, "processes"):
+        return  # the mocked graph has no extensions
+    open_route(page, ctx, "#/proses/core")
+    page.wait_for_selector("[data-pd]", timeout=10000)
+    page.locator(".pd-stage, .pd-data").filter(has_text="Pelanggan").first.click()
+    page.locator(".pd-crumb").first.wait_for(timeout=3000)
+    page.locator(".pd-node.is-main").first.click()
+    panel = page.locator(".pd-detail")
+    panel.wait_for(timeout=3000)
+    panel.get_by_text("Tambahan dari Penjualan · ke-1 dari 2").wait_for(timeout=3000)
+    panel.get_by_text("Tambahan dari CRM · ke-2 dari 2").wait_for(timeout=3000)
+    text = panel.inner_text()
+    assert text.index("Catat pelanggan untuk penjualan") < text.index("Catat pelanggan untuk CRM"), text
+    check_fits(page, ctx, "process canvas with extensions")
+    if ctx.args.shots:
+        page.screenshot(path=os.path.join(ctx.args.shots, f"process-extensions-{ctx.args.width}.png"))
+
+    page.evaluate("() => { location.hash = '#/pengaturan/katalog'; }")
+    card = page.locator('.ap-cat-card[data-name="crm"]')
+    card.wait_for(timeout=10000)
+    card.click()
+    drawer = page.locator(".rk-drawer")
+    drawer.wait_for(timeout=5000)
+    assert "Memperluas" in drawer.inner_text() and "Pelanggan (saat dibuat)" in drawer.inner_text(), drawer.inner_text()
+    drawer.get_by_role("button", name="Tutup").click()
+    page.locator('.ap-cat-card[data-name="core"]').click()
+    drawer = page.locator(".rk-drawer")
+    drawer.wait_for(timeout=5000)
+    assert "Diperluas oleh" in drawer.inner_text() and "Penjualan, CRM" in drawer.inner_text(), drawer.inner_text()
+    if ctx.args.shots:
+        page.screenshot(path=os.path.join(ctx.args.shots, f"catalogue-extends-{ctx.args.width}.png"))
 
 
 def test_content_full_width(page, ctx):
@@ -9029,6 +9086,7 @@ def main():
         use_side_only(SITE)
         enable_catalogue_module(os.path.join(work, "catalogue"), SITE)
         enable_item_active(APPS)
+        enable_extensions(APPS)
         enable_item_tags(APPS)
         enable_dynamic_link(APPS)
         enable_rename(APPS)

@@ -64,3 +64,17 @@ test("the unofficial warning says the ban once", () => {
   assert.strictEqual(A.catalogueUnofficialText({}, L),
     "Penyedianya tidak mengizinkan cara ini. Nomor atau akun usaha bisa diblokir oleh penyedianya. Pemasangannya perlu persetujuan pemilik usaha.");
 });
+
+// Contract 0156 §6: what a unit extends and who extends it, in plain words.
+test("extends and extended_by in plain words", () => {
+  const L = (v) => (v && (v.id || v.en)) || "";
+  const pajak = { extends: [
+    { kind: "flow", name: "ppn", model: "faktur", model_label: { id: "Faktur" }, event: "submitted" },
+    { kind: "flow", name: "ppn2", model: "faktur", model_label: { id: "Faktur" }, event: "submitted" },
+    { kind: "script", name: "cek", model: "faktur", model_label: null, event: "validate" }] };
+  assert.strictEqual(A.catalogueExtendsText(pajak, L), "Faktur (saat diajukan), faktur (saat diperiksa sebelum disimpan)");
+  const byName = { pajak: { name: "pajak", title: { id: "Pajak" } } };
+  const jual = { extended_by: [{ unit: "pajak", event: "submitted" }, { unit: "pajak", event: "validate" }, { unit: "x_lain", event: "created" }] };
+  assert.strictEqual(A.catalogueExtendedByText(jual, byName, L), "Pajak, x_lain");
+  assert.strictEqual(A.catalogueExtendsText({}, L), "");
+});

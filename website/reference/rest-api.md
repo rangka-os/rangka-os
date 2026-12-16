@@ -1018,8 +1018,8 @@ routes take the organisation owner's browser session only (any token: `403 forbi
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/sso` | Settings, the SP values for the provider (`sp.entity_id`, `sp.acs_url`, `sp.metadata_url`, `sp.certificate`, `sp.certificate_regenerated_at`: set when the kernel made a new SP key pair after a restore, until acknowledged), `scim.url`, the SCIM tokens (never their values) and the roles to map |
-| PUT | `/sso` | `{enabled, label, idp_entity_id, idp_sso_url, idp_certs[], metadata_url, attr_email, attr_name, attr_groups, role_map[{group, role}], jit, jit_role, domains[], sso_required, scim_role}`; `422 bad_request` names the `field`. Turning `sso_required` on ends the password sessions of non-owners. Audited as `sso.updated` (key names, never certificates) |
+| GET | `/sso` | Settings, the SP values for the provider (`sp.entity_id`, `sp.acs_url`, `sp.metadata_url`, `sp.certificate`, `sp.certificate_regenerated_at`: set when the kernel made a new SP key pair after a restore, until acknowledged), `scim.url`, the SCIM tokens (never their values), the roles to map, and `idp_cert_info[{subject, issuer, not_before, not_after, sha256, expired}]` per provider certificate (contract 0153 §7) |
+| PUT | `/sso` | `{enabled, label, idp_entity_id, idp_sso_url, idp_certs[], metadata_url, attr_email, attr_name, attr_groups, role_map[{group, role}], require_group, jit, jit_role, domains[], sso_required, scim_role}` (`require_group`, contract 0153 §5: no matching group refuses with `403 sso_no_group` and ends a linked non-owner's membership); `422 bad_request` names the `field`. Turning `sso_required` on ends the password sessions of non-owners. Audited as `sso.updated` (key names, never certificates) |
 | DELETE | `/sso` | Settings and SCIM tokens go; identity links stay |
 | POST | `/sso/sp-key/ack` | The provider has the regenerated SP certificate: clears `sp.certificate_regenerated_at` → `204`. Regeneration and acknowledgement are audited (`sso.sp_key_regenerated`, `sso.sp_key_acknowledged`) |
 | POST | `/sso/metadata` | `{xml}` or `{url}` (https, public addresses only) → `{idp_entity_id, idp_sso_url, idp_certs}`; saves nothing |
@@ -1036,6 +1036,24 @@ password: else `403 reauth_required`; wrong passwords: 5 per 15 minutes per acco
 §3.2 lists what the owners do instead). `GET /auth/providers?org=` lists `saml: [{org, label, href}]` for that one
 organisation (default: the last-used one, else the site's), never every organisation; the label is the owner's or
 `SSO`, never the organisation's name, and an organisation without SAML answers like an unknown one.
+
+LDAP / Active Directory ([contract 0153](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0153-ldap-sign-in-and-saml-group-gate.md)),
+same owner-only rule:
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/sso/ldap` | `{saved, settings, roles, plaintext_allowed, login_url}`; `settings.bind_password_set`, never the password |
+| PUT | `/sso/ldap` | `{enabled, label, url, start_tls, ca_cert, bind_dn, bind_password?, user_base, user_attr, user_filter, attr_id, attr_email, attr_name, attr_groups, group_base, nested, role_map[{group, role}], require_group, jit, jit_role, domains[], required}`. `bind_password` is write-only (left out keeps it, `""` clears it) and sealed; without `RANGKA_MASTER_KEY` `422 secret_key_missing`. `ldap://` without `start_tls` is `422` (field `url`) unless the kernel runs with `RANGKA_LDAP_PLAINTEXT=dev`. Audited `ldap.updated` |
+| DELETE | `/sso/ldap` | Settings and sealed password go; identity links stay. Audited `ldap.removed` |
+| POST | `/sso/ldap/test` | `{username?}` → `{ok, found?, user?: {dn, email, name, groups[{dn, name}], role, disabled}}`; a directory failure is `422 ldap_unavailable` with `step`. Service account only; 1 per second per organisation |
+
+Browser routes: `POST /auth/ldap/{org}/login {username, password, to?}` (`Content-Type: application/json` only, else
+`415`) answers like `POST /auth/login` (`{user, location}` with the session cookie, or `{step}` for the second step);
+refusals `401 bad_login`, `429 too_many_attempts` (the password throttle, keyed by organisation and user name),
+`429 rate_limited`, `403 ip_not_allowed`, `403 sso_no_group`, `403 sso_not_member`, `403 sso_link_required`,
+`503 ldap_unavailable`, `404 sso_unavailable`. `POST /auth/ldap/{org}/link {username, directory_password, password?}`
+→ `204` links the signed-in member's account under the SAML link rules. LDAP sessions (`method: ldap`) stay in their
+organisation. `GET /auth/providers?org=` adds `ldap: [{org, label, href}]` only when that organisation has it on.
 
 SCIM 2.0 at `/scim/v2` with `Authorization: Bearer rks_…`: `ServiceProviderConfig`, `ResourceTypes`, `Schemas`,
 `Users` (GET with `filter` `userName|externalId|emails.value eq "…"`, POST, GET/PUT/PATCH/DELETE `/{id}`) and `Groups`

@@ -76,6 +76,7 @@
     if (parts[0] === "kiriman" && parts.length === 1) return { kind: "schedules" }; // Kiriman terjadwal (contract 0121 §9)
     if (parts[0] === "terjadwal" && parts.length === 1) return { kind: "scheduled" }; // Terjadwal: reminders and repeats (contracts 0144, 0145)
     if (parts[0] === "ubah-massal" && parts.length === 2) return { kind: "bulkEdit", id: parts[1] }; // a bulk edit's result (contract 0119 §6)
+    if (parts[0] === "laporan-latar" && parts.length === 2) return { kind: "reportRun", id: parts[1] }; // a background report run (contract 0154 §8)
     if (parts[0] === "sampah" && parts.length === 3) return { kind: "trash", model: parts[1], uid: parts[2] };
     // Permintaan data pribadi (contract 0128 §9): the register, a new request (for a record), one request
     if (parts[0] === "permintaan-data" && parts.length === 1) return { kind: "dataRequests" };
@@ -579,7 +580,7 @@
       case "shared": return "dibagikan";
       case "schedules": return "kiriman";
       case "scheduled": return "terjadwal";
-      case "reports": return "laporan";
+      case "reports": case "reportRun": return "laporan";
       case "catalogue": return "pengaturan/katalog";
       case "team": return "pengaturan/tim";
       case "appearance": return "pengaturan/tampilan";
@@ -933,7 +934,7 @@
   }
 
   /* ---------------------------------------------------------------- views */
-  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", language: "LanguagePage", audit: "AuditPage", outletDevices: "OutletDevicesPage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage", dataRequests: "DataRequestsPage", tasks: "TasksPage", schedules: "SchedulesPage", scheduled: "ScheduledPage", shared: "SharedPage", bulkEdit: "BulkEditPage", reports: "ReportsPage" };
+  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", language: "LanguagePage", audit: "AuditPage", outletDevices: "OutletDevicesPage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage", dataRequests: "DataRequestsPage", tasks: "TasksPage", schedules: "SchedulesPage", scheduled: "ScheduledPage", shared: "SharedPage", bulkEdit: "BulkEditPage", reports: "ReportsPage", reportRun: "ReportRunPage" };
 
   function Placeholder(p) {
     return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: p.title, actions: p.home ? h(R.Button, { onClick: function () { RA.navigate(p.home); } }, T("Ke beranda")) : null }, p.children));
@@ -952,7 +953,7 @@
     if (route.kind === "shared") return !!(features && features.follow);
     if (route.kind === "reports") return route.report ? !!(meta.reports || {})[route.report] : Object.keys(meta.reports || {}).length > 0;
     // the catalogue and Tim pages answer "no access" themselves
-    return route.kind === "approvals" || route.kind === "schedules" || route.kind === "bulkEdit" || route.kind === "catalogue" || route.kind === "team" || route.kind === "appearance" || route.kind === "publicPages" || route.kind === "noticePrefs" || route.kind === "security" || route.kind === "language" || route.kind === "audit" || route.kind === "outletDevices" || route.kind === "mulai";
+    return route.kind === "approvals" || route.kind === "schedules" || route.kind === "bulkEdit" || route.kind === "reportRun" || route.kind === "catalogue" || route.kind === "team" || route.kind === "appearance" || route.kind === "publicPages" || route.kind === "noticePrefs" || route.kind === "security" || route.kind === "language" || route.kind === "audit" || route.kind === "outletDevices" || route.kind === "mulai";
   }
 
   function Page(p) {

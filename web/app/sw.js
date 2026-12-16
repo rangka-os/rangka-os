@@ -68,6 +68,7 @@
     "list.js",
     "views.js",
     "pivot.js",
+    "laporanlatar.js",
     "fields.js",
     "fieldtypes.js",
     "workflow.js",

@@ -524,12 +524,37 @@
     /** A list's file (contract 0024; format pdf and the printed page: contract 0148): the list's q, filter, sort,
      *  columns and assigned_to → {blob, filename}; 501 pdf_unavailable without Chromium. */
     function listPairs(o) {
-      return [["q", o.q], ["filter", o.filter], ["sort", o.sort], ["columns", (o.columns || []).join(",")], ["assigned_to", o.assignedTo]];
+      return [["q", o.q], ["filter", o.filter], ["sort", o.sort], ["columns", (o.columns || []).join(",")], ["assigned_to", o.assignedTo], ["tag", o.tag]];
     }
     api.exportList = function (model, o, format, sep) {
       return exportFile("/api/v1/export/r/" + enc(model) + qs(listPairs(o || {}).concat([["format", format], ["sep", sep]])), format);
     };
     api.listPageUrl = function (model, o) { return "/api/v1/export/r/" + enc(model) + qs(listPairs(o || {}).concat([["format", "html"]])); };
+    /* ----- background report runs (contract 0154): a report or pivot prepared by a job, kept 24 hours */
+    /** POST /api/v1/reports/{name}/runs {params, filter, q} (fresh: skip a cached result) → the run; 202 new, 200 cached or open. */
+    api.reportRun = function (name, o, fresh) {
+      return json("POST", "/api/v1/reports/" + enc(name) + "/runs" + qs(reportPairs(o || {}).concat([["fresh", fresh ? 1 : null]])), {});
+    };
+    /** POST /api/v1/pivot/{model}/runs {rows, cols, values, q, filter, view} → the run. */
+    api.pivotRun = function (model, o, fresh) {
+      return json("POST", "/api/v1/pivot/" + enc(model) + "/runs" + qs(pivotPairs(o || {}).concat([["fresh", fresh ? 1 : null]])), {});
+    };
+    /** GET /api/v1/report-runs {source, name, limit} → {data: [run]}, the person's runs not expired, newest first. */
+    api.reportRuns = function (o) {
+      o = o || {};
+      if (previewing) return Promise.resolve({ data: [] });
+      return json("GET", "/api/v1/report-runs" + qs([["source", o.source], ["name", o.name], ["limit", o.limit]]));
+    };
+    /** GET /api/v1/report-runs/{id} → {id, source, name, label, state, cached, params, row_count, truncated, error, expires_at, …}. */
+    api.reportRunGet = function (id) { return json("GET", "/api/v1/report-runs/" + enc(id)); };
+    /** GET /api/v1/report-runs/{id}/result → a page of a query report's rows {columns, rows, labels, totals, total, offset} or {type: "pivot", pivot}. */
+    api.reportRunResult = function (id, offset, limit) {
+      return json("GET", "/api/v1/report-runs/" + enc(id) + "/result" + qs([["offset", offset || null], ["limit", limit || null]]));
+    };
+    /** A run's whole result as a file (format csv or xlsx) → {blob, filename}. */
+    api.exportReportRun = function (id, format, sep) {
+      return exportFile("/api/v1/report-runs/" + enc(id) + "/export" + qs([["format", format], ["sep", sep]]), format);
+    };
     /** The printable page of a pivot or report (format=html), for "Cetak" when the server has no PDF. */
     api.pivotPageUrl = function (model, o) { return "/api/v1/export/pivot/" + enc(model) + qs(pivotPairs(o || {}).concat([["format", "html"]])); };
     api.reportPageUrl = function (name, o) { return "/api/v1/export/reports/" + enc(name) + qs(reportPairs(o || {}).concat([["format", "html"]])); };
@@ -917,7 +942,7 @@
     api.previewId = function () { return previewing; };
     [ "create", "update", "remove", "submit", "submitMany", "transition", "cancel", "amend", "action", "upload", "removeAttachment", "importUpload",
       "importCommit", "approve", "reject", "propose", "csVerb", "teamInvite", "teamUpdate", "teamRemove", "portalOpen", "portalClose", "bulkEdit",
-      "bulkEditCancel" ].forEach(function (name) {
+      "bulkEditCancel", "reportRun", "pivotRun" ].forEach(function (name) {
       var inner = api[name];
       api[name] = function () {
         if (previewing) return Promise.reject(ApiError(405, "preview_read_only", T("Pratinjau hanya untuk dilihat")));

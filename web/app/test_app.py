@@ -1956,6 +1956,53 @@ def test_pivot_and_reports(page, ctx):
     page.locator("table.ap-pivot").wait_for(timeout=10000)
 
 
+def test_background_report(page, ctx):
+    """Contract 0154 §8 at the person's width: on the aging report "Siapkan di latar" starts a run, the page says
+    "Sedang disiapkan" (a status line), then "Laporan siap" with "Buka hasil"; the result page shows the rows, the
+    totals and Unduh; Laporan lists it under "Laporan di latar"; the same parameters again reuse the kept result."""
+    h = Http(ctx.base).login(*ctx.owner)
+    when = "2027-11-%02d" % (1 + int(uuid.uuid4().hex[:2], 16) % 28)  # a fresh cache key per run of the suite
+    open_route(page, ctx, "#/laporan/umur_piutang?p.per_tanggal=" + when)
+    page.locator("table.ap-report-table").wait_for(timeout=15000)
+    btn = page.get_by_role("button", name="Siapkan di latar", exact=True)
+    btn.click()
+    status = page.locator(".ap-run-status[role=status]")
+    ready = page.get_by_role("button", name="Buka hasil", exact=True)
+    # "Sedang disiapkan" until the first poll answers; a fast job may already be ready on a quick machine
+    page.wait_for_function("() => !!document.querySelector('.ap-run-status') || /Laporan siap/.test(document.body.innerText)", timeout=10000)
+    if status.count():
+        assert "Sedang disiapkan" in status.inner_text(), status.inner_text()
+        shot(page, ctx, "report-run-preparing")
+    ready.wait_for(timeout=30000)
+    assert "Laporan siap" in page.locator(".ap-run").inner_text()
+    ready.click()
+    page.wait_for_function("() => location.hash.indexOf('#/laporan-latar/rrn_') === 0", timeout=5000)
+    run_id = page.evaluate("() => location.hash.split('/').pop()")
+    page.wait_for_function("() => /^Baris /.test((document.querySelector('.ap-pivot-note') || {}).innerText || '')", timeout=15000)
+    rt = page.locator("table.ap-report-table")
+    _, r = h.call("GET", "/api/v1/reports/umur_piutang?p.per_tanggal=" + when)
+    assert rt.locator("tbody tr").count() == len(r["rows"]), (rt.locator("tbody tr").count(), len(r["rows"]))
+    assert rt.locator("tfoot").get_by_text("Total", exact=True).count() == 1
+    note = page.locator(".ap-pivot-note").inner_text()
+    assert ("Baris 1–%d dari %d" % (len(r["rows"]), len(r["rows"]))) in note and "tersimpan sampai" in note, note
+    assert page.get_by_role("button", name="Sebelumnya", exact=True).is_disabled()
+    page.locator(".ap-main .rk-pagehead-extra .ap-toolmenu > .rk-btn").click()
+    pop = page.locator(".ap-toolmenu-pop")
+    assert pop.get_by_text("Excel (.xlsx)", exact=True).count() == 1 and pop.get_by_text("PDF", exact=True).count() == 0
+    page.keyboard.press("Escape")
+    shot(page, ctx, "report-run-result")
+    box = rt.bounding_box()
+    assert box and box["x"] >= 0, box
+    # Laporan lists the kept runs
+    page.evaluate("(h) => { location.hash = h; }", "#/laporan")
+    lst = page.locator(".ap-run-list")
+    lst.wait_for(timeout=10000)
+    assert lst.locator("a[href='#/laporan-latar/%s']" % run_id).count() == 1
+    # the same parameters again: the kept result, no new job
+    _, again = h.call("POST", "/api/v1/reports/umur_piutang/runs?p.per_tanggal=" + when, {})
+    assert again["id"] == run_id and again["cached"] is True, again
+
+
 def test_scheduled_delivery(page, ctx):
     """Contract 0121 §9 at the person's width (run with --width 400 and 1280): the owner opens the home dashboard,
     "Jadwalkan kiriman", picks Setiap minggu / Senin / 07:00 and WhatsApp (Bentuk then offers only Ringkasan teks),

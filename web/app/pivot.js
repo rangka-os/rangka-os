@@ -439,9 +439,12 @@
         h("p", { className: "ap-pivot-note", role: "status" }, group(res.rows.length, false) + " baris" + (res.truncated ? T(", hanya 10.000 yang pertama.") : ".")),
         h(QueryTable, { result: res, label: info.label }));
     }
+    // a background run (contract 0154 §8): offered when the request path cut the rows or ran out of time
+    var ready = !isQuery || (info.params || []).every(function (x) { return !x.required || o.params[x.name]; });
+    var bg = RA.BackgroundRun ? h(RA.BackgroundRun, { ctx: ctx, report: info.name, params: o.params, ready: ready, offer: RA.runOffer ? RA.runOffer(res, err) : "" }) : null;
     return h(React.Fragment, null,
       h(R.PageHeader, { title: info.label, breadcrumbs: [{ label: T("Laporan"), onClick: function () { ctx.navigate("#/laporan"); } }], onBack: function () { ctx.navigate("#/laporan"); }, actions: res ? h(React.Fragment, null, dl, RA.DeliveryButton ? h(RA.DeliveryButton, { source: isQuery ? { kind: "report", name: info.name, params: RA.kiriman.sourceParams(o.params) } : { kind: "report", name: info.name }, defaultName: info.label }) : null) : null }),
-      h("div", { className: "rk-shell-content ap-report-page" }, info.description ? h("p", { className: "ap-report-desc" }, info.description) : null, form, body));
+      h("div", { className: "rk-shell-content ap-report-page" }, info.description ? h("p", { className: "ap-report-desc" }, info.description) : null, form, bg, body));
   }
 
   /** #/laporan and #/laporan/<name>. */
@@ -466,10 +469,11 @@
           return h("li", { key: r.name }, h("a", { href: "#/laporan/" + encodeURIComponent(r.name), className: "ap-report-item" },
             h(R.Icon, { name: r.type === "pivot" ? "table" : "chart" }),
             h("span", null, h("b", null, r.label), r.description ? h("span", { className: "ap-report-item-d" }, r.description) : null)));
-        }))));
+        })), RA.ReportRunsList ? h(RA.ReportRunsList, { ctx: ctx }) : null));
   }
 
   RA.PivotView = PivotView;
   RA.PivotTable = PivotTable;
+  RA.QueryTable = QueryTable; // a background run's result page (laporanlatar.js, contract 0154)
   RA.ReportsPage = ReportsPage;
 })(window);

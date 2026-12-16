@@ -1086,7 +1086,7 @@
       variant: panelOn ? "primary" : undefined, "aria-expanded": panelOn ? "true" : "false", "aria-controls": panelOn ? panelId : undefined,
       onClick: function () { setPrefs({ side: !panelOn }); } }, T("Saring")) : null;
     var canExport = !!(mm.can && mm.can.export) && !ctx.readOnly && !!RA.DownloadMenu && !!ctx.api.exportList;
-    var listFile = { q: dq || undefined, filter: filter || undefined, sort: sortParam(sort), columns: (columns || []).map(colName), assignedTo: assignedTo };
+    var listFile = { q: dq || undefined, filter: filter || undefined, sort: sortParam(sort), columns: (columns || []).map(colName), assignedTo: assignedTo, tag: tag || undefined };
     var tools = h("div", { className: "ap-list-tools" },
       ctx.features && ctx.features.tasks ? h(R.Button, { key: "mine", size: "sm", icon: "user", variant: mine ? "primary" : undefined, className: "ap-list-mine",
         "aria-pressed": mine ? "true" : "false", onClick: function () { setPrefs({ mine: !mine }); setPage(1); } }, T("Ditugaskan ke saya")) : null,

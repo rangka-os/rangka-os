@@ -457,7 +457,7 @@
     useEffect(function () { // only a person whose role may not write asks: the panel need not be open
       var dead = false;
       setShareMine(null);
-      if (!routeName || p.single || can.write !== false || !ctx.features || !ctx.features.follow || !ctx.api.shares) return undefined;
+      if (!routeName || p.single || mm.virtual || can.write !== false || !ctx.features || !ctx.features.follow || !ctx.api.shares) return undefined;
       ctx.api.shares(m, routeName).then(function (r) { if (!dead) setShareMine((r && r.mine) || null); }, function () {});
       return function () { dead = true; };
     }, [m, routeName]);
@@ -1104,9 +1104,9 @@
     var tabs = formTabs(layout);
     // Riwayat (contract 0101 §9): a saved record of a tracked model gets the tab after the form's own ("Rincian" alone
     // when the form has none)
-    var histOn = !isNew && mm.track_changes !== false && !!RA.RecordHistory && !!(ctx.api && ctx.api.versions);
+    var histOn = !isNew && mm.track_changes !== false && !mm.virtual && !!RA.RecordHistory && !!(ctx.api && ctx.api.versions);
     // Linimasa (contract 0105 §7): every saved record, tracked or not (comments, approvals, files, notices)
-    var tlOn = !isNew && !!RA.RecordTimeline && !!(ctx.api && ctx.api.timeline);
+    var tlOn = !isNew && !mm.virtual && !!RA.RecordTimeline && !!(ctx.api && ctx.api.timeline); // a virtual record keeps nothing (0157)
     tabs = withRecordTabs(tabs, layout, { timeline: tlOn, history: histOn });
     var activeTab = tabs.filter(function (t) { return t.value === tab; })[0] || tabs[0] || null;
     var onTimeline = !!activeTab && activeTab.value === TIMELINE_TAB;
@@ -1357,6 +1357,7 @@
     if (!RA.RepeatSection || ctx.readOnly) feats.repeats = false;
     if (!RA.ReminderSection || ctx.readOnly) feats.reminders = false;
     if (!RA.RecordShares) feats.follow = false;
+    if (RA.virtualFeatures) feats = RA.virtualFeatures(mm, feats); // contract 0157 §7: nothing kept per virtual record
     var prints = RA.DocTools && API ? API.printFormats(ctx.meta, m) : [];
     // a settings record not saved yet has no files, comments or print-outs: the panel sees it as unsaved (contract 0112 §5)
     var panel = docPanelSections(single && unsaved ? Object.assign({}, rec, { name: "" }) : rec, feats, Object.assign({}, mm, { prints: prints })).map(function (s) {
@@ -1466,7 +1467,8 @@
     }
 
     return h(React.Fragment, null,
-      h(R.PageHeader, { breadcrumbs: crumbs, onBack: back, title: title, status: pills, actions: acts, tabs: tabBar }),
+      h(R.PageHeader, { breadcrumbs: crumbs, onBack: back, title: title, status: pills, actions: acts, tabs: tabBar,
+        subtitle: RA.virtualNote ? RA.virtualNote(mm) || undefined : undefined }), // contract 0157 §7
       h("div", { className: "rk-shell-content" },
         summary.length ? h(R.Alert, { tone: "bad", title: summary.length === 1 ? summary[0] : summary.length + " hal perlu diperbaiki" },
           summary.length > 1 ? h("ul", { className: "ap-errlist" }, summary.map(function (s, i) { return h("li", { key: i }, s); })) : null) : null,

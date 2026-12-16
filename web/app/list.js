@@ -151,6 +151,7 @@
    *  changes only through a transition (the server answers 422 state_field_locked to a save). */
   function movableBoard(meta, model, field) {
     var mm = modelOf(meta, model);
+    if (mm.virtual) return false; // read-only for everyone (contract 0157 §5)
     return !(mm.workflow && mm.workflow.field === field);
   }
 
@@ -851,10 +852,11 @@
     // a list opened from Terkait (contract 0106 §9) keeps the route's filter under the quick filters and the view
     var filter = andFilter(andFilter(vbase ? vbase.extra : "", buildFilter(fval, allFilters)), p.routeFilter || "");
     // "Ditugaskan ke saya" (contract 0113 §8): assigned_to=me, kept with the list's preferences
-    var mine = !!(prefs.mine && ctx.features && ctx.features.tasks);
+    var tasksOn = !!(ctx.features && ctx.features.tasks) && !mm.virtual; // a virtual record is never assigned (contract 0157 §5)
+    var mine = !!(prefs.mine && tasksOn);
     var assignedTo = mine ? "me" : undefined;
     // the Label filter (contract 0151 §6): tag=, kept with the list's preferences; rows show their tags as chips
-    var follow = !!(ctx.features && ctx.features.follow);
+    var follow = !!(ctx.features && ctx.features.follow) && !mm.virtual; // nor tagged
     var tag = follow && prefs.tag ? prefs.tag : undefined;
     var ots = useState([]), orgTags = ots[0], setOrgTags = ots[1];
     useEffect(function () {
@@ -1088,7 +1090,7 @@
     var canExport = !!(mm.can && mm.can.export) && !ctx.readOnly && !!RA.DownloadMenu && !!ctx.api.exportList;
     var listFile = { q: dq || undefined, filter: filter || undefined, sort: sortParam(sort), columns: (columns || []).map(colName), assignedTo: assignedTo, tag: tag || undefined };
     var tools = h("div", { className: "ap-list-tools" },
-      ctx.features && ctx.features.tasks ? h(R.Button, { key: "mine", size: "sm", icon: "user", variant: mine ? "primary" : undefined, className: "ap-list-mine",
+      tasksOn ? h(R.Button, { key: "mine", size: "sm", icon: "user", variant: mine ? "primary" : undefined, className: "ap-list-mine",
         "aria-pressed": mine ? "true" : "false", onClick: function () { setPrefs({ mine: !mine }); setPage(1); } }, T("Ditugaskan ke saya")) : null,
       follow && (orgTags.length || tag) ? h(ToolMenu, { key: "tag", icon: "tag", label: RA.follow ? RA.follow.tagFilterText(tag) : T("Label"), items: function () {
         return [{ heading: T("Saring menurut label") }, { label: T("Semua label"), checked: !tag, onSelect: function () { setPrefs({ tag: null }); setPage(1); } }]
@@ -1131,6 +1133,7 @@
       className: "ap-list-inline", "aria-pressed": inlineOn ? "true" : "false",
       onClick: function () { setInlineOpen(null); setPrefs({ inline: !inlineOn }); } }, T("Ubah langsung")) : null;
     var header = h(R.PageHeader, { title: label, tags: !busy && total ? h("span", { className: "ap-headcount" }, total.toLocaleString("id-ID") + " data") : null,
+      subtitle: RA.virtualNote ? RA.virtualNote(mm) || undefined : undefined, // contract 0157 §7: where a virtual model's rows come from
       extra: [sideBtn, inlineBtn, dlBtn, search, newBtn].filter(Boolean) });
     // in Ubah an empty board still shows its columns, so stages can be added and ordered before the first record;
     // a failed aggregate is not an empty list: the group view shows its error and "Coba lagi"

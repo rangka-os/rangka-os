@@ -63,6 +63,7 @@
     "calendar.js",
     "gantt.js",
     "gallery.js",
+    "virtual.js",
     "filterpanel.js",
     "shortcuts.js",
     "list.js",

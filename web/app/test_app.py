@@ -8692,6 +8692,150 @@ def test_field_masking(page, ctx):
         assert "081277778888" not in text and "5250123" not in text, f"a masked value reached the browser: {url}"
 
 
+# ---------------------------------------------------------------------------------------------- virtual models (0157)
+# A marketplace that lists its products in pages and reads one product, served by a mock on loopback for the whole
+# suite; marketplace_stock reads it live through the connector shop_mock (no table, read-only).
+SHOP_PRODUCTS = [
+    {"sku": "SKU-1", "title": "Kopi susu botol", "status": "aktif", "stock": {"available": 12}, "price": 25000},
+    {"sku": "SKU-2", "title": "Gula aren cair", "status": "aktif", "stock": {"available": 4}, "price": 18000},
+    {"sku": "SKU-3", "title": "Teh melati", "status": "arsip", "stock": {"available": 0}, "price": 12500},
+]
+
+SHOP_MOCK_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+name: shop_mock
+label: {id: Toko uji}
+summary: {id: Stok produk marketplace untuk uji model virtual.}
+category: marketplace
+version: 0.1.0
+hosts: [127.0.0.1]
+auth: {type: none}
+actions:
+  - name: list_products
+    label: {id: Daftar produk}
+    request:
+      method: GET
+      url: http://127.0.0.1:%(port)d/v1/products
+      query: {search: '{input.search}', page: '{input.page}', per_page: '{input.per_page}'}
+    input:
+      - {name: search, type: data}
+      - {name: page, type: int}
+      - {name: per_page, type: int}
+    output: {products: data.items}
+  - name: get_product
+    label: {id: Satu produk}
+    request:
+      method: GET
+      url: http://127.0.0.1:%(port)d/v1/products/{input.sku}
+    input:
+      - {name: sku, type: data, required: true}
+    output: {product: data}
+"""
+
+MARKETPLACE_STOCK_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: marketplace_stock
+label: {id: Stok marketplace}
+icon: store
+title_field: title
+virtual:
+  source: connector
+  connector: shop_mock
+  key: sku
+  list:
+    action: list_products
+    rows: products
+    input: {search: q}
+    page: {input: page, size_input: per_page, size: 2, max: 5}
+  get: {action: get_product, row: product, input: {sku: name}}
+  fields: {stock: stock.available}
+fields:
+  - {name: sku, type: data, label: {id: SKU}, in_list: true}
+  - {name: title, type: data, label: {id: Nama produk}, in_list: true}
+  - {name: status, type: select, label: {id: Status}, in_list: true, options: [{value: aktif, label: {id: Aktif}}, {value: arsip, label: {id: Arsip}}]}
+  - {name: stock, type: int, label: {id: Stok}, in_list: true}
+  - {name: price, type: currency, label: {id: Harga}, in_list: true}
+permissions:
+  - {role: sales_manager, read: true}
+"""
+
+
+def start_shop_mock():
+    """The marketplace mock on a free loopback port: GET /v1/products?page&per_page&search, GET /v1/products/<sku>."""
+    import http.server, threading
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            u = urllib.parse.urlparse(self.path)
+            if u.path.startswith("/v1/products/"):
+                sku = urllib.parse.unquote(u.path[len("/v1/products/"):])
+                hit = [p for p in SHOP_PRODUCTS if p["sku"] == sku]
+                return self.answer(200 if hit else 404, {"data": hit[0]} if hit else {"message": "not found"})
+            q = urllib.parse.parse_qs(u.query)
+            search = (q.get("search") or [""])[0].lower()
+            rows = [p for p in SHOP_PRODUCTS if search in p["title"].lower()]
+            page, size = int((q.get("page") or ["1"])[0] or 1), int((q.get("per_page") or ["100"])[0] or 100)
+            self.answer(200, {"data": {"items": rows[(page - 1) * size:page * size]}})
+
+        def answer(self, code, body):
+            b = json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def enable_virtual_model(apps, conns):
+    """When the schema knows virtual: (contract 0157), start the marketplace mock and add shop_mock and
+    marketplace_stock to the temp workspace. Returns the mock server, or None (test_virtual_model then returns)."""
+    schema = os.path.join(ROOT, "schema", "0.5", "model.json")
+    if not os.path.exists(schema) or '"virtual"' not in open(schema).read():
+        return None
+    srv = start_shop_mock()
+    os.makedirs(os.path.join(conns, "shop_mock"), exist_ok=True)
+    with open(os.path.join(conns, "shop_mock", "connector.rk"), "w") as f:
+        f.write(SHOP_MOCK_RK % {"port": srv.server_address[1]})
+    with open(os.path.join(apps, "crm", "models", "marketplace_stock.rk"), "w") as f:
+        f.write(MARKETPLACE_STOCK_RK)
+    return srv
+
+
+def test_virtual_model(page, ctx):
+    """Contract 0157 in the browser: a sales manager opens Stok marketplace, whose rows the kernel reads live from the
+    marketplace mock (two pages of two products, then a short one). The list shows them with the note "Dibaca
+    langsung dari Toko uji · Hanya baca" and no Buat button; a record opens read-only with its values and no panel
+    that keeps something per record (comments, files, timeline). No request answers an error."""
+    if not ctx.virtual:
+        return
+    open_route(page, ctx, "#/r/marketplace_stock", MANAGER)
+    main = main_area(page)  # a table on a wide screen, cards on a phone
+    for title in ("Kopi susu botol", "Gula aren cair", "Teh melati"):
+        main.get_by_text(title).first.wait_for(timeout=15000)
+    page.get_by_text("Dibaca langsung dari Toko uji · Hanya baca").first.wait_for(timeout=5000)
+    assert page.locator(".ap-create").count() == 0 and page.get_by_role("button", name="Buat", exact=True).count() == 0, "a read-only model offers no new record"
+    assert "25.000" in main.inner_text(), main.inner_text()
+    shot(page, ctx, "virtual-list")
+    main.get_by_text("Gula aren cair").first.click()
+    page.wait_for_function("() => location.hash === '#/r/marketplace_stock/SKU-2'", timeout=10000)
+    page.get_by_role("heading", name="Gula aren cair").wait_for(timeout=10000)
+    page.get_by_text("Dibaca langsung dari Toko uji · Hanya baca").first.wait_for(timeout=5000)
+    page.locator(".ap-main").get_by_text("Rp 18.000").first.wait_for(timeout=5000)
+    body = page.locator(".ap-main").inner_text()
+    assert "SKU-2" in body and "Aktif" in body and re.search(r"Stok\s+4\b", body), body
+    assert page.locator(".ap-main input:not([type=hidden]), .ap-main textarea").count() == 0, "every field is read-only"
+    for gone in ("Simpan", "Hapus"):
+        assert page.get_by_role("button", name=gone, exact=True).count() == 0, gone
+    for tab in ("Komentar", "Lampiran", "Linimasa", "Riwayat"):
+        assert page.get_by_role("tab", name=tab).count() == 0, tab
+    shot(page, ctx, "virtual-record")
+
+
 # ---------------------------------------------------------------------------------------------- gallery, filter panel, shortcuts (0146, 0147)
 PRODUK_GALERI_RK = """# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
 name: produk_galeri
@@ -9182,6 +9326,7 @@ def main():
         enable_chart_dashboard(APPS)
         enable_messages(APPS)
         enable_personal_fields(APPS)
+        shop_mock = enable_virtual_model(APPS, CONN)  # contract 0157: stays up until the suite ends
         pg_started = True  # stop even after a failed start: it may have left a cluster behind
         pg = subprocess.run([pgtemp, "start"], capture_output=True, text=True, env=env, timeout=180)
         if pg.returncode:
@@ -9227,6 +9372,7 @@ def main():
         ctx.db = db
         ctx.ai_live = sidecar is not None
         ctx.features = detect_features(base)
+        ctx.virtual = shop_mock is not None
         height = 860 if args.width < 768 else 900
         if args.shots:
             os.makedirs(args.shots, exist_ok=True)

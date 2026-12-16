@@ -99,7 +99,7 @@ fields:
 
 ### 2. Reads
 
-`GET /r/{model}`, `GET /r/{model}/{name}`, `GET /aggregate/{model}`, `GET /pivot/{model}`, `GET /export/{model}` (and
+`GET /r/{model}`, `GET /r/{model}/{name}`, `GET /aggregate/{model}`, `GET /pivot/{model}`, `GET /export/r/{model}` (and
 the pivot export), saved views of the model (0102) and MCP `rangka_query`, `rangka_get_record`, `rangka_pivot` and
 `rangka_views` work on a virtual model as on any other:
 
@@ -156,7 +156,9 @@ A virtual model is read-only in v1, for everyone (the owner, flows, hooks, seed 
   `write`, `delete`, `import`, `submit`, `cancel`, `amend` and `rename` false.
 - **Everything that keeps a row about a record** needs a stored record and answers `409 virtual_unsupported` on a
   virtual model, read or write: comments, assignments, attachments, versions and the timeline, links (what links to
-  it), follow, tags, shares, reminders, auto-repeat, prints, transitions, Sampah and the record uid routes. MCP tools
+  it), follow, tags, shares, reminders, auto-repeat, prints, transitions, Sampah, the record uid routes and background
+  pivot runs (`POST /pivot/{model}/runs`). The REST layer lets only the read routes of §2 reach a virtual model (and
+  its saved views); the engine refuses the writes again for flows, hooks, scripts, imports and bulk edits. MCP tools
   that act on one record other than `rangka_get_record` (`rangka_comment_add`, `rangka_assign`, `rangka_follow`,
   `rangka_tags_set`, `rangka_remind`, `rangka_transition`, `rangka_comments`, `rangka_links`,
   `rangka_record_versions`, `rangka_record_timeline`) refuse the same way.
@@ -192,9 +194,11 @@ required); `page.size` 1 to 500, `page.max` 1 to 20, `cache` `0s` to `300s` (pat
 ### 7. Web app
 
 - The list and the record open as for any model, with a note under the title: "Dibaca langsung dari <connector
-  label>" (a connector source) or "Dihitung dari data lain" (a query source), and "Hanya baca". There is no Tambah,
-  no edit, delete, Ubah kolom, inline edit, import, print or ⋯ actions, and no comments, timeline, attachments,
-  assignment, follow, tags or share panels.
+  label>" (a connector source) or "Dihitung dari data lain" (a query source), and "Hanya baca". There is no Buat,
+  no edit, delete, Ubah kolom, inline edit, import or print (`can` says so), a board's cards do not move, and the
+  list has no "Ditugaskan ke saya" or label filter. The record has no Linimasa or Riwayat tab and its panel shows
+  Info only: no comments, attachments, tasks, reminders, share, approvals or Terkait. `web/app/virtual.js` holds the
+  helpers.
 - A failed source shows the server's message in the list's error state with "Coba lagi".
 
 ## Decisions made while writing this contract
@@ -238,8 +242,9 @@ required); `page.size` 1 to 500, `page.max` 1 to 20, `cache` `0s` to `300s` (pat
 - A connector list action is called per list request and cache miss; a vendor with tight rate limits needs a longer
   `cache`.
 - `created_at`, `modified_at` and `created_by` are empty on a virtual record unless the source maps fields of its own.
-- Dashboard widgets, calendar, Gantt, map and gallery views, scheduled deliveries and background report runs of a
-  virtual model are not part of v1 (they read stored rows); the web app does not offer them.
+- Dashboard widgets read stored rows: a widget over a virtual model counts nothing in v1. Background pivot runs are
+  refused (§5). Calendar, Gantt, map and gallery views, saved views and scheduled deliveries of a saved view go through
+  the list and work as the list does (each read may call the source).
 
 ## Consequences
 
@@ -250,17 +255,24 @@ required); `page.size` 1 to 500, `page.max` 1 to 20, `cache` `0s` to `300s` (pat
 
 ## Tests
 
-- `kernel/internal/meta/validate_virtual_test.go`: the valid fixture loads with no problem and parses `Virtual`; the
-  broken fixture raises every code (golden `kernel/testdata/broken-virtual-models.expected.txt`, Python identical).
-- `kernel/internal/store`: no table is planned for a virtual model; `Get`, `All`, `Exists`, `Count` never touch a
-  table for it.
-- `kernel/internal/server/virtual_test.go` (Postgres, mock connector over a fake transport): the list reads the
-  mock's pages, maps fields, converts types, applies the read grant's `if:`, row scope, filter (with `filter.<field>`
-  passed to the vendor), `q` passed and not re-matched, sort and paging; the record through `get` and through the
-  list; 404; the cache (one vendor call for two lists, a new call after the TTL, per organisation); a failing vendor
-  is 502 `virtual_source_failed`; every write path (REST create, update, delete, submit, actions, import, bulk edit,
-  MCP writes, a flow's create) is `virtual_read_only` and every side route `virtual_unsupported`; `GET /meta`;
-  a link from a stored model to a virtual model saves as a plain value; a query source returns rows under row scope
-  and refuses a caller with a conditional grant; no table exists after migrate, and a backup holds none.
-- `web/app/test/virtual.test.js`: the read-only note and what the form and list offer.
-- `web/app/test_app.py::test_virtual_model`: a virtual model's list from a mock connector and one record, read-only.
+- `kernel/internal/meta/validate_virtual_test.go`: the valid fixture (`kernel/testdata/virtual-models`, with the mock
+  connector) loads with no problem and parses `Model.Virtual`; the broken fixture raises every code (golden
+  `kernel/testdata/broken-virtual-models.expected.txt`, Python identical; both fixtures in `make compare-python`);
+  input words.
+- `kernel/internal/engine/virtual_test.go`: pinned filter values, type conversion, rows to records (paths, key, names
+  left out or repeated), the cache (time, keys, size, 0 s).
+- `kernel/internal/server/virtual_test.go` (Postgres; crm models of `testdata/virtual-models/server`, the mock
+  connector over a fake transport): the list reads three pages, maps and converts fields, keeps one answer for 30 s
+  and asks again after; `q` is sent and not matched again; `filter.status` is sent and the filter applied again; sort
+  and paging in the kernel; a record through the get action, 404 from the vendor's 404; aggregate and CSV export;
+  `connector.call` audited without the key. Row scope (an outlet's member) and a grant's `if:` on list and record; a
+  failing vendor is 502 `virtual_source_failed`, called once. Every REST write route is `virtual_read_only`, every
+  per-record route `virtual_unsupported`, bulk edit refused, MCP `rangka_comment_add`, `rangka_tags_set` and
+  `rangka_record_timeline` refused while `rangka_query` and `rangka_get_record` answer, `Engine.CreateMany` (the path
+  of imports, seeds and flows' creates) refused; `GET /meta` serves the source without its mapping and `can` without
+  writes; a stored model links to a virtual record as a plain value; no table exists and `backup.Sums` lists none.
+  A query source sums under the caller's row scope with `:today` bound, opens one record, and refuses a caller with a
+  conditional grant (403 `virtual_denied`).
+- `web/app/test/virtual.test.js`: the source and the note, the record panel's sections, a board that does not move.
+- `web/app/test_app.py::test_virtual_model`: a sales manager lists Stok marketplace read live from a marketplace mock on
+  loopback (three products over two pages) and opens one record read-only, at 1280 and 400 px, with no failed request.

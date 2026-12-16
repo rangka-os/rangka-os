@@ -74,6 +74,7 @@ model with this table.
 | A **list the owner keeps growing** or that carries its own data | categories with a rate, service areas | its own model and a `link` to it |
 | A **hierarchy**: a node sits under another node of the same list | chart of accounts, item categories, locations, org units | a model with `tree: {parent: <link to itself>, leaf_field: is_group}`; never a hand-made parent link with its own loop rule |
 | **Settings**: one set of values per business, edited by the owner | shop settings, default warehouse, credit limit | a model with `single: true`, read in rules as `settings.<model>.<field>`; never a one-row model with a "only one row" guard |
+| **Live data that lives elsewhere** or is a sum shown as a list | marketplace stock, a live bank balance, receivables per customer | a read-only model with `virtual: {source: connector}` (a connector action lists and gets rows) or `virtual: {source: query}` (one read-only SELECT over the business's models); never a copy table refreshed by a schedule |
 
 **Trees and settings (contract 0112).** A `tree:` model gets the Pohon view, subtree filters
 (`?descendants_of=`, `descendant_of(link, 'X')`) and roll-up totals (`group=<link>&rollup=1`); the kernel refuses loops.
@@ -81,6 +82,14 @@ With `leaf_field` (a `check` field, true on a group) only leaves take postings: 
 refused unless the field says `allow_group: true` (a budget per account group). A `single: true` model has one record
 per business named after the model; it has no `naming`, `is_submittable`, `tree` or `workflow` (`single_conflict`), and
 its menu entry opens straight to the form.
+
+**Virtual models (contract 0157).** `virtual:` has no table: rows come from a connector action (`list: {action, rows,
+input, page}`, `get: {action, row, input}`, `fields:` paths, `key:` the naming field, `cache:` up to 300s) or from
+`models:` + `query:` (a query report's statement; only `:today` and `:user`). Grants, row scope and filters apply after
+the fetch. It is read-only for everyone: no `is_submittable`, `naming`, `workflow`, `actions`, `rules` or other keys that
+need a table (`virtual_conflict`), no `compute`, table, multilink, attach or password fields (`virtual_field`), and no
+flow `create:`, import or query report on it (`virtual_write`). Other models may link to it as a plain value (no
+`on_delete`). To write back to the vendor, use a flow `call` step.
 
 **Calendar and Gantt (contract 0118).** Records with a date get the Kalender view on their first visible `date` or
 `datetime` field (not submittable documents); `views.calendar: {start, end?, title?, color_by?}` picks the field, adds

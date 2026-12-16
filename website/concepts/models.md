@@ -228,6 +228,41 @@ app, which rules read as `settings.<model>.<field>`. Its menu entry opens straig
 /api/v1/r/<model>` read and save it, and a second record is refused. Before the first save the record reads as its
 defaults. A single model has no `naming`, `is_submittable`, `tree` or `workflow`.
 
+## Virtual models (no table)
+
+`virtual:` makes a model whose records live elsewhere: a marketplace's stock, a bank's live balance, or a sum over the
+organisation's own records ([contract 0157](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0157-virtual-models.md)).
+No table is created and nothing is backed up; the list and the record open as for any model, and the read grant (with
+its `if:`), row scope, filters, search, sort, masking and exports apply to the rows the source gives. Everything is
+read-only: create, update, delete, import, bulk edit and flows' writes answer `409 virtual_read_only`, and comments,
+attachments, history, tasks, follow, tags, shares and prints answer `409 virtual_unsupported`.
+
+```yaml
+name: marketplace_stock
+title_field: title
+virtual:
+  source: connector              # or query
+  connector: shop
+  key: sku                       # the field that names a record
+  list: {action: list_products, rows: products, input: {search: q, status: filter.status},
+         page: {input: page, size_input: per_page, size: 50, max: 4}}
+  get: {action: get_product, row: product, input: {sku: name}}
+  fields: {stock: stock.available}   # field <- path in a row
+  cache: 30s
+```
+
+- **Connector source.** The list action is called within the request (pages one after the other, at most 20 pages and
+  10,000 rows), its rows kept for `cache` per organisation and input. Input words: `q` (the search text: the vendor's
+  search is then the search), `name` (in `get`), `filter.<field>` (a value the list filter pins with `==`) or a fixed
+  value. A vendor that fails is `502 virtual_source_failed`.
+- **Query source.** `models:` and `query:` as a [query report](/concepts/dashboards#pivots-and-reports): one read-only `SELECT` over views
+  of the listed models limited to the caller's organisation, row scope and visible fields, with only `:today` and
+  `:user` bound. The caller needs a read grant without `if:` on every listed model (else `403 virtual_denied`).
+- A link from a stored model to a virtual model is kept as a plain value (no existence check, no `on_delete`); table
+  fields and multilinks into a virtual model are refused by the validator, as are keys that need a table
+  (`virtual_conflict`), computed fields (`virtual_field`) and writes from flows, imports and query reports
+  (`virtual_write`).
+
 ## Assignment rules
 
 `assign:` hands a record to a person as it starts matching, inside the same write (contract 0150). Each rule names a

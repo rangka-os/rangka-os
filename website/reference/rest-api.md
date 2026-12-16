@@ -75,6 +75,24 @@ Contract [0112](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/
   `create`; 200 after, needs `write`). A second record is 409 `single_exists`; `/r/{model}/{model}` works as for any
   record. Expressions read it as `settings.<model>.<field>`.
 
+## Virtual models
+
+Contract [0157](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0157-virtual-models.md). A model with
+`virtual:` has no table: `GET /r/{model}`, `GET /r/{model}/{name}`, `/aggregate/{model}`, `/pivot/{model}`,
+`/export/r/{model}`, `/export/pivot/{model}` and saved views read its source each time (a connector action, its rows
+kept up to `cache` per organisation and input; or a read-only statement under the caller's row scope), then apply the
+read grant, row scope, filter, `q` (unless the vendor searched it), sort and paging. `GET /meta` serves `virtual:
+{source, connector?, connector_label?}` and `can` without writes.
+
+- Every write (`POST`, `PUT`, `PATCH`, `DELETE`, the lifecycle verbs, actions, bulk edit, imports, the form's compute
+  preview) answers 409 `virtual_read_only`; every route kept per record (comments, assignments, attachments, versions,
+  timeline, links, follow, tags, shares, reminders, repeat, print, transitions, background pivot runs) answers 409
+  `virtual_unsupported`. MCP `rangka_query`, `rangka_get_record`, `rangka_pivot` and `rangka_views` read it; the
+  per-record tools refuse the same way.
+- A source that fails is 502 `virtual_source_failed` (a connector: the vendor's scrubbed message) or 422 (a statement);
+  a caller whose read grant on a model the statement lists has `if:` is 403 `virtual_denied`. A get action answering
+  HTTP 404 is 404 here.
+
 ## Record history
 
 Every write to a document leaves a version with who, when, how and the before and after of each field it changed,

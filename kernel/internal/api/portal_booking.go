@@ -698,7 +698,8 @@ func (s *Server) portalBookingCreate(w http.ResponseWriter, r *http.Request, hit
 		} else if hit.rec != nil {
 			thing.Anchor = fmt.Sprint(hit.rec["name"])
 		}
-		res, err = s.Engine.Create(engine.WithInsertCheck(ctx, p.Model, s.bookingCheck(hit, thing, slot)), hit.actor, p.Model, in)
+		lockCtx := engine.WithInsertLock(ctx, p.Model, s.bookingLock(hit, thing)) // contract 0160 §4: before any record read
+		res, err = s.Engine.Create(engine.WithInsertCheck(lockCtx, p.Model, s.bookingCheck(hit, thing, slot)), hit.actor, p.Model, in)
 		if errors.Is(err, errBookingTaken) {
 			res = nil
 			continue
@@ -747,8 +748,18 @@ func portalBookingVisitor(p *meta.Portal, m *meta.Model) map[string]any {
 	return portalIntakeVisitor(p, m)
 }
 
-// bookingCheck is the insert check of one booking (contract 0130 §4): the advisory lock of the thing it holds, then
-// the count of the held bookings that overlap it, inside the create's transaction. At capacity: errBookingTaken.
+// bookingLock takes the advisory lock of the thing a booking holds, first in the create's transaction (contract 0160
+// §4: before the transaction reads any record, so the count below sees every booking the last holder committed).
+func (s *Server) bookingLock(hit *portalHit, t bookingThing) engine.InsertCheck {
+	return func(ctx context.Context, tx *pg.Tx) error {
+		_, err := tx.Exec(ctx, "select pg_advisory_xact_lock(hashtextextended($1, $2))", t.key(hit.org, hit.page.Model), portalBookingLockSalt)
+		return err
+	}
+}
+
+// bookingCheck is the insert check of one booking (contract 0130 §4): the advisory lock of the thing it holds (held
+// already when bookingLock ran; a transaction-level lock is taken again at no cost), then the count of the held
+// bookings that overlap it, inside the create's transaction. At capacity: errBookingTaken.
 func (s *Server) bookingCheck(hit *portalHit, t bookingThing, sl bookingSlot) engine.InsertCheck {
 	return func(ctx context.Context, tx *pg.Tx) error {
 		if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock(hashtextextended($1, $2))", t.key(hit.org, hit.page.Model), portalBookingLockSalt); err != nil {

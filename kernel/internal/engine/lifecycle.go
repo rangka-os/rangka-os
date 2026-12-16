@@ -528,6 +528,11 @@ func (e *Engine) Create(ctx context.Context, a Actor, model string, input map[st
 	var res *Result
 	err := e.run(ctx, a, func(o *op) error {
 		var err error
+		if lock := insertLockFor(ctx, model); lock != nil { // first in the transaction (WithInsertLock)
+			if err := lock(o.ctx, o.tx); err != nil {
+				return err
+			}
+		}
 		o.deviceCreate = deviceWriteFor(ctx, model) != nil
 		o.insertCheck = insertCheckFor(ctx, model)
 		res, err = o.create(model, input, CreateOpts{authorize: true, Guard: true, client: true})

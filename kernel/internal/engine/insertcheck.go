@@ -31,3 +31,22 @@ func insertCheckFor(ctx context.Context, model string) InsertCheck {
 	}
 	return c.fn
 }
+
+type insertLockKey struct{}
+
+// WithInsertLock returns ctx whose next Engine.Create of model calls fn first in its transaction, before the record
+// or any other is read. A check that takes a lock and then counts rows (a booking page, contract 0130 §4) takes the
+// lock here too: in database isolation mode an organisation's records are read under a snapshot taken at the
+// transaction's first read of them (postgres_fdw, contract 0160 §4), so the lock must come before that read for the
+// count to see what the previous holder committed.
+func WithInsertLock(ctx context.Context, model string, fn InsertCheck) context.Context {
+	return context.WithValue(ctx, insertLockKey{}, insertCheck{model: model, fn: fn})
+}
+
+func insertLockFor(ctx context.Context, model string) InsertCheck {
+	c, ok := ctx.Value(insertLockKey{}).(insertCheck)
+	if !ok || c.model != model {
+		return nil
+	}
+	return c.fn
+}

@@ -114,6 +114,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0155](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0155-request-profiler.md) | Request profiler: an owner records one organisation's requests with their SQL statements and timings for up to 30 minutes | implemented |
 | [0158](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0158-web-pages-and-blog.md) | Web pages and a blog: `type: page` portal pages of blocks (hero, Markdown, gallery, a menu read from a catalogue, map, contact through an intake form) rendered as cacheable HTML on the server, posts with categories, pictures, sitemap and robots, edited from Halaman publik as change sets | implemented |
 | [0157](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0157-virtual-models.md) | Virtual models: `virtual:` (source `connector` or `query`) reads a model's records from a connector action or a read-only statement over the organisation's own models, with no table; grants, row scope and filters apply after the fetch; read-only, every write path refused | implemented |
+| [0159](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0159-base-currencies-and-exchange-rates.md) | Base currencies other than IDR: `config.currency` per org (29 codes), base amounts as whole minor units (IDR unchanged), rounding per currency, exchange rates by hand and from connectors (`fx_rate` flow step), rupiah-only features refused or adapted | implemented |
 
 The base contract (v0) follows.
 

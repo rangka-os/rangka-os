@@ -129,7 +129,8 @@ func (s *Server) reportRunResult(w http.ResponseWriter, r *http.Request, c *call
 		if !s.access(w, r, c, s.runAccess("report", r, x)) {
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"name": meta.Str(x.Meta, "name"), "label": meta.Str(x.Meta, "label"), "type": "pivot", "pivot": p})
+		writeJSON(w, http.StatusOK, map[string]any{"name": meta.Str(x.Meta, "name"), "label": meta.Str(x.Meta, "label"), "type": "pivot",
+			"model": meta.Str(x.Meta, "model"), "pivot": p})
 		return
 	}
 	q := r.URL.Query()

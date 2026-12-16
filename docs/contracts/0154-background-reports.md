@@ -132,7 +132,7 @@ All under `/api/v1`.
 | POST | `/pivot/{model}/runs` | `?rows=&cols=&values=&filter=&q=&view=&fresh=1` → as above |
 | GET | `/report-runs` | `?source=report\|pivot&name=&limit=1..50(20)` → `{data: [run]}`, the caller's runs not expired, newest first |
 | GET | `/report-runs/{id}` | The run |
-| GET | `/report-runs/{id}/result` | A ready run's result: a query report `{name, label, type, params, columns, rows, labels, totals, truncated, total, offset}` with `?offset=0&limit=1..1000(200)`; a pivot `{name, label, type: "pivot", pivot}` |
+| GET | `/report-runs/{id}/result` | A ready run's result: a query report `{name, label, type, params, columns, rows, labels, totals, truncated, total, offset}` with `?offset=0&limit=1..1000(200)`; a pivot `{name, label, type: "pivot", model, pivot}` |
 | GET | `/report-runs/{id}/export` | `?format=csv\|xlsx&sep=semicolon` → the whole result as a file (0120 §6 layout) |
 
 A run: `{id, source, name, label, state, cached, params, row_count, truncated, size, error, created_at, started_at,

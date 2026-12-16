@@ -7,6 +7,9 @@
  * "Tambah alamat" picks the record (and optionally a slug) and opens it. Closing keeps the row and its slug, so a
  * printed QR never points at someone else's page.
  *
+ * Halaman web (contract 0158 §5): web pages are listed like every open page; Buat halaman web / Ubah halaman open
+ * RangkaApp.WebPageBuilder and a blog's Tulisan RangkaApp.WebPostsDrawer (webpages.js).
+ *
  * Buat formulir / Ubah formulir (contract 0129 §6): a member who may propose change sets builds an intake page of the
  * site (portal/<name>.rk) from a model's fields, the visitor's name, phone and email, files, consent and notices; one
  * change set, applied at once when it is low risk and the member may approve.
@@ -27,9 +30,9 @@
   function byText(a, b) { var x = String(a).toLowerCase(), y = String(b).toLowerCase(); return x < y ? -1 : x > y ? 1 : 0; }
   function isOn(link) { return !!link && !link.closed_at; }
 
-  /** The pages a member can open to the public (catalogue, intake or booking), sorted by label. */
+  /** The pages a member can open to the public (catalogue, intake, booking or a web page, contract 0158), sorted by label. */
   function openPages(list) {
-    return (list || []).filter(function (p) { return p && (p.type === "catalogue" || p.type === "intake" || p.type === "booking"); })
+    return (list || []).filter(function (p) { return p && (p.type === "catalogue" || p.type === "intake" || p.type === "booking" || p.type === "page"); })
       .sort(function (a, b) { return byText(a.label || a.name, b.label || b.name); });
   }
 
@@ -232,7 +235,7 @@
   if (!React || !R || !global.document) return;
   var h = React.createElement, useState = React.useState, useEffect = React.useEffect, useContext = React.useContext;
 
-  var TYPES = { catalogue: T("Katalog"), intake: T("Formulir"), booking: T("Reservasi") };
+  var TYPES = { catalogue: T("Katalog"), intake: T("Formulir"), booking: T("Reservasi"), page: T("Halaman web") };
 
   function errText(e) { return (e && e.message) || T("Permintaan gagal. Coba lagi."); }
   function modelOf(meta, model) { return ((meta && meta.models) || {})[model] || {}; }
@@ -450,6 +453,7 @@
     var ns = useState(0), nonce = ns[0], setNonce = ns[1];
     var bs = useState(false), busy = bs[0], setBusy = bs[1];
     var ds = useState(null), dialog = ds[0], setDialog = ds[1]; // {kind: "add"} | {kind: "close", row}
+    var ws = useState(false), posts = ws[0], setPosts = ws[1]; // Tulisan of a blog page (contract 0158 §5)
     useEffect(function () {
       var live = true;
       ctx.api.portalOpenLinks(page.name).then(function (r) { if (live) set({ loading: false, links: (r && r.data) || [], error: null }); },
@@ -494,14 +498,18 @@
       h("div", { className: "ap-pub-title" },
         h("h2", null, page.label || page.name), h(R.Lozenge, { tone: "default" }, TYPES[page.type] || page.type),
         page.anchor && !readOnly ? h(R.Button, { size: "sm", icon: "add", onClick: function () { setDialog({ kind: "add" }); } }, T("Tambah alamat")) : null,
-        page.site && page.type === "intake" && p.canPropose && !readOnly ? h(R.Button, { size: "sm", icon: "edit", onClick: p.onEdit }, T("Ubah formulir")) : null),
-      body, dlg);
+        page.site && page.type === "intake" && p.canPropose && !readOnly ? h(R.Button, { size: "sm", icon: "edit", onClick: p.onEdit }, T("Ubah formulir")) : null,
+        page.type === "page" && page.home ? h(R.Lozenge, { tone: "info" }, T("Beranda")) : null,
+        page.type === "page" && page.site && p.canPropose && !readOnly && RA.WebPageBuilder ? h(R.Button, { size: "sm", icon: "edit", onClick: p.onEdit }, T("Ubah halaman")) : null,
+        page.type === "page" && page.blog && !readOnly && RA.WebPostsDrawer ? h(R.Button, { size: "sm", icon: "draft", onClick: function () { setPosts(true); } }, T("Tulisan")) : null),
+      body, dlg, posts ? h(RA.WebPostsDrawer, { ctx: ctx, page: page, onClose: function () { setPosts(false); } }) : null);
   }
 
   RA.PublicPagesPage = function PublicPagesPage() {
     var ctx = useContext(RA.Ctx);
     var st = useState({ loading: true, pages: [], all: [], error: null }), s = st[0], set = st[1];
     var bs = useState(null), builder = bs[0], setBuilder = bs[1]; // {spec?, existing?}
+    var wb = useState(null), webBuilder = wb[0], setWebBuilder = wb[1]; // a web page's editor (contract 0158 §5): {spec?, existing?}
     var ns = useState(0), nonce = ns[0], setNonce = ns[1];
     useEffect(function () {
       var live = true;
@@ -514,15 +522,19 @@
     function edit(page) {
       ctx.api.file("portal/" + page.name + ".rk").then(function (f) {
         if (!f) { ctx.toast("bad", T("Formulir tidak ditemukan")); return; }
+        if (page.type === "page") { setWebBuilder({ spec: RA.webSpecFromFile(page.name, f.parsed), existing: f }); return; }
         setBuilder({ spec: specFromFile(page.name, f.parsed), existing: f });
       }, function (e) { ctx.toast("bad", T("Formulir tidak bisa dibuka"), errText(e)); });
     }
-    function done(applied) {
+    function done(applied, name, kind) {
       setBuilder(null);
+      setWebBuilder(null);
+      var web = kind === "page";
       if (applied) {
-        ctx.toast("ok", T("Formulir disimpan"), T("Nyalakan alamatnya supaya formulir bisa dibuka pengunjung."));
+        if (web) ctx.toast("ok", T("Halaman web disimpan"), T("Nyalakan alamatnya supaya halaman bisa dibuka pengunjung. Halaman yang sudah menyala langsung berubah."));
+        else ctx.toast("ok", T("Formulir disimpan"), T("Nyalakan alamatnya supaya formulir bisa dibuka pengunjung."));
         Promise.resolve(ctx.reloadMeta && ctx.reloadMeta()).then(null, function () {}).then(function () { setNonce(function (x) { return x + 1; }); });
-      } else ctx.toast("ok", T("Formulir menunggu persetujuan"), T("Lihat di Persetujuan › Sistem."));
+      } else ctx.toast("ok", web ? T("Halaman web menunggu persetujuan") : T("Formulir menunggu persetujuan"), T("Lihat di Persetujuan › Sistem."));
     }
 
     if (s.error && s.error.status === 403) return h(React.Fragment, null, h(R.PageHeader, { title: T("Halaman publik") }), h(RA.ForbiddenState || "div", { what: T("Halaman publik") }));
@@ -534,12 +546,15 @@
       : T("Belum ada halaman yang bisa dibuka untuk umum."));
     else body = s.pages.map(function (pg) { return h(PageSection, { key: pg.name, ctx: ctx, page: pg, canPropose: canPropose, onEdit: function () { edit(pg); } }); });
     var newForm = canPropose && formModels(ctx.meta).length ? h(R.Button, { variant: "primary", icon: "add", onClick: function () { setBuilder({}); } }, T("Buat formulir")) : null;
+    var newPage = canPropose && RA.WebPageBuilder ? h(R.Button, { icon: "globe", onClick: function () { setWebBuilder({}); } }, T("Buat halaman web")) : null;
     return h(React.Fragment, null,
-      h(R.PageHeader, { title: T("Halaman publik"), actions: newForm }),
+      h(R.PageHeader, { title: T("Halaman publik"), actions: newPage && newForm ? h(React.Fragment, null, newPage, newForm) : newPage || newForm }),
       h("div", { className: "rk-shell-content" },
         h("p", { className: "ap-muted" }, T("Halaman yang bisa dibuka siapa saja lewat alamat atau QR, tanpa masuk. Matikan alamat kalau tidak dipakai lagi.")),
         body),
       builder ? h(FormBuilder, { ctx: ctx, spec: builder.spec, existing: builder.existing, taken: s.all.map(function (x) { return x.name; }),
-        onClose: function () { setBuilder(null); }, onDone: done }) : null);
+        onClose: function () { setBuilder(null); }, onDone: done }) : null,
+      webBuilder ? h(RA.WebPageBuilder, { ctx: ctx, spec: webBuilder.spec, existing: webBuilder.existing, taken: s.all.map(function (x) { return x.name; }), pages: s.all,
+        onClose: function () { setWebBuilder(null); }, onDone: function (applied, name) { done(applied, name, "page"); } }) : null);
   };
 })(window);

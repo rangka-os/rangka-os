@@ -943,11 +943,28 @@
     api.portalOpen = function (page, body) { return json("POST", "/api/v1/portal/" + enc(page) + "/open", body || {}); };
     /** POST /api/v1/portal/{page}/open/close {id} → {closed: 1}. The row and its slug stay. */
     api.portalClose = function (page, id) { return json("POST", "/api/v1/portal/" + enc(page) + "/open/close", { id: id }); };
+    /* ----- Halaman web (contract 0158 §4) */
+    /** GET /api/v1/web/posts?page= → {data: [post], total}; POST creates, PATCH /{id} changes, DELETE /{id} removes. */
+    api.webPosts = function (page) { return json("GET", "/api/v1/web/posts?page=" + enc(page)); };
+    api.webPostCreate = function (body) { return json("POST", "/api/v1/web/posts", body); };
+    api.webPostUpdate = function (id, body) { return json("PATCH", "/api/v1/web/posts/" + enc(id), body); };
+    api.webPostDelete = function (id) { return json("DELETE", "/api/v1/web/posts/" + enc(id)); };
+    /** GET /api/v1/web/media → {data: [{id, url, width, height, …}]}; POST (multipart file) uploads one picture. */
+    api.webMedia = function () { return json("GET", "/api/v1/web/media"); };
+    api.webMediaUpload = function (blob, name) { var fd = new FormData(); fd.append("file", blob, name || "gambar.jpg"); return json("POST", "/api/v1/web/media", fd); };
+    /** POST /api/v1/web/preview {name, page?, post?} → the HTML the kernel would serve, for a sandboxed frame. */
+    api.webPreview = function (body) {
+      return raw("POST", "/api/v1/web/preview", body).then(function (res) {
+        if (res.status < 200 || res.status >= 300) return failure(res).then(function (e) { throw e; });
+        return res.text();
+      });
+    };
     /* ----- preview mode: reads go to /preview/{id}, every write is refused */
     api.setPreview = function (id) { previewing = id || null; };
     api.previewId = function () { return previewing; };
     [ "create", "update", "remove", "submit", "submitMany", "transition", "cancel", "amend", "action", "upload", "removeAttachment", "importUpload",
       "importCommit", "approve", "reject", "propose", "csVerb", "teamInvite", "teamUpdate", "teamRemove", "portalOpen", "portalClose", "bulkEdit",
+      "webPostCreate", "webPostUpdate", "webPostDelete", "webMediaUpload",
       "bulkEditCancel", "reportRun", "pivotRun" ].forEach(function (name) {
       var inner = api[name];
       api[name] = function () {

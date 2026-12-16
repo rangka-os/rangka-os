@@ -611,3 +611,17 @@ func (s *Server) webPreview(w http.ResponseWriter, r *http.Request, c *caller) {
 	w.WriteHeader(http.StatusOK)
 	w.Write(b)
 }
+
+// webListItem adds what Halaman publik shows of a web page to its GET /api/v1/portal item: home, and a blog's
+// categories ({value, label}) or null.
+func webListItem(p *meta.Portal, item map[string]any) {
+	item["home"] = p.Web.Home
+	item["blog"] = nil
+	if p.Web.Blog {
+		cats := []any{}
+		for _, c := range p.Web.Categories {
+			cats = append(cats, map[string]any{"value": c.Value, "label": c.Label.Text()})
+		}
+		item["blog"] = map[string]any{"categories": cats, "per_page": p.Web.PerPage}
+	}
+}

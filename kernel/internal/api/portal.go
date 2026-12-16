@@ -100,6 +100,9 @@ func (s *Server) listPortalPages(w http.ResponseWriter, r *http.Request, c *call
 			if p.Anchored() {
 				item["anchor"] = map[string]any{"model": p.AnchorModel, "title": p.AnchorTitle}
 			}
+			if p.Type == "page" { // contract 0158 §5: the home mark and a blog's categories for Halaman publik
+				webListItem(p, item)
+			}
 			out = append(out, item)
 		}
 	}

@@ -2784,6 +2784,86 @@ def test_public_form(page, ctx):
     assert st == 200 and any(n.get("kind") == "kernel.portal.submitted" and lead["name"] in (n.get("text") or "") for n in ns.get("data", [])), f"notices: {ns}"
 
 
+def test_web_page_builder(page, ctx):
+    """Contract 0158 §5: the owner builds a web page in Halaman publik (blocks, a picture shrunk and uploaded, a blog
+    with a category, Pratinjau from the kernel), saves it as one low-risk change set, switches it on, edits it again and
+    publishes a post; a visitor at phone width opens /p/<org>, the post and sees the picture."""
+    open_route(page, ctx, "#/pengaturan/publik")
+    main = main_area(page)
+    main.get_by_role("button", name="Buat halaman web").click()
+    dw = page.get_by_role("dialog", name="Buat halaman web")
+    dw.wait_for(timeout=10000)
+    dw.get_by_label("Nama halaman").fill("Beranda toko")
+    dw.get_by_role("checkbox", name=re.compile("^Jadikan beranda")).check()
+    hero = dw.locator("li.ap-web-block").nth(0)
+    hero.get_by_label(re.compile(r"^Judul\*?$")).fill("Toko Kopi Senja")
+    hero.get_by_label("Tulisan tombol (boleh kosong)").fill("Chat WhatsApp")
+    hero.get_by_label("Alamat tujuan").fill("https://wa.me/6281234567890")
+    hero.get_by_role("button", name="Pilih gambar").click()
+    pick = page.get_by_role("dialog", name="Pilih gambar")
+    pick.wait_for(timeout=10000)
+    pick.locator("input[type=file]").set_input_files(files=[{"name": "toko.png", "mimeType": "image/png", "buffer": make_png(320, 180)}])
+    pick.wait_for(state="detached", timeout=15000)
+    hero.get_by_role("button", name="Ganti gambar").wait_for(timeout=5000)
+    dw.get_by_label("Jenis blok").select_option(label="Kontak")
+    dw.get_by_role("button", name="Tambah blok").click()
+    contact = dw.locator("li.ap-web-block").nth(1)
+    contact.get_by_label("Nomor WhatsApp").fill("0812 3456 7890")
+    contact.get_by_label("Senin").fill("07:00-21:00")
+    contact.get_by_label("Senin").press("Tab")
+    dw.get_by_role("checkbox", name=re.compile("^Halaman ini juga menampilkan tulisan")).check()
+    dw.get_by_role("button", name="Tambah kategori").click()
+    dw.get_by_label("Kategori 1").fill("Promo")
+    dw.get_by_role("button", name="Pratinjau", exact=True).click()
+    frame = dw.frame_locator("iframe[title='Pratinjau halaman']")
+    frame.get_by_role("heading", name="Toko Kopi Senja").wait_for(timeout=15000)
+    assert "07.00–21.00" in frame.locator("table.hours").inner_text(), "the preview is the kernel's rendering"
+    dw.get_by_role("button", name="Simpan", exact=True).click()
+    page.get_by_text("Halaman web disimpan").wait_for(timeout=20000)
+    sec = main.locator("section.ap-pub-page[data-page='beranda_toko']")
+    sec.wait_for(timeout=10000)
+    assert sec.get_by_text("Beranda", exact=True).count() >= 1, "the home page is marked"
+    sec.get_by_role("switch", name="Nyalakan alamat Beranda toko").click()
+    sec.locator("input.ap-pub-url").wait_for(timeout=10000)
+
+    # an edit in place: one more low-risk change set, live at once
+    sec.get_by_role("button", name="Ubah halaman").click()
+    ed = page.get_by_role("dialog", name="Ubah halaman web")
+    ed.wait_for(timeout=10000)
+    ed.locator("li.ap-web-block").nth(0).get_by_label(re.compile(r"^Judul\*?$")).fill("Kopi Senja Bandung")
+    ed.get_by_role("button", name="Simpan", exact=True).click()
+    page.get_by_text("Halaman web disimpan").first.wait_for(timeout=20000)
+
+    # a post
+    sec.get_by_role("button", name="Tulisan").click()
+    posts = page.get_by_role("dialog", name="Tulisan")
+    posts.get_by_role("button", name="Tulis").click()
+    pe = page.get_by_role("dialog", name="Tulis")
+    pe.wait_for(timeout=10000)
+    pe.get_by_label(re.compile(r"^Judul\*?$")).fill("Promo akhir tahun")
+    pe.get_by_label("Kategori").select_option(label="Promo")
+    pe.get_by_label("Isi").fill("Diskon **10%** untuk semua kopi.")
+    pe.get_by_role("button", name="Terbitkan").click()
+    page.get_by_text("Tulisan terbit").wait_for(timeout=15000)
+
+    vctx = page.context.browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, locale="id-ID")
+    try:
+        v = vctx.new_page()
+        errors = []
+        v.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+        v.goto(ctx.base + "/p/kopi-senja")
+        v.get_by_role("heading", name="Kopi Senja Bandung", level=1).wait_for(timeout=15000)
+        assert v.evaluate("() => { const i = document.querySelector('.hero img'); return !!i && i.complete && i.naturalWidth > 0; }"), "the hero picture loads"
+        assert v.get_by_role("link", name="Chat WhatsApp").first.get_attribute("href") == "https://wa.me/6281234567890"
+        v.get_by_role("link", name=re.compile("Promo akhir tahun")).click()
+        v.get_by_role("heading", name="Promo akhir tahun", level=1).wait_for(timeout=10000)
+        assert v.locator("article strong").inner_text() == "10%"
+        assert v.evaluate("document.scrollingElement.scrollWidth <= window.innerWidth"), "no horizontal scroll at 390 px"
+        assert not errors, f"console errors on the web page: {errors}"
+    finally:
+        vctx.close()
+
+
 def test_server_errors_win(page, ctx):
     ctx.allow_http(422, r"/api/v1/r/sales_invoice$")
     posts = []

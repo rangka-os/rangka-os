@@ -1719,3 +1719,37 @@ create policy rk_org on rk_support_grants using (rk_org_ok(org_id)) with check (
 alter table rk_sessions add column if not exists impersonation_id text not null default '';
 -- who was behind a version written while impersonating (contract 0152 §5): '' otherwise
 alter table rk_record_versions add column if not exists impersonator text not null default '';
+-- background report runs (contract 0154): one report or pivot computed by a report_run job as the person who started
+-- it, kept 24 hours. result is gzip (a query report's rows as JSON lines, a pivot's answer as JSON). Only created_by
+-- reads it, and only while their scope fingerprint is still scope. RLS like the model tables; in no backup; the hourly
+-- report_run_purge deletes rows past expires_at.
+create table if not exists rk_report_runs (
+  id          text primary key,                -- rrn_<random>
+  org_id      text not null,
+  source      text not null,                   -- report | pivot
+  name        text not null,                   -- the report, or the pivot's model
+  input       jsonb not null default '{}',
+  cache_key   text not null,
+  scope       text not null,
+  state       text not null default 'queued',  -- queued | running | ready | failed
+  error       jsonb,
+  meta        jsonb not null default '{}',
+  row_count   bigint not null default 0,
+  truncated   boolean not null default false,
+  result      bytea,
+  size        bigint not null default 0,
+  created_by  text not null,
+  job_id      bigint,
+  created_at  timestamptz not null default now(),
+  started_at  timestamptz,
+  finished_at timestamptz,
+  expires_at  timestamptz not null
+);
+create index if not exists rk_report_runs_mine_idx on rk_report_runs (org_id, created_by, created_at desc);
+create index if not exists rk_report_runs_key_idx on rk_report_runs (org_id, created_by, cache_key, created_at desc) where state <> 'failed';
+create index if not exists rk_report_runs_open_idx on rk_report_runs (org_id, created_by) where state in ('queued', 'running');
+create index if not exists rk_report_runs_expires_idx on rk_report_runs (expires_at);
+alter table rk_report_runs enable row level security;
+alter table rk_report_runs force row level security;
+drop policy if exists rk_org on rk_report_runs;
+create policy rk_org on rk_report_runs using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));

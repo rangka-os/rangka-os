@@ -51,6 +51,9 @@ type Scheduler struct {
 	// slot enqueued. false = never (tests, tools).
 	AuditPurge     bool
 	auditPurgeLast time.Time
+	// ReportRunPurge enqueues the hourly purge of expired background report runs (reportrunpurge.go, contract 0154 §6).
+	ReportRunPurge     bool
+	reportRunPurgeLast time.Time
 	// Orgs lists the organisations scheduled flows run for (the businesses in rk_orgs, not sandboxes). The default
 	// org is always added. nil = only the org SetFlows names (tests, single-org tools).
 	Orgs func(ctx context.Context) ([]string, error)
@@ -366,6 +369,7 @@ func (s *Scheduler) Tick(ctx context.Context) {
 	s.repeatTick(ctx, now, pause)
 	s.reminderTick(ctx, now, pause)
 	s.auditPurgeTick(ctx, now, pause)
+	s.reportRunPurgeTick(ctx, now, pause)
 	s.mu.Lock()
 	items := append([]*Schedule{}, s.items...)
 	orgs := len(s.orgList())

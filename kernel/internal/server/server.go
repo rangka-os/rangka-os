@@ -391,6 +391,9 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.Queue.Handlers["action"] = s.runActionJob
 	s.Queue.Handlers["flow"] = s.runFlowJob
 	s.Queue.Handlers[engine.BulkEditJob] = s.runBulkEditJob // contract 0119 §3
+	// background report runs and their hourly purge (contract 0154 §6)
+	s.Queue.Handlers[engine.ReportRunJob] = s.runReportRunJob
+	s.Queue.Handlers[jobs.ReportRunPurgeKind] = s.runReportRunPurgeJob
 	loc := time.UTC
 	if l, err := time.LoadLocation(strCfg(reg, "scheduler.timezone", "UTC")); err == nil {
 		loc = l
@@ -411,6 +414,8 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.Sched.Reminders = true  // contract 0145 §5
 	e.NextRun = jobs.NextRun(loc)
 	s.Sched.AuditPurge = true // rangka-os#418
+	// expired background report runs (contract 0154 §6)
+	s.Sched.ReportRunPurge = true
 	s.Sched.Stagger = time.Duration(intCfg(reg, "scheduler.stagger_s", 300)) * time.Second
 	s.Sched.SetFlows(reg, cfg.Org)
 	s.Hub = realtime.NewHub()

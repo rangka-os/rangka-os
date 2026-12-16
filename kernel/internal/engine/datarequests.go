@@ -1262,6 +1262,10 @@ func (o *op) erase(d *store.DataRequest) (map[string]any, []store.Attachment, er
 	}
 	// 5. what else the kernel keeps: by value, bounded
 	values := er.list
+	// background report results (contract 0154 §4) may hold the person's data: every run of the organisation goes
+	if err := store.DropReportRuns(o.ctx, o.tx, org); err != nil {
+		return nil, nil, err
+	}
 	delete(byModel, r.subject.Name) // the subject's comments are gone already
 	if len(values) > 0 {
 		n, err := store.ScrubComments(o.ctx, o.tx, org, byModel, values, DataRequestScrub)

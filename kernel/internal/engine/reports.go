@@ -24,11 +24,14 @@ import (
 // Limits of contract 0120 §3.
 const (
 	ReportMaxRows       = 10000
-	ReportTimeout       = 10 * time.Second
 	reportLockTimeout   = "1s"
 	reportMaxParamText  = 1000 // characters of one text parameter
 	reportMaxLinkTitles = 2000 // distinct values of one link column whose titles are looked up
 )
+
+// ReportTimeout is how long a query report's statement may run in a request (contract 0120 §3). A background run has
+// its own (ReportRunTimeout, contract 0154 §1). A variable so a test can show a statement past it.
+var ReportTimeout = 10 * time.Second
 
 // ReportInfo is a report as GET /reports lists it.
 type ReportInfo struct {
@@ -368,6 +371,24 @@ func (e *Engine) RunQueryReport(ctx context.Context, a Actor, r *meta.ReportDef,
 // to show what the transaction and the view layer refuse on their own).
 func (e *Engine) runQuery(ctx context.Context, a Actor, r *meta.ReportDef, in map[string]string,
 	check func(string, map[string]bool) (*sqlcheck.Statement, error)) (*QueryResult, error) {
+	var out *pg.Result
+	shown, err := e.execQuery(ctx, a, r, in, check, ReportMaxRows, ReportTimeout, func(tx *pg.Tx, sql string, args []any) error {
+		var err error
+		out, err = tx.Query(ctx, sql, args...)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return e.queryResult(ctx, a, r, shown, out)
+}
+
+// execQuery checks a query report for a, opens its read-only transaction with the view layer (§3) and hands the
+// statement, limited to maxRows+1 rows and timeout, to run, which reads it in the transaction (buffered in a request,
+// streamed by a background run, contract 0154 §1). It answers the parameter values as shown.
+func (e *Engine) execQuery(ctx context.Context, a Actor, r *meta.ReportDef, in map[string]string,
+	check func(string, map[string]bool) (*sqlcheck.Statement, error), maxRows int, timeout time.Duration,
+	run func(tx *pg.Tx, sql string, args []any) error) (map[string]any, error) {
 	if r.Type != "query" {
 		return nil, badRequest(r.Name + " is not a query report")
 	}
@@ -412,7 +433,7 @@ func (e *Engine) runQuery(ctx context.Context, a Actor, r *meta.ReportDef, in ma
 	}
 	if _, err := tx.Exec(ctx, `select set_config('rangka.org', $1, true), set_config('search_path', 'pg_catalog', true),
 		set_config('statement_timeout', $2, true), set_config('lock_timeout', $3, true)`,
-		a.Org, strconv.FormatInt(ReportTimeout.Milliseconds(), 10), reportLockTimeout); err != nil {
+		a.Org, strconv.FormatInt(timeout.Milliseconds(), 10), reportLockTimeout); err != nil {
 		return nil, err
 	}
 	args := &argList{}
@@ -444,12 +465,12 @@ func (e *Engine) runQuery(ctx context.Context, a Actor, r *meta.ReportDef, in ma
 		last = p.End
 	}
 	body.WriteString(st.Text[last:])
-	sql := "with " + strings.Join(views, ",\n") + "\nselect * from (\n" + body.String() + "\n) as rk_q limit " + strconv.Itoa(ReportMaxRows+1)
-	out, err := tx.Query(ctx, sql, args.args...)
+	sql := "with " + strings.Join(views, ",\n") + "\nselect * from (\n" + body.String() + "\n) as rk_q limit " + strconv.Itoa(maxRows+1)
+	err = run(tx, sql, args.args)
 	tx.Rollback(context.WithoutCancel(ctx)) // free the connection before link titles are looked up on the pool
 	if err != nil {
 		if pg.IsCode(err, "57014") {
-			return nil, &StatusError{Status: 422, Code: "report_timeout", Msg: fmt.Sprintf("Laporan ini terlalu lama (lebih dari %d detik). Persempit parameternya lalu coba lagi.", int(ReportTimeout.Seconds()))}
+			return nil, &StatusError{Status: 422, Code: "report_timeout", Msg: fmt.Sprintf("Laporan ini terlalu lama (lebih dari %s). Persempit parameternya lalu coba lagi.", reportDuration(timeout))}
 		}
 		if ctx.Err() != nil {
 			return nil, requestCancelled()
@@ -460,7 +481,18 @@ func (e *Engine) runQuery(ctx context.Context, a Actor, r *meta.ReportDef, in ma
 		}
 		return nil, err
 	}
-	return e.queryResult(ctx, a, r, shown, out)
+	return shown, nil
+}
+
+// reportDuration writes a statement's time limit in words: "10 detik", "10 menit".
+func reportDuration(d time.Duration) string {
+	if d >= time.Minute && d%time.Minute == 0 {
+		return fmt.Sprintf("%d menit", int(d.Minutes()))
+	}
+	if d < time.Second {
+		return fmt.Sprintf("%d milidetik", d.Milliseconds())
+	}
+	return fmt.Sprintf("%d detik", int(d.Seconds()))
 }
 
 // queryResult turns the statement's rows into the answer: the declared columns in order, totals and link titles.
@@ -487,13 +519,7 @@ func (e *Engine) queryResult(ctx context.Context, a Actor, r *meta.ReportDef, sh
 	for _, row := range rows {
 		line := make([]any, len(cols))
 		for j, c := range cols {
-			v := row[idx[c.Name]]
-			switch x := v.(type) {
-			case time.Time:
-				v = x.UTC().Format(time.RFC3339)
-			case []byte:
-				v = string(x)
-			}
+			v := reportValue(row[idx[c.Name]])
 			line[j] = v
 			if c.Total {
 				sums[j] += num(v)
@@ -531,4 +557,15 @@ func (e *Engine) queryResult(ctx context.Context, a Actor, r *meta.ReportDef, sh
 		res.Labels[strconv.Itoa(j)] = got
 	}
 	return res, nil
+}
+
+// reportValue is a statement's value as a report answers it: times as RFC 3339 in UTC, bytes as text.
+func reportValue(v any) any {
+	switch x := v.(type) {
+	case time.Time:
+		return x.UTC().Format(time.RFC3339)
+	case []byte:
+		return string(x)
+	}
+	return v
 }

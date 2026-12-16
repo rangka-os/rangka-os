@@ -154,4 +154,9 @@ var english = map[string]string{
 	"Kamu minta diingatkan tentang {record}.":     "You asked to be reminded about {record}.",
 	"Pengingat Rangka: {record}\n{link}":          "Rangka reminder: {record}\n{link}",
 	"Pengingat Rangka: {record} — {note}\n{link}": "Rangka reminder: {record} — {note}\n{link}",
+
+	// background report runs (contract 0154 §6)
+	"Laporan {report} siap":                  "Report {report} is ready",
+	"Laporan {report} gagal disiapkan":       "Report {report} could not be prepared",
+	"{rows} baris. Tersimpan sampai {time}.": "{rows} rows. Kept until {time}.",
 }

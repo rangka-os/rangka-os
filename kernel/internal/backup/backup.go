@@ -205,8 +205,10 @@ var installTables = map[string]bool{"rk_meta_files": true, "rk_migrations": true
 // from the menu; an older archive that holds them is restored without them.
 // rk_passkey_challenges are passkey ceremonies in flight (contract 0127 §2): five minutes, used once.
 // rk_portal_uploads are a visitor's files not yet sent with a form (contract 0129 §2): they expire within the hour.
+// rk_report_runs are background report results (contract 0154 §4): a cache kept 24 hours that an erasure empties; a
+// restore that brought one back would bring back what was erased.
 var neverTables = map[string]bool{"rk_auth_throttle": true, "rk_oauth_states": true, "rk_passkey_challenges": true, "rk_portal_uploads": true,
-	"rk_push_subscriptions": true}
+	"rk_push_subscriptions": true, "rk_report_runs": true}
 
 // localTables are in no archive, not even a whole-database one: they say which database this is, and a restored
 // copy is another database. rk_installation's id names the owner of the S3 attachments prefix (contract 0097 §6), so

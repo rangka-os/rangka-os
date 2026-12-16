@@ -70,7 +70,7 @@ blocks:                                   # 1 to 30, shown in this order
   - type: posts
     blog: kabar                           # a page with a `blog` slot
     category: promo                       # optional: one of its categories
-    limit: 3                              # 1 to 12, default 3
+    limit: 3                              # default 3; shows at most 12
 blog:                                     # optional: this page lists posts, newest first
   categories: [{value: promo, label: {id: Promo}}, {value: kabar, label: {id: Kabar}}]   # 0 to 30
   per_page: 10                            # 1 to 50, default 10
@@ -121,7 +121,7 @@ before. All addresses are on the business host, under `/p/` like every portal pa
   are written when the kernel has a configured public address (`auth.issuer`), never from the request's `Host` (a
   cached page must not carry a forged host). `X-Robots-Tag: index, follow`: a web page is made to be found.
 - **Caching.** `Cache-Control: public, max-age=60, stale-while-revalidate=600` and an `ETag` (a `304` on a match):
-  nothing in the page depends on who asks. A picture is `public, max-age=31536000, immutable` (its id names its
+  nothing in the page depends on who asks. Gzip when the browser asks for it (`Vary: Accept-Encoding`, its own ETag). A picture is `public, max-age=31536000, immutable` (its id names its
   bytes). Without a configured public address the sitemap and robots answer `no-cache`, since they then carry the
   request's host.
 - **Closed and unknown.** A page switched off answers `410` with a small HTML page naming the business (0109 §1); an
@@ -153,7 +153,8 @@ before. All addresses are on the business host, under `/p/` like every portal pa
   The form posts to the intake page's own `POST /p/<org>/<form>/submit` (0109 §4): its form token (fetched from the
   intake's `…/data` when the visitor first touches the form, so the cached page holds none), honeypot, `Idempotency-Key`,
   the per-address bucket, the daily cap, consent and notices all apply unchanged. The form is shown only while the
-  intake page's address is switched on, and not when it requires attachments (the block then links to the form).
+  intake page's address is switched on, not for an anchored form (it has one address per record), and not when it
+  requires attachments (the block then links to the form).
 - **posts**: the newest published posts of the blog (title, date, summary, cover), each linking to its address.
 
 ### 4. Posts and pictures
@@ -267,6 +268,35 @@ Made while writing and building this contract, with the option most consistent w
     and shows only blocks the validators checked, so the owner edits text and pictures in Ubah and sees them at once.
     Other `share` roles still make it medium, since they could publish.
 
+## As built (16 Dec 2026)
+
+- `meta/portal_web.go` parses the page slots, `meta/validate_portal_web.go` and `check_web_page` in
+  `tools/rangka_validate.py` validate them (output byte-identical, both fixtures in `make compare-python`);
+  `api/web_render.go` is the document and its CSS, `api/web_blocks.go` the blocks, `api/web_pages.go` the public routes,
+  `api/web_posts.go` the member routes; `store/web.go` and the two tables in `system.sql`; `web/portal/web.js` the
+  contact form and the map; `web/app/webpages.js` the editor and Tulisan.
+- `portalShell` hands `GET /p/{org}/{page}[/{token}]` to the web renderer when `{page}` is a web page or `-` (a
+  picture); every other page keeps its shell. `/p/{org}/{page}/data` of a web page is a plain 404.
+- The menu block reads the catalogue through `portalMenu`, the same code the catalogue's own `/data` uses, as the
+  catalogue's open-link actor; the contact form's fields are the intake page's `portalIntakeShown` set, so a field an
+  overlay made read-only leaves the web page's form too.
+- The app's preview fetches the HTML and shows it in an `<iframe sandbox srcdoc>`: no script runs and the app's own
+  CSP (images from the kernel and the map tiles) applies, so an `https` picture of another host shows in the public page
+  but not in the preview.
+- `GET /api/v1/portal` items of a web page carry `home` and `blog` (`{categories, per_page}` or null) for Halaman publik.
+- **Performance (acceptance).** `web/portal/perf_web.py` (Lighthouse 13.6.0, default mobile preset: simulated slow 4G,
+  4x CPU, Moto G Power viewport) on the demo home page of `testdata/web-pages` with a 1280 × 720 JPEG hero, twelve menu
+  rows, a map, the contact form and three posts: **performance 90 to 92** as the median of three to five runs (74 KB
+  transferred, FCP 0.8 to 1.0 s, LCP 1.3 to 1.6 s, TBT under 150 ms, CLS 0). Measured on a 4-core host shared with
+  other test runs at a load average of 18 to 32: the first run of each batch scored 47 to 57 (CPU-starved: TBT over
+  1.4 s on a page that runs no script at load), and Speed Index, which Lighthouse takes from the observed filmstrip,
+  came out at 7 to 17 s for the same reason (the observed first paint of a 20 KB page from localhost was 4 to 12 s),
+  costing the score its 10 % Speed Index share. The same page under Playwright/CDP with the same throttling (412 × 823,
+  150 ms RTT, 1.6 Mbps, CPU 4x): FCP 0.22 s, LCP 0.65 s, TBT 0, CLS 0, 74 KB in 4 requests. On an idle machine the score
+  is bounded by Speed Index alone; the page has no render-blocking request and no script on load.
+- The e2e scenario `web_page` (`web/portal/test_portal.py`) and `test_web_page_builder` (`web/app/test_app.py`, 400
+  and 1280 px) pass; so do the node tests (`web/portal/test/web.test.js`, `web/app/test/webpages.test.js`).
+
 ## Limits
 
 30 blocks a page, 24 pictures a gallery, 200 menu rows, 12 posts in a `posts` block, 20,000 characters of Markdown in a
@@ -296,5 +326,5 @@ pictures 1 MB, 4000 px, 500 per org; sitemap 5000 posts.
 - **Web:** node tests of `web.js` (the form body, the hours) and of the app's page editor helpers (`webpages.test.js`);
   Playwright at phone width: the owner builds a page in Halaman publik, switches it on, writes and publishes a post, and
   a visitor opens the page, the post and sends the contact form.
-- **Performance:** `web/portal/perf_web.py` serves the demo page of `testdata/web-pages` and measures it in Chromium with
-  Lighthouse's mobile throttling (§As built records the score).
+- **Performance:** `web/portal/perf_web.py` serves the demo page of `testdata/web-pages` and measures it with Lighthouse's
+  mobile preset, or Playwright/CDP under the same throttling when no Lighthouse is found (As built records the numbers).

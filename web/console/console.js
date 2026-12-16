@@ -221,6 +221,7 @@
     { id: "system", label: "Kapabilitas sistem", icon: "settings", group: "Lapis 0–2 · Kernel dan sistem" },
     { id: "jobs", label: "Monitor job", icon: "time", group: "Lapis 0–2 · Kernel dan sistem" },
     { id: "errors", label: "Log galat", icon: "warning", group: "Lapis 0–2 · Kernel dan sistem" },
+    { id: "profiler", label: "Profil permintaan", icon: "time", group: "Lapis 0–2 · Kernel dan sistem" },
     { id: "connectors", label: "Konektor", icon: "plug", group: "Lapis 3 · Integrasi" },
     { id: "webhooks", label: "Webhook keluar", icon: "send", group: "Lapis 3 · Integrasi" },
     { id: "orgs", label: "Organisasi & member", icon: "building", group: "Lapis 4 · Organisasi" },
@@ -2332,6 +2333,10 @@
       headerActions: d ? errStateLoz(d.state) : null }, content);
   }
 
+  /* ================================================================ Profil permintaan (contract 0155, profiler.js) */
+  var ProfilerScreen = window.RangkaConsoleProfiler ? window.RangkaConsoleProfiler.screen({ h: h, R: R, useState: useState, useEffect: useEffect, useLoad: useLoad, api: api,
+    num: num, dt: dt, rel: rel, mono: mono, cx: cx, ErrorBox: ErrorBox, Loading: Loading }) : null;
+
   /* ================================================================ Skrip (contract 0108) */
   var SCRIPT_ON = { before_save: "Sebelum simpan", validate: "Validasi", after_save: "Sesudah simpan", after_submit: "Sesudah diajukan", after_cancel: "Sesudah dibatalkan", api: "Endpoint API", schedule: "Terjadwal",
     form_load: "Formulir dibuka", form_change: "Isian diubah", form_button: "Tombol formulir" }; // form events: the web app's form only (#365)
@@ -2643,6 +2648,7 @@
     else if (screen === "audit") body = h(AuditScreen, ctx);
     else if (screen === "jobs") body = h(JobsScreen, ctx);
     else if (screen === "errors") body = h(ErrorsScreen, ctx);
+    else if (screen === "profiler" && ProfilerScreen) body = h(ProfilerScreen, ctx);
     else if (screen === "sampah") body = h(TrashScreen, ctx);
     else body = h(Overview, ctx);
 

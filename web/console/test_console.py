@@ -42,7 +42,7 @@ REACT = {"react.production.min.js": os.path.join(args.react_dir, "react.producti
 ROUTES = ["ringkasan", "system", "system/source", "connectors", "webhooks", "webhooks/wh_3b1f0a9c2d4e", "webhooks/site.data_harian", "webhooks/site.laporan_harian", "mappings", "mappings/hubspot_deal", "orgs", "orgs/cv-maju-jaya", "sso", "apps", "apps/model/deal", "apps/model/deal/views",
           "apps/model/deal/rules", "apps/model/lead/caps", "apps/model/sales_invoice/source", "apps/model/customer", "apps/model/customer/views", "apps/model/customer/source", "apps/dashboard/crm_overview", "apps/flow/whatsapp_to_lead",
           "apps/app/crm", "processes", "catalogue", "packages", "processes/lead_to_cash", "processes/quote_to_cash", "appearance", "changesets", "changesets/cs_ai7k2p9q", "changesets/cs_sy9q4w2e", "changesets/cs_tm3x8a1b", "changesets/cs_ai2r7d4n", "changesets/cs_ai5ig3wq", "audit", "sampah",
-          "jobs", "jobs/1284", "errors", "errors/1", "scripts", "scripts/cek_tanggal_kirim", "scripts/pengingat_tempo"]
+          "jobs", "jobs/1284", "errors", "errors/1", "profiler", "profiler/1", "profiler/1/1", "scripts", "scripts/cek_tanggal_kirim", "scripts/pengingat_tempo"]
 failures, notes = [], []
 
 
@@ -614,6 +614,79 @@ with sync_playwright() as pw:
     page.wait_for_selector(".rk-alert:has-text('Hanya pemilik usaha')", timeout=5000)
     if errs:
         fail(f"errors non-owner: console errors {errs[:3]}")
+    ctx.close()
+
+    # 1e2. Profil permintaan (contract 0155): the start card and the past recording; a recording's routes, heaviest
+    #      statements and requests; a request's drawer groups its repeated statements (the N+1 sign); start and stop
+    #      a recording; a non-owner gets the owner-only notice; at both widths
+    for width in (1440, 390):
+        ctx, page, errs = new_page(browser, width, "light")
+        page.goto(BASE + "?demo=1#/profiler")
+        page.wait_for_selector(".cn-main .rk-table tbody tr", timeout=15000)
+        txt = page.locator(".cn-main").inner_text()
+        for want in ("Rekam permintaan", "Nilai data tidak pernah dicatat", "Dihentikan", "ceo@saga.co.id"):
+            if want not in txt:
+                fail(f"{width} profiler: list lacks {want!r}: {txt[:300]!r}")
+        page.locator(".cn-main .rk-table tbody tr").first.click()
+        page.wait_for_function("location.hash === '#/profiler/1' && document.querySelector('.cn-main').innerText.includes('Pernyataan SQL terberat')", timeout=5000)
+        txt = page.locator(".cn-main").inner_text()
+        for want in ("GET /api/v1/reports/{name}", "from m_customer where org_id = $1", "Paling lambat"):
+            if want not in txt:
+                fail(f"{width} profiler: recording lacks {want!r}")
+        ov = page.evaluate(OVERFLOW_JS)
+        if ov["doc"] > ov["W"] + 1 or ov["out"]:
+            fail(f"{width} profiler recording: overflow {ov}")
+        # the list request with one customer and one item lookup per row
+        page.locator(".rk-card:has(.cn-prof-filters) .rk-table tbody tr", has_text="GET /api/v1/r/{model}").first.click()
+        page.wait_for_selector(".rk-drawer:has-text('Pernyataan berulang')", timeout=5000)
+        dtxt = page.locator(".rk-drawer").inner_text()
+        if "dipanggil 24×" not in dtxt or "Semua pernyataan (51)" not in dtxt or "terlama" not in dtxt:
+            fail(f"{width} profiler: drawer {dtxt[:400]!r}")
+        ov = page.evaluate(OVERFLOW_JS)
+        if ov["doc"] > ov["W"] + 1 or ov["out"]:
+            fail(f"{width} profiler drawer: overflow {ov}")
+        if args.shots:
+            page.screenshot(path=os.path.join(args.shots, f"profiler-request-{width}.png"))
+        page.get_by_role("button", name="Tutup").first.click()
+        page.wait_for_function("location.hash === '#/profiler/1'", timeout=5000)
+        page.wait_for_selector(".rk-drawer", state="detached", timeout=5000)
+        page.wait_for_timeout(300)
+        # filter by route
+        page.locator(".cn-prof-filters select").select_option("GET /api/v1/meta")
+        try:
+            page.wait_for_function("(() => { const rows = [...document.querySelectorAll('.rk-card:has(.cn-prof-filters) .rk-table tbody tr')]; return rows.length === 5 && rows.every(r => r.innerText.includes('/api/v1/meta')); })()", timeout=5000)
+        except Exception:
+            fail(f"{width} profiler: route filter {page.locator('.rk-card:has(.cn-prof-filters)').inner_text()[:400]!r}")
+        # start a recording, then stop it
+        page.goto(BASE + "?demo=1#/profiler")
+        page.wait_for_selector(".cn-prof-start", timeout=15000)
+        page.get_by_label("Lama merekam").select_option("15")
+        page.get_by_role("button", name="Mulai merekam").click()
+        page.wait_for_function("location.hash === '#/profiler/2' && document.querySelector('.cn-main').innerText.includes('Sedang merekam')", timeout=5000)
+        if "15 menit lagi" not in page.locator(".cn-main").inner_text() and "14 menit lagi" not in page.locator(".cn-main").inner_text():
+            fail(f"{width} profiler: running card {page.locator('.cn-main').inner_text()[:300]!r}")
+        if args.shots:
+            page.screenshot(path=os.path.join(args.shots, f"profiler-running-{width}.png"))
+        page.get_by_role("button", name="Hentikan").click()
+        page.wait_for_function("!document.querySelector('.cn-main').innerText.includes('Sedang merekam') && !!document.querySelector('.cn-main button:not([disabled])')", timeout=5000)
+        r = page.evaluate("RangkaConsole.api.profiles().then(r => r.data[0].state + ' ' + r.data[0].stop_reason + ' ' + (r.running === null))")
+        if r != "ended stopped true":
+            fail(f"{width} profiler: after stop {r}")
+        # delete the stopped one
+        page.get_by_role("button", name="Hapus").click()
+        page.get_by_role("alertdialog").get_by_role("button", name="Hapus").click()
+        page.wait_for_function("location.hash === '#/profiler'", timeout=5000)
+        if errs:
+            fail(f"{width} profiler: console errors {errs[:3]}")
+        ctx.close()
+    ctx, page, errs = new_page(browser, 1440, "light")  # the profiler is the owner's
+    page.goto(BASE + "?demo=1#/profiler")
+    page.wait_for_selector(".cn-prof-start", timeout=15000)
+    page.locator(".cn-demo-note .rk-seg button", has_text="Manajer sales").click()
+    page.locator(".cn-main").get_by_role("button", name="Muat ulang").click()
+    page.wait_for_selector(".rk-alert:has-text('Hanya pemilik usaha')", timeout=5000)
+    if errs:
+        fail(f"profiler non-owner: console errors {errs[:3]}")
     ctx.close()
 
     # 1f. Skrip (contract 0108): the list with each script's state and last run; a script's drawer has its code and run

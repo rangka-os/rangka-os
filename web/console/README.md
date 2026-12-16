@@ -8,9 +8,10 @@ Plain JS on React 18 UMD and the Rangka design system (`../design-system/bundle.
 
 | File | What it is |
 | --- | --- |
-| `index.html` | Loads React (cdnjs), the DS bundle, `tokens.css`, the canvas (`../canvas/canvas.js` and `.css`), `demo-data.js`, the app's `../app/api.js` and `../app/ai.js` (Zafdoz), `api.js`, `console.js`; local `cn-*` styles on DS tokens |
+| `index.html` | Loads React (cdnjs), the DS bundle, `tokens.css`, the canvas (`../canvas/canvas.js` and `.css`), `demo-data.js`, the app's `../app/api.js` and `../app/ai.js` (Zafdoz), `api.js`, `profiler.js`, `console.js`; local `cn-*` styles on DS tokens |
 | `console.js` | Screens, shell (the Frappe-style Sidebar: switcher with theme and account, ⌘K search, Ringkasan/Change set/Audit log pinned, screens grouped by layer, collapse kept in `localStorage`, drawer on phones), ⌘K command menu |
 | `api.js` | `RangkaConsoleAPI({baseUrl})`: the data adapter for `docs/contracts.md` `/api/v1`, with an in-memory demo backend |
+| `profiler.js` | The Profil permintaan screen (contract 0155) and its helpers (`RangkaConsoleProfiler`), mounted by `console.js` |
 | `build_demo.py` | Builds `demo-data.js` and `tokens.css` from the real `.rk` files and `tokens.json` |
 | `demo-data.js`, `tokens.css` | Generated. Do not edit by hand |
 | `test_console.py` | Headless Playwright check in demo mode (every screen, 1440/390, light/dark, lifecycle, contract rules, sidebar collapse, phone drawer) |
@@ -107,6 +108,11 @@ removed on sign-out. Never in demo mode.
   confirm ("Sudah diperbarui di penyedia", `POST /api/v1/sso/sp-key/ack`). Demo mode keeps the settings in memory.
 - **Tampilan**: resolved theme tokens (light + dark swatches, overridden tokens marked, derived dark values noted),
   layout settings and a shell preview painted with the theme's tokens.
+- **Profil permintaan** (`#/profiler`, `#/profiler/<id>`, `#/profiler/<id>/<request>`; Lapis 0–2, contract 0155): owner
+  only. Start a recording (5 to 30 minutes) or stop the running one; per recording the routes (count, average, p95,
+  slowest, SQL per request), the statements with the most total time across requests, and the requests (sort by
+  slowest, statement time or newest; filter by route). A request's drawer shows the share of time in the database, the
+  statements that ran more than once (the N+1 sign) and every kept statement in order with the slowest marked.
 - **Audit log**: filter by kind, actor, organisation; paginated.
 - **Sampah** (`#/sampah`, Lapis 4, contract 0104): deleted records waiting in the restore bin, newest first, with who deleted each, when, and when it is purged. A row opens the entry in the app (`/app/#/sampah/<model>/<uid>`), where it is restored or purged; demo mode shows two sample entries.
 

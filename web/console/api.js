@@ -810,6 +810,122 @@
       }
     };
 
+    /* ---------- request profiler (contract 0155): an owner's recording of the organisation's requests */
+    var PROFILE_FORBIDDEN = "Profil permintaan hanya bisa dibuka pemilik usaha.";
+    var PROFILE_LIMITS = { min_minutes: 1, max_minutes: 30, default_minutes: 10, max_requests: 2000, max_statements: 200, keep_days: 7, keep: 10 };
+    var profDb = (function () {
+      var t0 = Date.now() - 3 * 3600e3, reqs = [], seqId = 0;
+      var SQL = {
+        session: "select s.user_id, s.expires_at, s.impersonation_id from rk_sessions s where s.id = $1",
+        list: "select name, customer, outlet, grand_total, docstatus from m_sales_invoice where org_id = $1 and docstatus = $2 order by modified desc limit ? offset ?",
+        count: "select count(*) from m_sales_invoice where org_id = $1 and docstatus = $2",
+        customer: "select name, customer_name from m_customer where org_id = $1 and name = $2",
+        item: "select * from m_item where org_id = $1 and name = $2",
+        insert: "insert into m_sales_invoice (org_id, name, customer, outlet, buyer_name, grand_total) values ($1, $2, $3, $4, $5, $6)",
+        audit: "insert into rk_audit (org_id, actor, kind, target, summary, data) values ($1, $2, $3, $4, $5, $6)",
+        report: "select outlet, date_trunc('?', posting_date), sum(grand_total) from m_sales_invoice where org_id = $1 and posting_date >= $2 group by ?, ?"
+      };
+      function st(seq, sql, ms, rows, params, err) { var o = { seq: seq, sql: sql, ms: ms, rows: rows, params: params }; if (err) o.error = err; return o; }
+      function add(minute, route, actor, status, stmts, extra) {
+        var sqlMs = stmts.reduce(function (a, x) { return a + x.ms; }, 0), dur = Math.round((sqlMs + (extra || 4)) * 1000) / 1000;
+        reqs.push({ id: ++seqId, profile: 1, at: new Date(t0 + minute * 60e3 + seqId * 1700).toISOString(), request_id: "7f3c" + (1000 + seqId) + "a9b2e4d1", actor: actor,
+          method: route.split(" ")[0], route: route, status: status, duration_ms: dur, sql_count: stmts.length, sql_ms: Math.round(sqlMs * 1000) / 1000, trimmed: 0, statements: stmts });
+      }
+      for (var i = 0; i < 6; i++) { // the slow list: one customer and one item lookup per row (an N+1)
+        var s = [st(1, SQL.session, 0.41, 1, 1), st(2, SQL.list, 9.8 + i, 50, 4), st(3, SQL.count, 3.2, 1, 2)], n = 4;
+        for (var k = 0; k < 24; k++) { s.push(st(n++, SQL.customer, 1.1 + (k % 5) * 0.2, 1, 2)); s.push(st(n++, SQL.item, 0.9 + (k % 3) * 0.3, 1, 2)); }
+        add(i, "GET /api/v1/r/{model}", i % 2 ? "kasir@kopisenja.id" : "ceo@saga.co.id", 200, s, 18);
+      }
+      add(2, "POST /api/v1/r/{model}", "kasir@kopisenja.id", 201, [st(1, SQL.session, 0.38, 1, 1), st(2, "begin", 0.12, 0, 0), st(3, SQL.customer, 0.9, 1, 2),
+        st(4, SQL.insert, 2.4, 1, 6), st(5, SQL.audit, 0.8, 1, 6), st(6, "commit", 1.6, 0, 0)], 6);
+      add(3, "POST /api/v1/r/{model}", "kasir@kopisenja.id", 500, [st(1, SQL.session, 0.4, 1, 1), st(2, "begin", 0.1, 0, 0), st(3, SQL.insert, 0.7, 0, 6, "23505")], 3);
+      add(4, "GET /api/v1/reports/{name}", "ceo@saga.co.id", 200, [st(1, SQL.session, 0.4, 1, 1), st(2, SQL.report, 412.5, 31, 2)], 9);
+      for (var j = 0; j < 5; j++) add(5 + j, "GET /api/v1/meta", "kasir@kopisenja.id", 200, [st(1, SQL.session, 0.35 + j * 0.02, 1, 1)], 2.1);
+      return { reqs: reqs, nextId: seqId, list: [{ id: 1, started_by: "ceo@saga.co.id", started_at: new Date(t0).toISOString(), ends_at: new Date(t0 + 10 * 60e3).toISOString(),
+        stopped_at: new Date(t0 + 9 * 60e3).toISOString(), stopped_by: "ceo@saga.co.id", stop_reason: "stopped", state: "ended", requests: reqs.length, dropped: 0 }] };
+    })();
+    function profState(p) { // a running recording whose time is up reads ended (expired)
+      if (p.state === "running" && Date.parse(p.ends_at) <= Date.now()) { p.state = "ended"; p.stop_reason = "expired"; }
+      p.requests = profDb.reqs.filter(function (r) { return r.profile === p.id; }).length;
+      return p;
+    }
+    function profOf(id) { return profDb.list.filter(function (p) { return String(p.id) === String(id); })[0]; }
+    function r3(x) { return Math.round(x * 1000) / 1000; }
+    var demoProfiles = {
+      list: function () {
+        if (db.role !== "owner") return fail(403, "forbidden", PROFILE_FORBIDDEN);
+        var l = profDb.list.map(profState).sort(function (a, b) { return b.id - a.id; });
+        return reply({ data: l, running: l.filter(function (p) { return p.state === "running"; })[0] || null, limits: PROFILE_LIMITS });
+      },
+      start: function (minutes) {
+        if (db.role !== "owner") return fail(403, "forbidden", PROFILE_FORBIDDEN);
+        minutes = minutes == null ? 10 : minutes;
+        if (!(minutes >= 1 && minutes <= 30) || minutes % 1) return fail(400, "invalid", "minutes is a whole number from 1 to 30");
+        if (profDb.list.map(profState).some(function (p) { return p.state === "running"; })) return fail(409, "profile_running", "Rekaman sedang berjalan. Hentikan dulu.");
+        var id = Math.max.apply(null, profDb.list.map(function (p) { return p.id; }).concat([0])) + 1, now = Date.now();
+        var p = { id: id, started_by: me().user.email, started_at: new Date(now).toISOString(), ends_at: new Date(now + minutes * 60e3).toISOString(), stopped_at: null, stopped_by: "", stop_reason: "", state: "running", requests: 0, dropped: 0 };
+        profDb.list.push(p);
+        // the demo's members keep working: copies of the sample requests land in the new recording
+        profDb.reqs.filter(function (r) { return r.profile === 1; }).slice(0, 8).forEach(function (r) {
+          var c = clone(r); c.id = ++profDb.nextId; c.profile = id; c.at = new Date(now + (c.id % 50) * 900).toISOString(); profDb.reqs.push(c);
+        });
+        audit(me().user.email, "profile.started", "profile/" + id, "rekaman profil permintaan dimulai (" + minutes + " menit)", "kopi-senja");
+        return reply(profState(p));
+      },
+      stop: function (id) {
+        if (db.role !== "owner") return fail(403, "forbidden", PROFILE_FORBIDDEN);
+        var p = profOf(id); if (!p) return fail(404, "not_found", "Rekaman tidak ditemukan.");
+        profState(p);
+        if (p.state === "running") { p.state = "ended"; p.stopped_at = nowIso(); p.stopped_by = me().user.email; p.stop_reason = "stopped"; audit(me().user.email, "profile.stopped", "profile/" + id, "rekaman profil permintaan dihentikan", "kopi-senja"); }
+        return reply(p);
+      },
+      remove: function (id) {
+        if (db.role !== "owner") return fail(403, "forbidden", PROFILE_FORBIDDEN);
+        var p = profOf(id); if (!p) return fail(404, "not_found", "Rekaman tidak ditemukan.");
+        if (profState(p).state === "running") return fail(409, "profile_running", "Rekaman sedang berjalan. Hentikan dulu.");
+        profDb.list = profDb.list.filter(function (x) { return x !== p; });
+        profDb.reqs = profDb.reqs.filter(function (r) { return r.profile !== p.id; });
+        audit(me().user.email, "profile.deleted", "profile/" + id, "rekaman profil permintaan dihapus", "kopi-senja");
+        return reply(null);
+      },
+      get: function (id) {
+        if (db.role !== "owner") return fail(403, "forbidden", PROFILE_FORBIDDEN);
+        var p = profOf(id); if (!p) return fail(404, "not_found", "Rekaman tidak ditemukan.");
+        var rs = profDb.reqs.filter(function (r) { return r.profile === p.id; }), routes = {}, stm = {};
+        rs.forEach(function (r) {
+          var k = r.method + " " + r.route, x = routes[k] || (routes[k] = { method: r.method, route: r.route, d: [], sc: 0, sm: 0, errors: 0 });
+          x.d.push(r.duration_ms); x.sc += r.sql_count; x.sm += r.sql_ms; if (r.status >= 500) x.errors++;
+          r.statements.forEach(function (s) { var y = stm[s.sql] || (stm[s.sql] = { sql: s.sql, count: 0, reqs: {}, total_ms: 0, max_ms: 0 }); y.count++; y.reqs[r.id] = 1; y.total_ms += s.ms; y.max_ms = Math.max(y.max_ms, s.ms); });
+        });
+        var out = clone(profState(p));
+        out.routes = Object.keys(routes).map(function (k) {
+          var x = routes[k], d = x.d.slice().sort(function (a, b) { return a - b; }), sum = d.reduce(function (a, b) { return a + b; }, 0);
+          return { method: x.method, route: x.route, count: d.length, avg_ms: r3(sum / d.length), p95_ms: r3(d[Math.min(d.length - 1, Math.ceil(d.length * 0.95) - 1)]), max_ms: d[d.length - 1],
+            avg_sql_count: Math.round(x.sc / d.length * 10) / 10, avg_sql_ms: r3(x.sm / d.length), errors: x.errors, _sum: sum };
+        }).sort(function (a, b) { return b._sum - a._sum; }).map(function (x) { delete x._sum; return x; });
+        out.statements = Object.keys(stm).map(function (k) { var y = stm[k]; return { sql: y.sql, count: y.count, requests: Object.keys(y.reqs).length, total_ms: r3(y.total_ms), avg_ms: r3(y.total_ms / y.count), max_ms: y.max_ms }; })
+          .sort(function (a, b) { return b.total_ms - a.total_ms; }).slice(0, 20);
+        return reply(out);
+      },
+      requests: function (id, q) {
+        if (db.role !== "owner") return fail(403, "forbidden", PROFILE_FORBIDDEN);
+        q = q || {};
+        if (!profOf(id)) return fail(404, "not_found", "Rekaman tidak ditemukan.");
+        if (q.sort && ["slowest", "newest", "sql"].indexOf(q.sort) < 0) return fail(400, "bad_filter", "sort is slowest, newest or sql");
+        var rs = profDb.reqs.filter(function (r) { return String(r.profile) === String(id) && (!q.route || r.route === q.route) && (!q.min_ms || r.duration_ms >= +q.min_ms); });
+        var key = q.sort === "newest" ? function (r) { return Date.parse(r.at); } : q.sort === "sql" ? function (r) { return r.sql_ms; } : function (r) { return r.duration_ms; };
+        rs.sort(function (a, b) { return key(b) - key(a); });
+        var off = +q.offset || 0, lim = +q.limit || 50;
+        return reply({ data: rs.slice(off, off + lim).map(function (r) { var c = clone(r); delete c.statements; delete c.profile; return c; }), total: rs.length });
+      },
+      request: function (id, rid) {
+        if (db.role !== "owner") return fail(403, "forbidden", PROFILE_FORBIDDEN);
+        var r = profDb.reqs.filter(function (x) { return String(x.profile) === String(id) && String(x.id) === String(rid); })[0];
+        if (!r) return fail(404, "not_found", "Rekaman tidak ditemukan.");
+        var c = clone(r); delete c.profile; return reply(c);
+      }
+    };
+
     function fileList() { return Object.keys(db.files).sort().map(function (k) { var f = db.files[k], o = { path: f.path, kind: f.kind, layer: f.layer, lines: f.lines, sha: f.sha }; if (f.app) o.app = f.app; return o; }); }
     function prefixMatch(kind, q) { return !q || kind === q || kind.indexOf(q + ".") === 0 || kind.indexOf(q) === 0; }
 
@@ -820,6 +936,8 @@
       jobs: function (q) { return reply({ data: db.jobs.filter(function (j) { return !q.state || j.state === q.state; }) }); },
       jobsPage: demoJobs.page, job: demoJobs.get, replayJob: demoJobs.replay,
       errors: demoErrors.list, errorGroup: demoErrors.get, resolveError: demoErrors.resolve,
+      profiles: demoProfiles.list, startProfile: demoProfiles.start, stopProfile: demoProfiles.stop, deleteProfile: demoProfiles.remove,
+      profile: demoProfiles.get, profileRequests: demoProfiles.requests, profileRequest: demoProfiles.request,
       audit: function (q) {
         if (q.org && ["kopi-senja", "cv-maju-jaya"].indexOf(q.org) < 0) return fail(403, "forbidden", "you are not a member of " + q.org);
         return reply({ data: db.audit.filter(function (a) { return prefixMatch(a.kind, q.kind) && (!q.actor || a.actor === q.actor) && (!q.org || a.org === q.org); }).slice(0, q.limit || 50) });
@@ -1315,6 +1433,20 @@
       /** POST /api/v1/system/errors/{id}/resolve or /reopen → the group. */
       resolveError: pick(function (id, resolved) { return post("/api/v1/system/errors/" + encodeURIComponent(id) + (resolved ? "/resolve" : "/reopen")); },
         function (id, resolved) { return demo.resolveError(id, resolved); }),
+      /** The request profiler (contract 0155), owner only. GET /api/v1/system/profiles → {data, running, limits}. */
+      profiles: pick(function () { return get("/api/v1/system/profiles"); }, function () { return demo.profiles(); }),
+      /** POST /api/v1/system/profiles {minutes} → 201 the recording (409 profile_running). */
+      startProfile: pick(function (minutes) { return post("/api/v1/system/profiles", { minutes: minutes }); }, function (minutes) { return demo.startProfile(minutes); }),
+      /** POST /api/v1/system/profiles/{id}/stop → the recording. */
+      stopProfile: pick(function (id) { return post("/api/v1/system/profiles/" + encodeURIComponent(id) + "/stop"); }, function (id) { return demo.stopProfile(id); }),
+      /** DELETE /api/v1/system/profiles/{id} → 204 (409 while it runs). */
+      deleteProfile: pick(function (id) { return http("DELETE", "/api/v1/system/profiles/" + encodeURIComponent(id)); }, function (id) { return demo.deleteProfile(id); }),
+      /** GET /api/v1/system/profiles/{id} → the recording with routes and statements. */
+      profile: pick(function (id) { return get("/api/v1/system/profiles/" + encodeURIComponent(id)); }, function (id) { return demo.profile(id); }),
+      /** GET /api/v1/system/profiles/{id}/requests q: {route, sort, min_ms, limit, offset} → {data, total}. */
+      profileRequests: pick(function (id, q) { return get("/api/v1/system/profiles/" + encodeURIComponent(id) + "/requests" + qs(q)); }, function (id, q) { return demo.profileRequests(id, q); }),
+      /** GET /api/v1/system/profiles/{id}/requests/{rid} → the request with its statements in order. */
+      profileRequest: pick(function (id, rid) { return get("/api/v1/system/profiles/" + encodeURIComponent(id) + "/requests/" + encodeURIComponent(rid)); }, function (id, rid) { return demo.profileRequest(id, rid); }),
       /** q: {limit, kind (prefix), actor, org} */
       audit: pick(function (q) { return get("/api/v1/system/audit" + qs(q || { limit: 50 })).then(list); }, function (q) { return demo.audit(q || {}).then(list); }),
 

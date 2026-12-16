@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/letterhead.json
+legal_name: Kopi Senja
+tagline: Kopi dan roti
+logo: brand/logo.svg
+address: |
+  Jl. Senja No. 1
+  Bandung 40111
+phone: "+62 22 000 0000"
+email: halo@kopisenja.test
+footer: {id: Terima kasih}

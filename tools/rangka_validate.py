@@ -7090,20 +7090,22 @@ def check_starter(rep, p, at, rows, model, m, allmodels):
 SCREEN_TYPES = ["counter", "queue", "roll", "route", "handover", "clock", "entry"]
 OFFLINE_TYPES = {"counter", "roll", "route", "clock", "entry"}
 
-PORTAL_TYPES = ["document", "documents", "catalogue", "booking", "intake", "order_page"]
-PORTAL_BUILT = {"document", "order_page", "catalogue", "intake", "booking"}
+PORTAL_TYPES = ["document", "documents", "catalogue", "booking", "intake", "order_page", "page"]
+PORTAL_BUILT = {"document", "order_page", "catalogue", "intake", "booking", "page"}
 PORTAL_SLOT_ORDER = ["customer", "amount", "due", "fields", "print", "payment", "anchor", "menu", "guest", "note", "status", "options",
                      "requests", "estimate", "session", "index", "visitor", "fulfilment", "receipt", "intro", "prefill", "thanks",
-                     "daily_max", "service", "resource", "slots", "closed", "cancel_before", "lifetime_days", "lines", "attachments", "consent", "notify"]
+                     "daily_max", "service", "resource", "slots", "closed", "cancel_before", "lifetime_days", "lines", "attachments", "consent", "notify",
+                     "home", "nav", "seo", "blocks", "blog"]
 PORTAL_SLOTS = {
     "document": {"customer", "amount", "due", "fields", "print", "payment", "lines", "lifetime_days"},
     "order_page": {"anchor", "menu", "lines", "guest", "note", "status", "options", "requests", "estimate", "session", "visitor", "lifetime_days"},
     "catalogue": {"index", "anchor", "menu", "lines", "options", "visitor", "fulfilment", "note", "status", "estimate", "receipt"},
     "intake": {"anchor", "visitor", "fields", "prefill", "intro", "thanks", "daily_max", "attachments", "consent", "notify"},
     "booking": {"anchor", "visitor", "note", "status", "receipt", "daily_max", "service", "resource", "slots", "closed", "cancel_before", "consent", "notify"},
+    "page": {"home", "nav", "seo", "blocks", "blog"},   # contract 0158 §1
 }
 PORTAL_NEED = {"document": [], "order_page": ["anchor", "menu", "lines", "status"], "catalogue": ["menu", "lines", "status", "visitor"],
-               "intake": ["fields", "thanks"], "booking": ["slots", "status", "visitor"]}
+               "intake": ["fields", "thanks"], "booking": ["slots", "status", "visitor"], "page": ["blocks"]}
 PORTAL_WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 PORTAL_LINES = {"document": (["columns"], ["item", "qty", "note", "key", "later"]), "order_page": (["item", "qty"], ["columns"]),
                 "catalogue": (["item", "qty"], ["columns", "later"])}
@@ -7125,6 +7127,7 @@ def load_portals(rep, portals, app, root):
 def check_portals(rep, V, apps, allmodels, only, portals, prints=(), site=None):
     """Portal page files (contract 0073 "Validation"). The first unit that ships a name keeps it."""
     roles = {"owner"}.union(*[a["roles"] for a in apps.values()])
+    pages = web_pages(portals)
     first, unit_type = {}, {}
     for app, stem, p, d in portals:
         dup = False
@@ -7140,13 +7143,17 @@ def check_portals(rep, V, apps, allmodels, only, portals, prints=(), site=None):
             continue
         if app == "":
             t = d.get("type") if isinstance(d, dict) else None
-            if isinstance(t, str) and t != "intake":
-                rep.add("error", p, "type", "portal_site_type", f'a site portal page must be an intake page, not {t}; catalogues and order pages come with a module')
+            if isinstance(t, str) and t not in ("intake", "page"):   # a form (contract 0129 §1) or a web page (contract 0158 §1)
+                rep.add("error", p, "type", "portal_site_type", f'a site portal page must be an intake or web page, not {t}; catalogues and order pages come with a module')
                 continue
-            if stem in unit_type and unit_type[stem] != "intake":
+            if stem in unit_type and t == "page" and unit_type[stem] != "page":
+                rep.add("error", p, "(root)", "portal_site_type", f'site page "{stem}" replaces {first[stem]}\'s {unit_type[stem]} page; a site web page may only replace a web page')
+                continue
+            if stem in unit_type and t != "page" and unit_type[stem] != "intake":
                 rep.add("error", p, "(root)", "portal_site_type", f'site page "{stem}" replaces {first[stem]}\'s {unit_type[stem]} page; a site page may only replace an intake page')
                 continue
-        check_portal(rep, V, allmodels, roles, p, d, prints, site)
+        check_portal(rep, V, allmodels, roles, p, d, prints, site, pages)
+    check_web_homes(rep, portals, only)   # contract 0158 §1
 
 
 def portal_field(rep, p, where, m, x):
@@ -7181,7 +7188,7 @@ def portal_print_anchored(pd):
     return True
 
 
-def check_portal(rep, V, allmodels, roles, p, d, prints, site=None):
+def check_portal(rep, V, allmodels, roles, p, d, prints, site=None, pages=None):
     schema_errors(rep, V, "portal", p, d)
     raw = d if isinstance(d, dict) else {}
     t = raw.get("type")
@@ -7193,6 +7200,13 @@ def check_portal(rep, V, allmodels, roles, p, d, prints, site=None):
         for i, r in enumerate(raw.get(slot) if isinstance(raw.get(slot), list) else []):
             if isinstance(r, str) and r not in roles:
                 rep.add("error", p, f"{slot}/{i}", "portal_unknown_role", f'role "{r}" is not a role of any module or app{suggest(r, roles)}')
+    if t == "page":   # a web page has no model (contract 0158 §1)
+        ok = portal_slots(rep, p, raw)
+        if "model" in raw:
+            rep.add("error", p, "model", "portal_slot_unused", '"model" is not a slot of page pages')
+        if ok:
+            check_web_page(rep, p, raw, pages or {})
+        return
     mn = raw.get("model") if isinstance(raw.get("model"), str) else ""
     if isinstance(raw.get("model"), str) and mn not in allmodels:
         rep.add("error", p, "model", "portal_unknown_model", f'"{mn}" is not a model{suggest(mn, allmodels)}')
@@ -7582,6 +7596,190 @@ def check_booking_hours(rep, p, raw, sl):
     if "service" not in raw or not isinstance(raw.get("service"), dict) or not isinstance(raw["service"].get("model"), str) or not raw["service"]["model"]:
         if 0 < longest < length:
             rep.add("error", p, "slots/hours", "portal_booking_hours", f"no window is as long as slots.length ({length} minutes)")
+
+
+WEB_BLOCK_KEYS = {   # contract 0158 §1: WebBlockKeys in portal_web.go
+    "hero": ["title", "text", "image", "button"],
+    "text": ["markdown"],
+    "gallery": ["title", "images"],
+    "menu": ["title", "catalogue", "at", "limit"],
+    "map": ["lat", "lng", "zoom", "label", "address"],
+    "contact": ["title", "form", "whatsapp", "phone", "email", "address", "hours"],
+    "posts": ["title", "blog", "category", "limit"],
+}
+WEB_BLOCK_NEED = {"hero": ["title"], "text": ["markdown"], "gallery": ["images"], "menu": ["catalogue"], "map": ["lat", "lng"],
+                  "contact": [], "posts": ["blog"]}
+WEB_BLOCK_ALL_KEYS = ["title", "text", "image", "button", "markdown", "images", "catalogue", "at", "limit", "lat", "lng",
+                      "zoom", "label", "address", "form", "whatsapp", "phone", "email", "hours", "blog", "category"]
+WEB_TEL_RE = re.compile(r"^\+?[0-9]{6,15}$")
+
+
+def web_pages(portals):
+    """The portal page files that take effect by name: the first unit's, replaced by the site's (Registry.Portals)."""
+    out = {}
+    for app, stem, p, d in portals:
+        if app == "" or stem not in out:
+            out[stem] = (app, stem, p, d if isinstance(d, dict) else {})
+    return out
+
+
+def web_href_ok(s):
+    """A button link (WebHrefOK in portal_web.go): http(s) with a host, mailto: with an address, tel: with a number."""
+    if len(s) > 2048 or any(c in s for c in " \t\r\n\"'<>\\"):
+        return False
+    low = s.lower()
+    for pre in ("https://", "http://"):
+        if low.startswith(pre):
+            host = s[len(pre):].split("/", 1)[0]
+            return host != "" and not host.startswith("@")
+    if low.startswith("mailto:"):
+        return "@" in s[7:]
+    if low.startswith("tel:"):
+        return WEB_TEL_RE.match(s[4:]) is not None and not s[4:].endswith("\n")
+    return False
+
+
+def web_phone_digits(s):
+    """A phone number as contract 0109 §2 normalises it, without "+" (WebPhoneDigits in portal_web.go); "" when it is none."""
+    s = "".join(c for c in s if c not in " -.()")
+    if s.startswith("00"):
+        s = "+" + s[2:]
+    if s.startswith("+"):
+        pass
+    elif s.startswith("0"):
+        s = "+62" + s[1:]
+    elif s.startswith("62"):
+        s = "+" + s
+    else:
+        return ""
+    if s.startswith("+620"):
+        s = "+62" + s[4:]
+    n = len(s.encode()) - 1
+    if n < 8 or n > 15 or s[1] == "0":
+        return ""
+    if any(c < "0" or c > "9" for c in s[1:]):
+        return ""
+    return s[1:]
+
+
+def web_email_ok(s):
+    """One "@" with a name before it and a dot inside the domain, no spaces (webEmailOK)."""
+    at = s.find("@")
+    if at < 1 or s.count("@") != 1 or any(c in s for c in " \t\r\n<>\"'"):
+        return False
+    dom = s[at + 1:]
+    dot = dom.find(".")
+    return 0 < dot < len(dom) - 1
+
+
+def web_categories(raw):
+    blog = raw.get("blog") if isinstance(raw.get("blog"), dict) else {}
+    cats = blog.get("categories") if isinstance(blog.get("categories"), list) else []
+    return [c["value"] for c in cats if isinstance(c, dict) and isinstance(c.get("value"), str) and c["value"] != ""]
+
+
+def check_web_page(rep, p, raw, pages):
+    """The blocks and blog of a web page (contract 0158 "Validation"): webPage in validate_portal_web.go."""
+    blocks = raw.get("blocks") if isinstance(raw.get("blocks"), list) else []
+    for i, blk in enumerate(blocks):
+        t = blk.get("type") if isinstance(blk, dict) else None
+        if not isinstance(t, str) or t not in WEB_BLOCK_KEYS:
+            continue
+        check_web_block(rep, p, f"blocks/{i}", t, WEB_BLOCK_KEYS[t], blk, pages)
+    seen = set()
+    blog = raw.get("blog") if isinstance(raw.get("blog"), dict) else {}
+    for i, c in enumerate(blog.get("categories") if isinstance(blog.get("categories"), list) else []):
+        val = c.get("value") if isinstance(c, dict) and isinstance(c.get("value"), str) else ""
+        if val == "":
+            continue
+        if val in seen:
+            rep.add("error", p, f"blog/categories/{i}", "web_category", f'category "{val}" is given twice')
+        seen.add(val)
+
+
+def check_web_block(rep, p, where, t, keys, blk, pages):
+    for k in WEB_BLOCK_ALL_KEYS:
+        if k in blk and k not in keys:
+            rep.add("error", p, where + "/" + k, "web_block_unused", f'"{k}" is not a key of a {t} block')
+    for k in WEB_BLOCK_NEED[t]:
+        if k not in blk:
+            rep.add("error", p, where, "web_block_missing", f'a {t} block needs "{k}"')
+    def page(name):
+        e = pages.get(name)
+        return e[3] if e else None
+    def ptype(d):
+        return d.get("type") if d is not None and isinstance(d.get("type"), str) else ""
+    if t == "hero":
+        btn = blk.get("button") if isinstance(blk.get("button"), dict) else None
+        if btn is not None:
+            has_href, has_page = "href" in btn, "page" in btn
+            if not has_href and not has_page:
+                rep.add("error", p, where + "/button", "web_block_missing", 'a button needs "href" or "page"')
+            elif has_href and has_page:
+                rep.add("error", p, where + "/button", "web_block_unused", 'a button takes "href" or "page", not both')
+            if isinstance(btn.get("href"), str) and not web_href_ok(btn["href"]):
+                rep.add("error", p, where + "/button/href", "web_link", f'"{btn["href"]}" is not an http(s), mailto or tel link')
+            if isinstance(btn.get("page"), str) and ptype(page(btn["page"])) != "page":
+                rep.add("error", p, where + "/button/page", "web_page_ref", f'"{btn["page"]}" is not a web page')
+    elif t == "menu":
+        cn = blk.get("catalogue")
+        if not isinstance(cn, str):
+            return
+        q = page(cn)
+        if ptype(q) != "catalogue":
+            rep.add("error", p, where + "/catalogue", "web_page_ref", f'"{cn}" is not a catalogue page')
+            return
+        anchor = q.get("anchor") if isinstance(q.get("anchor"), dict) else {}
+        am = anchor.get("model") if isinstance(anchor.get("model"), str) else ""
+        if am != "" and "at" not in blk:
+            rep.add("error", p, where, "web_block_missing", f'catalogue {cn} has one address per {am}: a menu block needs "at"')
+        elif am == "" and "at" in blk:
+            rep.add("error", p, where + "/at", "web_block_unused", f'catalogue {cn} has one address; "at" names an address of an anchored catalogue')
+    elif t == "contact":
+        if not any(k in blk and k != "title" for k in keys):
+            rep.add("error", p, where, "web_block_missing", "a contact block needs at least one of form, whatsapp, phone, email, address, hours")
+        fn = blk.get("form")
+        if isinstance(fn, str) and ptype(page(fn)) != "intake":
+            rep.add("error", p, where + "/form", "web_page_ref", f'"{fn}" is not an intake page')
+        for k in ("whatsapp", "phone"):
+            if isinstance(blk.get(k), str) and web_phone_digits(blk[k]) == "":
+                rep.add("error", p, where + "/" + k, "web_link", f'"{blk[k]}" is not a phone number')
+        if isinstance(blk.get("email"), str) and not web_email_ok(blk["email"]):
+            rep.add("error", p, where + "/email", "web_link", f'"{blk["email"]}" is not an e-mail address')
+        hours = blk.get("hours") if isinstance(blk.get("hours"), dict) else {}
+        for day in PORTAL_WEEKDAYS:
+            wins = []
+            for i, x in enumerate(hours.get(day) if isinstance(hours.get(day), list) else []):
+                w = portal_window(x)
+                if w is None:
+                    rep.add("error", p, f"{where}/hours/{day}/{i}", "web_hours", f'"{x if isinstance(x, str) else ""}" is not a window HH:MM-HH:MM that ends after it starts')
+                    continue
+                wins.append(w)
+            wins.sort(key=lambda w: w[0])
+            for i in range(1, len(wins)):
+                if wins[i][0] < wins[i - 1][1]:
+                    rep.add("error", p, f"{where}/hours/{day}", "web_hours", f"the windows of {day} overlap")
+                    break
+    elif t == "posts":
+        bn = blk.get("blog")
+        if not isinstance(bn, str):
+            return
+        q = page(bn)
+        if ptype(q) != "page" or not isinstance(q.get("blog"), dict):
+            rep.add("error", p, where + "/blog", "web_page_ref", f'"{bn}" is not a blog page')
+            return
+        c = blk.get("category")
+        if isinstance(c, str) and c not in web_categories(q):
+            rep.add("error", p, where + "/category", "web_category", f'"{c}" is not a category of blog {bn}')
+
+
+def check_web_homes(rep, portals, only):
+    """Every page after the first (by name) that says home: true (web_home_twice), over the pages that take effect."""
+    pages = web_pages(portals)
+    homes = [n for n in sorted(pages) if pages[n][3].get("type") == "page" and pages[n][3].get("home") is True
+             and not (only and pages[n][0] not in only)]
+    for n in homes[1:]:
+        rep.add("error", pages[n][2], "home", "web_home_twice", f'page "{homes[0]}" is already the home page')
 
 
 def check_order_page(rep, p, raw, m, allmodels):

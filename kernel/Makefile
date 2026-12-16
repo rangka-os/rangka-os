@@ -87,6 +87,7 @@ compare-python: build compare-scaffold
 	            "testdata/broken-portal/apps --site testdata/broken-portal/site" \
 	            "testdata/open-portal/apps --site testdata/open-portal/site" "testdata/broken-open-portal/apps --site testdata/broken-open-portal/site" \
 	            "testdata/booking-portal/apps --site testdata/booking-portal/site" "testdata/broken-booking-portal/apps --site testdata/broken-booking-portal/site" \
+	            "testdata/web-pages/apps --site testdata/web-pages/site" "testdata/broken-web-pages/apps --site testdata/broken-web-pages/site" \
 	            "testdata/mappings/apps --site testdata/mappings/site --connectors testdata/mappings/connectors" \
 	            "testdata/broken-mappings/apps --site testdata/broken-mappings/site --connectors testdata/broken-mappings/connectors" \
 	            "testdata/broken-reports/apps --site testdata/broken-reports/site" \

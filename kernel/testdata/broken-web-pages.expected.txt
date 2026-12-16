@@ -1,0 +1,34 @@
+../site/portal/b_blocks.rk:48:11  error  schema  blocks/14/type  'video' is not one of ['hero', 'text', 'gallery', 'menu', 'map', 'contact', 'posts']
+../site/portal/b_blocks.rk:7:10  error  schema  seo/image  'http://gambar.example/a.jpg' does not match '^(wm_[0-9a-f]{32}|https://[^ \\t\\r\\n"\'<>\\\\]+)$'
+../site/portal/b_blocks.rk:10:15  error  web_block_unused  blocks/0/markdown  "markdown" is not a key of a hero block
+../site/portal/b_blocks.rk:9:5  error  web_block_missing  blocks/0  a hero block needs "title"
+../site/portal/b_blocks.rk:11:13  error  web_block_unused  blocks/0/button  a button takes "href" or "page", not both
+../site/portal/b_blocks.rk:14:40  error  web_link  blocks/1/button/href  "javascript:alert(1)" is not an http(s), mailto or tel link
+../site/portal/b_blocks.rk:17:13  error  web_block_missing  blocks/2/button  a button needs "href" or "page"
+../site/portal/b_blocks.rk:20:42  error  web_page_ref  blocks/3/button/page  "tidak_ada" is not a web page
+../site/portal/b_blocks.rk:21:5  error  web_block_missing  blocks/4  a text block needs "markdown"
+../site/portal/b_blocks.rk:22:5  error  web_block_missing  blocks/5  a gallery block needs "images"
+../site/portal/b_blocks.rk:25:16  error  web_page_ref  blocks/6/catalogue  "kontak" is not a catalogue page
+../site/portal/b_blocks.rk:26:5  error  web_block_missing  blocks/7  catalogue katalog_cabang has one address per cabang: a menu block needs "at"
+../site/portal/b_blocks.rk:30:9  error  web_block_unused  blocks/8/at  catalogue katalog has one address; "at" names an address of an anchored catalogue
+../site/portal/b_blocks.rk:31:5  error  web_block_missing  blocks/9  a map block needs "lng"
+../site/portal/b_blocks.rk:33:5  error  web_block_missing  blocks/10  a contact block needs at least one of form, whatsapp, phone, email, address, hours
+../site/portal/b_blocks.rk:36:11  error  web_page_ref  blocks/11/form  "katalog" is not an intake page
+../site/portal/b_blocks.rk:37:15  error  web_link  blocks/11/whatsapp  "12345" is not a phone number
+../site/portal/b_blocks.rk:38:12  error  web_link  blocks/11/phone  "0812 abc" is not a phone number
+../site/portal/b_blocks.rk:39:12  error  web_link  blocks/11/email  "halo@kopi" is not an e-mail address
+../site/portal/b_blocks.rk:41:13  error  web_hours  blocks/11/hours/mon/0  "09:00-08:00" is not a window HH:MM-HH:MM that ends after it starts
+../site/portal/b_blocks.rk:42:12  error  web_hours  blocks/11/hours/tue  the windows of tue overlap
+../site/portal/b_blocks.rk:44:11  error  web_page_ref  blocks/12/blog  "beranda" is not a blog page
+../site/portal/b_blocks.rk:47:15  error  web_category  blocks/13/category  "lowongan" is not a category of blog kabar
+../site/portal/b_blocks.rk:53:7  error  web_category  blog/categories/1  category "promo" is given twice
+../site/portal/b_katalog.rk:3:7  error  portal_site_type  type  a site portal page must be an intake or web page, not catalogue; catalogues and order pages come with a module
+../site/portal/b_slots.rk:6:7  error  portal_slot_unused  menu  "menu" is not a slot of page pages
+../site/portal/b_slots.rk:1:1  error  portal_slot_missing  (root)  page pages need "blocks"
+../site/portal/b_slots.rk:4:8  error  portal_slot_unused  model  "model" is not a slot of page pages
+../site/portal/beranda.rk:33:11  error  web_page_ref  blocks/4/form  "kontak" is not an intake page
+../site/portal/kontak.rk:1:1  error  portal_site_type  (root)  site page "kontak" replaces jual's intake page; a site web page may only replace a web page
+../site/portal/tentang.rk:1:1  error  portal_site_type  (root)  site page "tentang" replaces jual's page page; a site page may only replace an intake page
+../site/portal/beranda.rk:5:7  error  web_home_twice  home  page "b_blocks" is already the home page
+
+32 error(s), 0 warning(s)

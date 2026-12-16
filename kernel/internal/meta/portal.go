@@ -10,10 +10,10 @@ import (
 // kernel from a closed set of types; v1 builds document (one record opened by a customer link).
 
 // PortalTypes are the page types of contract 0073 §1; only PortalBuilt are rendered, the rest are reserved.
-var PortalTypes = []string{"document", "documents", "catalogue", "booking", "intake", "order_page"}
+var PortalTypes = []string{"document", "documents", "catalogue", "booking", "intake", "order_page", "page"}
 
 // PortalBuilt are the page types this kernel renders.
-var PortalBuilt = map[string]bool{"document": true, "order_page": true, "catalogue": true, "intake": true, "booking": true}
+var PortalBuilt = map[string]bool{"document": true, "order_page": true, "catalogue": true, "intake": true, "booking": true, "page": true}
 
 // Open-page creates per link per day (contract 0109 §5): an intake's default, its ceiling, a catalogue's fixed limit.
 const (
@@ -142,6 +142,7 @@ type Portal struct {
 	Consent Label
 	Notify  []string
 	Booking PortalBooking // booking (contract 0130)
+	Web     PortalWeb     // page (contract 0158)
 	Raw     map[string]any
 	Doc     *rk.Doc
 	File    string // registry Docs key: <unit prefix>/portal/<name>.rk
@@ -201,6 +202,7 @@ func parsePortal(app, stem, file string, doc *rk.Doc) *Portal {
 	}
 	parseOpenSlots(p, raw)
 	parseBooking(p, raw)
+	parseWeb(p, raw)
 	maxDays := PortalMaxLifetimeDays
 	if p.Type == "order_page" {
 		p.LifetimeDays, maxDays = PortalOrderLifetimeDays, PortalOrderMaxLifetimeDays
@@ -294,10 +296,10 @@ func (r *Registry) loadPortals(ld *loader, app, root, docPrefix string) {
 // anchor and menu models.
 func (r *Registry) Portal(name string) *Portal {
 	p := r.Portals[name]
-	if p == nil || (p.App != "" && !r.Installed[p.App]) || !PortalBuilt[p.Type] || r.Model(p.Model) == nil {
+	if p == nil || (p.App != "" && !r.Installed[p.App]) || !PortalBuilt[p.Type] || (p.Type != "page" && r.Model(p.Model) == nil) {
 		return nil
 	}
-	if p.App == "" && p.Type != "intake" { // a site page is an intake page (contract 0129 §1)
+	if p.App == "" && p.Type != "intake" && p.Type != "page" { // a site page is a form (contract 0129 §1) or a web page (0158)
 		return nil
 	}
 	if p.Type == "order_page" && (r.Model(p.AnchorModel) == nil || r.Model(p.MenuModel) == nil) {
@@ -316,9 +318,10 @@ func (r *Registry) Portal(name string) *Portal {
 	return p
 }
 
-// Open reports whether the page is a public one (catalogue or intake, contract 0109; booking, contract 0130).
+// Open reports whether the page is a public one (catalogue or intake, contract 0109; booking, contract 0130; page,
+// contract 0158).
 func (p *Portal) Open() bool {
-	return p.Type == "catalogue" || p.Type == "intake" || p.Type == "booking"
+	return p.Type == "catalogue" || p.Type == "intake" || p.Type == "booking" || p.Type == "page"
 }
 
 // Receipts reports whether a created record answers a receipt link (contract 0109 §3, 0130 §3).

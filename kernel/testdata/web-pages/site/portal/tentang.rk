@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+type: page
+label: {id: Tentang kami}
+nav: 3
+seo:
+  image: https://images.example/kopi.jpg
+blocks:
+  - type: gallery
+    title: {id: Suasana}
+    images:
+      - {src: "https://images.example/ruang.jpg", alt: {id: Ruang depan}}
+      - {src: "https://images.example/sangrai.jpg", alt: {id: Mesin sangrai}}
+  - type: menu
+    catalogue: katalog_cabang
+    at: blok-m
+    limit: 5
+  - type: contact
+    whatsapp: "+6281234567890"

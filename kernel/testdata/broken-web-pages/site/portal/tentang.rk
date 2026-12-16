@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# a site form replacing the module's web page
+type: intake
+model: prospek
+label: {id: Tentang}
+fields:
+  - {field: pesan, required: true}
+thanks: {id: Terima kasih.}

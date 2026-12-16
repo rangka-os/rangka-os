@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# a site web page replacing the module's intake page
+type: page
+label: {id: Kontak}
+blocks:
+  - type: contact
+    phone: "022 000 0000"

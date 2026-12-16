@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+name: pesanan_web
+label: {id: Pesanan web}
+naming: PW-{#####}
+title_field: nama_pelanggan
+fields:
+  - {name: cabang, type: link, to: cabang, label: {id: Cabang}}
+  - {name: nama_pelanggan, type: data, label: {id: Nama}}
+  - {name: hp, type: phone, label: {id: HP}}
+  - {name: email, type: data, label: {id: Email}}
+  - name: pengiriman
+    type: select
+    label: {id: Pengiriman}
+    options:
+      - {value: ambil, label: {id: Ambil sendiri}}
+      - {value: antar, label: {id: Diantar}}
+  - {name: alamat, type: text, label: {id: Alamat}}
+  - {name: catatan, type: data, label: {id: Catatan}}
+  - name: status
+    type: select
+    label: {id: Status}
+    default: "'baru'"
+    options:
+      - {value: baru, label: {id: Baru}}
+      - {value: proses, label: {id: Diproses}}
+      - {value: batal, label: {id: Dibatalkan}}
+  - {name: baris, type: table, of: pesanan_web_baris, label: {id: Baris}, min_rows: 1}
+  - {name: subtotal, type: currency, label: {id: Subtotal}, compute: "baris.map(l, l.jumlah).sum()"}
+  - {name: ongkir, type: currency, label: {id: Ongkir}, compute: "pengiriman == 'antar' ? 10000 : 0"}
+  - {name: total, type: currency, label: {id: Total}, compute: subtotal + ongkir}
+permissions:
+  - {role: kasir, read: true, write: true}

@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# a form the business made through a change set (contract 0129 §1): photos, consent, a notice to the office
+type: intake
+model: prospek
+label: {id: Keluhan}
+visitor:
+  name: {field: nama, required: true}
+fields:
+  - {field: pesan, required: true}
+  - {field: alamat}
+thanks: {id: Keluhan kamu sudah kami terima.}
+attachments:
+  label: {id: Foto barang}
+  max_files: 2
+  max_mb: 1
+  accept: [image]
+  required: true
+consent: {id: Saya setuju data saya dipakai untuk menjawab keluhan ini.}
+notify: [kantor]

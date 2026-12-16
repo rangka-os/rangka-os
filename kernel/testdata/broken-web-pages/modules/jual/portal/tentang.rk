@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# a module's web page; the site's tentang.rk replaces it (contract 0158 §1)
+type: page
+label: {id: Tentang modul}
+blocks:
+  - type: text
+    markdown: {id: Halaman bawaan modul.}

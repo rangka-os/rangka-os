@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# a blog (contract 0158 §1): posts are written in the app, each at /p/<org>/kabar/@<slug>
+type: page
+label: {id: Kabar}
+nav: 2
+blocks:
+  - type: hero
+    title: {id: Kabar dari Kopi Senja}
+    button: {label: {id: Ke beranda}, page: beranda}
+blog:
+  categories:
+    - {value: promo, label: {id: Promo}}
+    - {value: kabar, label: {id: Kabar}}
+  per_page: 2
+share: [kantor]

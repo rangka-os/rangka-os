@@ -42,17 +42,23 @@ func (v *validator) validatePortals() {
 			continue
 		}
 		if p.App == "" {
-			if t, ok := p.Raw["type"].(string); ok && t != "intake" {
-				v.rep.extra("error", p.Doc.Path, "type", "portal_site_type", fmt.Sprintf(`a site portal page must be an intake page, not %s; catalogues and order pages come with a module`, t))
+			t, ok := p.Raw["type"].(string)
+			if ok && t != "intake" && t != "page" { // a form (contract 0129 §1) or a web page (contract 0158 §1)
+				v.rep.extra("error", p.Doc.Path, "type", "portal_site_type", fmt.Sprintf(`a site portal page must be an intake or web page, not %s; catalogues and order pages come with a module`, t))
 				continue
 			}
-			if ut, ok := unitType[p.Name]; ok && ut != "intake" {
+			if ut, found := unitType[p.Name]; found && t == "page" && ut != "page" {
+				v.rep.extra("error", p.Doc.Path, "(root)", "portal_site_type", fmt.Sprintf(`site page "%s" replaces %s's %s page; a site web page may only replace a web page`, p.Name, seen[p.Name], ut))
+				continue
+			}
+			if ut, found := unitType[p.Name]; found && t != "page" && ut != "intake" {
 				v.rep.extra("error", p.Doc.Path, "(root)", "portal_site_type", fmt.Sprintf(`site page "%s" replaces %s's %s page; a site page may only replace an intake page`, p.Name, seen[p.Name], ut))
 				continue
 			}
 		}
 		v.portal(p, all, roles)
 	}
+	v.webHomes() // contract 0158 §1
 }
 
 func (v *validator) portal(p *Portal, all map[string]vis, roles map[string]bool) {
@@ -70,6 +76,16 @@ func (v *validator) portal(p *Portal, all map[string]vis, roles map[string]bool)
 				v.rep.extra("error", path, fmt.Sprintf("%s/%d", slot, i), "portal_unknown_role", fmt.Sprintf(`role "%s" is not a role of any module or app%s`, r, suggest(r, keys(roles))))
 			}
 		}
+	}
+	if p.Type == "page" { // a web page has no model (contract 0158 §1)
+		ok := v.portalSlots(p)
+		if _, has := raw["model"]; has {
+			v.rep.extra("error", path, "model", "portal_slot_unused", `"model" is not a slot of page pages`)
+		}
+		if ok {
+			v.webPage(p)
+		}
+		return
 	}
 	mv, ok := all[p.Model]
 	if _, has := raw["model"].(string); has && !ok {
@@ -200,7 +216,8 @@ func (v *validator) portalField(path, where string, m *Model, x any) *Field {
 var (
 	portalSlotOrder = []string{"customer", "amount", "due", "fields", "print", "payment", "anchor", "menu", "guest", "note", "status",
 		"options", "requests", "estimate", "session", "index", "visitor", "fulfilment", "receipt", "intro", "prefill", "thanks",
-		"daily_max", "service", "resource", "slots", "closed", "cancel_before", "lifetime_days", "lines", "attachments", "consent", "notify"}
+		"daily_max", "service", "resource", "slots", "closed", "cancel_before", "lifetime_days", "lines", "attachments", "consent", "notify",
+		"home", "nav", "seo", "blocks", "blog"}
 	portalSlots = map[string]map[string]bool{
 		"document": slotSet("customer", "amount", "due", "fields", "print", "payment", "lines", "lifetime_days"),
 		"order_page": slotSet("anchor", "menu", "lines", "guest", "note", "status", "options", "requests", "estimate", "session",
@@ -209,9 +226,10 @@ var (
 		"intake":    slotSet("anchor", "visitor", "fields", "prefill", "intro", "thanks", "daily_max", "attachments", "consent", "notify"),
 		"booking": slotSet("anchor", "visitor", "note", "status", "receipt", "daily_max", "service", "resource", "slots", "closed",
 			"cancel_before", "consent", "notify"),
+		"page": slotSet("home", "nav", "seo", "blocks", "blog"), // contract 0158 §1
 	}
 	portalNeed = map[string][]string{"document": {}, "order_page": {"anchor", "menu", "lines", "status"},
-		"catalogue": {"menu", "lines", "status", "visitor"}, "intake": {"fields", "thanks"}, "booking": {"slots", "status", "visitor"}}
+		"catalogue": {"menu", "lines", "status", "visitor"}, "intake": {"fields", "thanks"}, "booking": {"slots", "status", "visitor"}, "page": {"blocks"}}
 	portalLineSlots = map[string][2][]string{ // need, unused
 		"document":   {{"columns"}, {"item", "qty", "note", "key", "later"}},
 		"order_page": {{"item", "qty"}, {"columns"}},

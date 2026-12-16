@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# every block code of contract 0158
+type: page
+label: {id: Blok rusak}
+home: true
+seo:
+  image: http://gambar.example/a.jpg
+blocks:
+  - type: hero
+    markdown: {id: Bukan untuk hero}
+    button: {label: {id: Dua tujuan}, href: "https://wa.me/62812", page: beranda}
+  - type: hero
+    title: {id: Tombol buruk}
+    button: {label: {id: Skrip}, href: "javascript:alert(1)"}
+  - type: hero
+    title: {id: Tanpa tujuan}
+    button: {label: {id: Kosong}}
+  - type: hero
+    title: {id: Halaman tak dikenal}
+    button: {label: {id: Ke sana}, page: tidak_ada}
+  - type: text
+  - type: gallery
+    title: {id: Kosong}
+  - type: menu
+    catalogue: kontak
+  - type: menu
+    catalogue: katalog_cabang
+  - type: menu
+    catalogue: katalog
+    at: blok-m
+  - type: map
+    lat: -6.9
+  - type: contact
+    title: {id: Kosong}
+  - type: contact
+    form: katalog
+    whatsapp: "12345"
+    phone: "0812 abc"
+    email: halo@kopi
+    hours:
+      mon: ["09:00-08:00"]
+      tue: ["09:00-12:00", "11:00-14:00"]
+  - type: posts
+    blog: beranda
+  - type: posts
+    blog: kabar
+    category: lowongan
+  - type: video
+    title: {id: Tidak ada}
+blog:
+  categories:
+    - {value: promo, label: {id: Promo}}
+    - {value: promo, label: {id: Promo lagi}}

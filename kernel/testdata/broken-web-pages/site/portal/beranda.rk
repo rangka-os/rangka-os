@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/portal.json
+# the demo web page of contract 0158: every block type, the home address, a menu read from the catalogue
+type: page
+label: {id: Beranda}
+home: true
+nav: 1
+seo:
+  title: {id: "Kopi Senja, kopi dan roti di Bandung"}
+  description: {id: Kopi susu gula aren dan roti hangat setiap pagi. Pesan lewat WhatsApp atau ambil di tempat.}
+blocks:
+  - type: hero
+    title: {id: Kopi Senja}
+    text: {id: "Kopi dan roti hangat, buka setiap hari dari jam 7 pagi."}
+    button: {label: {id: Pesan lewat WhatsApp}, href: "https://wa.me/6281234567890"}
+  - type: text
+    markdown:
+      id: |
+        ## Tentang kami
+        Kami menyangrai biji kopi sendiri setiap **Senin** dan memanggang roti setiap pagi.
+
+        - Kopi susu gula aren
+        - Roti sobek
+  - type: menu
+    title: {id: Menu}
+    catalogue: katalog
+  - type: map
+    lat: -6.9147
+    lng: 107.6098
+    label: {id: Kopi Senja}
+    address: {id: "Jl. Senja No. 1, Bandung"}
+  - type: contact
+    title: {id: Hubungi kami}
+    form: kontak
+    whatsapp: "0812-3456-7890"
+    phone: "+62 22 000 0000"
+    email: halo@kopisenja.test
+    address: {id: "Jl. Senja No. 1, Bandung 40111"}
+    hours:
+      mon: ["07:00-21:00"]
+      tue: ["07:00-21:00"]
+      wed: ["07:00-21:00"]
+      thu: ["07:00-21:00"]
+      fri: ["07:00-12:00", "13:00-22:00"]
+      sat: ["08:00-22:00"]
+  - type: posts
+    title: {id: Kabar terbaru}
+    blog: kabar
+    limit: 3

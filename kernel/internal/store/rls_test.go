@@ -132,7 +132,7 @@ func TestRLSStepRollsBack(t *testing.T) {
 	e := newMigrateEnv(t)
 	e.mustMigrate(MigrateOpts{Source: "test"})
 	rls := func() int64 {
-		return e.count("select count(*) from pg_class where relname = 'r_deal' and relrowsecurity and relforcerowsecurity")
+		return e.count("select count(*) from pg_class where relnamespace = 'public'::regnamespace and relname = 'r_deal' and relrowsecurity and relforcerowsecurity")
 	}
 	if rls() != 1 {
 		t.Fatal("r_deal has no row-level security after migrate")
@@ -151,7 +151,7 @@ func TestRLSStepRollsBack(t *testing.T) {
 	if _, err := Rollback(e.ctx, e.db, RollbackOpts{N: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if rls() != 0 || e.count("select count(*) from pg_policies where tablename = 'r_deal' and policyname = 'rk_org'") != 0 {
+	if rls() != 0 || e.count("select count(*) from pg_policies where schemaname = 'public' and tablename = 'r_deal' and policyname = 'rk_org'") != 0 {
 		t.Fatal("rollback left row-level security on r_deal")
 	}
 	if res := e.mustMigrate(MigrateOpts{Source: "test"}); len(res.Steps) != 1 || rls() != 1 {

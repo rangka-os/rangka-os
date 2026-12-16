@@ -137,7 +137,7 @@ func TestStepsRecorded(t *testing.T) {
 			t.Fatalf("step %+v", s)
 		}
 		if strings.HasPrefix(s.SQL, "create table") && !strings.HasPrefix(s.Reverse, "drop table") ||
-			strings.HasPrefix(s.SQL, "create ") && strings.Contains(s.SQL, " index ") && !strings.HasPrefix(s.Reverse, "drop index") {
+			strings.HasPrefix(s.SQL, "create ") && !strings.HasPrefix(s.SQL, "create table") && strings.Contains(s.SQL, " index ") && !strings.HasPrefix(s.Reverse, "drop index") {
 			t.Fatalf("reverse of %q is %q", s.SQL, s.Reverse)
 		}
 	}
@@ -428,6 +428,7 @@ func (e *migrateEnv) indexDef(name string) string {
 // TestSoftDeleteColumnIndexes: soft-deleting a unique column renames its index with it (rollback renames it
 // back), and a column that returns gets its own unique index; after that nothing is planned.
 func TestSoftDeleteColumnIndexes(t *testing.T) {
+	skipUniquesOffParent(t)
 	e := newMigrateEnv(t)
 	e.edit("rules:\n", codeField+"rules:\n")
 	e.mustMigrate(MigrateOpts{Source: "test"})
@@ -470,6 +471,7 @@ func TestSoftDeleteColumnIndexes(t *testing.T) {
 // TestSoftDeleteTableIndexes: soft-deleting a table renames its indexes; when the model returns its table and
 // indexes are created again and a second migrate plans nothing.
 func TestSoftDeleteTableIndexes(t *testing.T) {
+	skipUniquesOffParent(t)
 	e := newMigrateEnv(t)
 	p := filepath.Join(e.apps, "crm", "models", "tiket.rk")
 	model := "# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.4/model.json\n" +
@@ -493,7 +495,8 @@ func TestSoftDeleteTableIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	res = e.mustMigrate(MigrateOpts{Source: "test"})
-	if len(res.Steps) != 2 || !strings.Contains(e.indexDef("r_tiket_kode_uniq"), "ON public.r_tiket ") {
+	// a partitioned table's index reads ON ONLY (schema and database mode, contract 0160)
+	if len(res.Steps) != 2 || !strings.Contains(strings.Replace(e.indexDef("r_tiket_kode_uniq"), "ON ONLY ", "ON ", 1), "ON public.r_tiket ") {
 		t.Fatalf("re-add: %v; index %q", res.Statements, e.indexDef("r_tiket_kode_uniq"))
 	}
 	if res = e.mustMigrate(MigrateOpts{Source: "test"}); len(res.Steps) != 0 {
@@ -516,6 +519,7 @@ func TestSoftDeleteIndexNames(t *testing.T) {
 		t.Fatalf("name %q (%d bytes), reverse %q", to, len(to), steps[1].Reverse)
 	}
 
+	skipUniquesOffParent(t)
 	e := newMigrateEnv(t)
 	e.mustMigrate(MigrateOpts{Source: "test"})
 	if _, err := e.db.Exec(e.ctx, `alter table r_deal add column _del_20261001_old text; create index r_deal_old_idx on r_deal (org_id, _del_20261001_old)`); err != nil {
@@ -563,5 +567,15 @@ func TestMigrateNamesSubmittedDocumentsLeft(t *testing.T) {
 	}
 	if len(sub) != 1 || !strings.Contains(sub[0], "r_gone_sales holds 2 submitted document(s)") {
 		t.Fatalf("notes %v", res.Notes)
+	}
+}
+
+// skipUniquesOffParent skips a test of the planner's primary key and unique index names on a model table in database
+// mode, where the parent has none: they live in the org databases and the holding partition (contract 0160 §4), which
+// TestIsolationDatabase covers.
+func skipUniquesOffParent(t *testing.T) {
+	t.Helper()
+	if testdb.Isolation() == IsolationDatabase {
+		t.Skip("database mode keeps primary keys and unique indexes off the parent table (contract 0160 §4)")
 	}
 }

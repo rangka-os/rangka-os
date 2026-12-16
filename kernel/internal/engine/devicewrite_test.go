@@ -473,7 +473,7 @@ func TestMigrateAddsCreatedDevice(t *testing.T) {
 		}
 	}
 	has := func() bool {
-		res, err := db.Query(ctx, `select 1 from information_schema.columns where table_name = 'r_penjualan' and column_name = 'created_device'`)
+		res, err := db.Query(ctx, `select 1 from information_schema.columns where table_schema = 'public' and table_name = 'r_penjualan' and column_name = 'created_device'`)
 		if err != nil {
 			t.Fatal(err)
 		}

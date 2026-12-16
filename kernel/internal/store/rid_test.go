@@ -61,7 +61,7 @@ func TestRIDOnlineBackfill(t *testing.T) {
 	if e.count("select count(*) from r_lead where _rid is null") != 0 || e.count("select count(distinct _rid) from r_lead") != 12001 {
 		t.Fatal("uids missing or repeated")
 	}
-	if nn := e.count(`select count(*) from information_schema.columns where table_name = 'r_lead' and column_name = '_rid' and is_nullable = 'NO'`); nn != 1 {
+	if nn := e.count(`select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'r_lead' and column_name = '_rid' and is_nullable = 'NO'`); nn != 1 {
 		t.Fatal("the column is not made not null after the backfill")
 	}
 	if e.count(`select count(*) from pg_constraint where conname like '%_rid_nn'`) != 0 {
@@ -111,7 +111,7 @@ func (e *migrateEnv) filledState(rows int64) {
 	if n := e.count("select count(distinct _rid) from r_lead"); n != rows {
 		e.t.Fatalf("%d distinct uids, want %d", n, rows)
 	}
-	if n := e.count(`select count(*) from information_schema.columns where table_name = 'r_lead' and column_name = '_rid' and is_nullable = 'NO'`); n != 1 {
+	if n := e.count(`select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'r_lead' and column_name = '_rid' and is_nullable = 'NO'`); n != 1 {
 		e.t.Fatal("the column is not not null")
 	}
 	if n := e.count(`select count(*) from pg_constraint where conname like '%_rid_nn'`); n != 0 {
@@ -384,7 +384,7 @@ func TestRIDBackfillHeldTableMovesOn(t *testing.T) {
 	if n := e.count("select count(*) from r_lead where _rid is null"); n != 0 {
 		t.Fatalf("r_lead left with %d empty rows behind the held r_deal row", n)
 	}
-	if n := e.count(`select count(*) from information_schema.columns where table_name = 'r_lead' and column_name = '_rid' and is_nullable = 'NO'`); n != 1 {
+	if n := e.count(`select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'r_lead' and column_name = '_rid' and is_nullable = 'NO'`); n != 1 {
 		t.Fatal("r_lead not made not null")
 	}
 	w.Rollback(ctx)
@@ -547,6 +547,9 @@ func TestRIDBackfillStaleOrgSession(t *testing.T) {
 		`do $$ begin if not exists (select 1 from pg_roles where rolname = 'rk_rid_probe') then create role rk_rid_probe nosuperuser nobypassrls; end if; end $$`,
 		`grant usage on schema public to rk_rid_probe`,
 		`alter table r_lead owner to rk_rid_probe`,
+		// in schema and database mode (contract 0160) its partitions are the owner's too
+		`do $$ declare p regclass; begin for p in select inhrelid::regclass from pg_inherits where inhparent = 'r_lead'::regclass loop
+			execute 'alter table ' || p || ' owner to rk_rid_probe'; execute 'grant usage on schema ' || (select relnamespace::regnamespace from pg_class where oid = p) || ' to rk_rid_probe'; end loop; end $$`,
 	} {
 		if _, err := e.db.Exec(ctx, q); err != nil {
 			t.Fatal(err)

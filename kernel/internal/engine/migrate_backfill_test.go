@@ -126,7 +126,7 @@ func TestMigrateBackfillUniqueClash(t *testing.T) {
 			t.Fatalf("error %q does not name %q", err, want)
 		}
 	}
-	res, err := p.e.DB.Query(p.ctx, "select count(*) from information_schema.columns where table_name = 'r_recipe' and column_name = 'active_product'")
+	res, err := p.e.DB.Query(p.ctx, "select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'r_recipe' and column_name = 'active_product'")
 	if err != nil || res.Rows[0][0].(int64) != 0 {
 		t.Fatalf("the refused migration left the column: %v %v", res, err)
 	}

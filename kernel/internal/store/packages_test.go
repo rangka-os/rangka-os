@@ -239,7 +239,7 @@ func TestDataStepRenameField(t *testing.T) {
 		t.Fatalf("rk_package_steps: %v", r.Rows)
 	}
 	// the index on amount follows the column, so no second index is made on value
-	if n := scalar(t, ctx, db, "select count(*) from pg_indexes where tablename = 'r_deal' and indexdef like '%(org_id, value)%'"); n.(int64) != 1 {
+	if n := scalar(t, ctx, db, "select count(*) from pg_indexes where schemaname = 'public' and tablename = 'r_deal' and indexdef like '%(org_id, value)%'"); n.(int64) != 1 {
 		t.Errorf("%v indexes on r_deal.value", n)
 	}
 }
@@ -252,10 +252,10 @@ func TestDataStepRenameModel(t *testing.T) {
 	if v := scalar(t, ctx, db, "select subject from r_task where name = 'A-1'"); v != "Telepon" {
 		t.Errorf("r_task row: %v", v)
 	}
-	if n := scalar(t, ctx, db, "select count(*) from pg_policies where tablename = 'r_task' and policyname = 'rk_org'"); n.(int64) != 1 {
+	if n := scalar(t, ctx, db, "select count(*) from pg_policies where schemaname = 'public' and tablename = 'r_task' and policyname = 'rk_org'"); n.(int64) != 1 {
 		t.Error("r_task lost its rk_org policy")
 	}
-	if v := scalar(t, ctx, db, "select relforcerowsecurity from pg_class where relname = 'r_task'"); v != true {
+	if v := scalar(t, ctx, db, "select relforcerowsecurity from pg_class where relnamespace = 'public'::regnamespace and relname = 'r_task'"); v != true {
 		t.Error("r_task has no forced row-level security")
 	}
 	if n := scalar(t, ctx, db, "select count(*) from pg_indexes where tablename = 'r_task' and indexname like 'r_activity%'"); n.(int64) != 0 {

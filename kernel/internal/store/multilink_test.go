@@ -13,6 +13,7 @@ import (
 
 	"github.com/rangka-os/rangka-os/kernel/internal/meta"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
+	"github.com/rangka-os/rangka-os/kernel/internal/testdb"
 )
 
 // watchersField is a multilink on the deal model of the copied apps (contract 0115).
@@ -88,11 +89,12 @@ func TestMultilinkMigration(t *testing.T) {
 	if e.column("r_deal", "watchers") != "" {
 		t.Fatal("r_deal got a watchers column")
 	}
-	if e.count("select count(*) from pg_class where relname = 'r_deal__watchers' and relrowsecurity and relforcerowsecurity") != 1 ||
-		e.count("select count(*) from pg_policies where tablename = 'r_deal__watchers' and policyname = 'rk_org'") != 1 {
+	if e.count("select count(*) from pg_class where relnamespace = 'public'::regnamespace and relname = 'r_deal__watchers' and relrowsecurity and relforcerowsecurity") != 1 ||
+		e.count("select count(*) from pg_policies where schemaname = 'public' and tablename = 'r_deal__watchers' and policyname = 'rk_org'") != 1 {
 		t.Fatal("r_deal__watchers has no row-level security")
 	}
-	if e.count(`select count(*) from pg_index x join pg_class c on c.oid = x.indrelid where c.relname = 'r_deal__watchers' and x.indisprimary`) != 1 {
+	// database mode keeps the key off the parent, on the holding partition and in the org databases (contract 0160 §4)
+	if testdb.Isolation() != IsolationDatabase && e.count(`select count(*) from pg_index x join pg_class c on c.oid = x.indrelid where c.relnamespace = 'public'::regnamespace and c.relname = 'r_deal__watchers' and x.indisprimary`) != 1 {
 		t.Fatal("r_deal__watchers has no primary key")
 	}
 	if again := e.mustMigrate(MigrateOpts{Source: "test"}); len(again.Steps) != 0 {

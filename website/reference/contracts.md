@@ -109,6 +109,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0150](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0150-assignment-rules.md) | Assignment rules: `assign:` on a model hands new records to a role or people in turn (round-robin or least open), inside the write | implemented |
 | [0151](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0151-follow-tags-and-share.md) | Follow a record, free tags with a list filter, and share one record with one person | implemented |
 | [0154](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0154-background-reports.md) | Background reports: a report or pivot run as a job, kept 24 hours, cached by its input and the person's scope, announced when ready | implemented |
+| [0153](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0153-ldap-sign-in-and-saml-group-gate.md) | LDAP and Active Directory sign-in: search-then-bind over LDAPS or StartTLS with a sealed service account, groups to roles, the password throttle and two-factor; `require_group` refuses and deprovisions on SAML and LDAP; SAML certificate view for rotation | implemented |
 
 The base contract (v0) follows.
 

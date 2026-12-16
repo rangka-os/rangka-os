@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -126,8 +127,15 @@ func TestWebPagesPublic(t *testing.T) {
 	if r := cond.do("GET", "/p/kopi-senja", nil); r.Status != 304 || len(r.Body) != 0 {
 		t.Fatalf("304 = %d %s", r.Status, r.Body)
 	}
+	// gzip when asked for, with its own ETag; the body is the same page
+	gzc := e.customer()
+	gzc.hdr = http.Header{"Accept-Encoding": {"gzip"}, "X-Forwarded-For": {"10.8.0.3"}}
+	if r := gzc.do("GET", "/p/kopi-senja/beranda", nil); r.Header.Get("Content-Encoding") != "gzip" || !strings.HasSuffix(r.Header.Get("ETag"), `-gz"`) ||
+		r.Header.Get("Vary") != "Accept-Encoding" || !strings.Contains(gunzip(t, r.Body), "<h1>Kopi Senja</h1>") {
+		t.Fatalf("gzip: %v", r.Header)
+	}
 	// views count GETs of the page, not a 304
-	if v := e.scalar(`select views from rk_portal_links where page = 'beranda'`); v != int64(3) {
+	if v := e.scalar(`select views from rk_portal_links where page = 'beranda'`); v != int64(4) {
 		t.Fatalf("views = %v", v)
 	}
 	// without a configured address: no canonical, no absolute og:image, and the page is revalidated
@@ -491,4 +499,17 @@ func TestWebPagesChangeSetRisk(t *testing.T) {
 	if bad["status"] != "invalid" || !strings.Contains(fmt.Sprint(bad["validation"]), "web_page_ref") {
 		t.Fatalf("bad block = %v", bad)
 	}
+}
+
+func gunzip(t *testing.T, b []byte) string {
+	t.Helper()
+	zr, err := gzip.NewReader(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
 }

@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -348,6 +350,11 @@ func (s *Server) webServe(w http.ResponseWriter, r *http.Request, p *meta.Portal
 	}
 	webHeaders(w, true, cache)
 	h := w.Header()
+	h.Set("Vary", "Accept-Encoding")
+	gz := webAcceptsGzip(r)
+	if gz { // a page is mostly text: about a quarter of the bytes on a slow phone network
+		etag = strings.TrimSuffix(etag, `"`) + `-gz"`
+	}
 	h.Set("ETag", etag)
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", webCSP)
@@ -356,10 +363,31 @@ func (s *Server) webServe(w http.ResponseWriter, r *http.Request, p *meta.Portal
 		return
 	}
 	s.portalViewed(ctx, r, hit, "page")
+	if gz {
+		var buf bytes.Buffer
+		zw, _ := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+		zw.Write(body)
+		zw.Close()
+		body = buf.Bytes()
+		h.Set("Content-Encoding", "gzip")
+	}
+	h.Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
 		w.Write(body)
 	}
+}
+
+// webAcceptsGzip: the request's Accept-Encoding names gzip without q=0.
+func webAcceptsGzip(r *http.Request) bool {
+	for _, part := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
+		enc, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		if strings.EqualFold(strings.TrimSpace(enc), "gzip") {
+			q := strings.ReplaceAll(strings.TrimSpace(params), " ", "")
+			return q != "q=0" && q != "q=0.0" && q != "q=0.00" && q != "q=0.000"
+		}
+	}
+	return false
 }
 
 // webETagMatch: an If-None-Match list holds etag (weak or strong) or "*".

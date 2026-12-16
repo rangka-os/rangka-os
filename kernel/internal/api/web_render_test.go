@@ -3,6 +3,7 @@ package api
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +61,13 @@ func TestWebHelpers(t *testing.T) {
 	for in, want := range map[string]string{"Menu baru: kopi pandan!": "menu-baru-kopi-pandan", "  ": "tulisan", "Kafé Ümit 2026": "kaf-mit-2026", strings.Repeat("a", 90): strings.Repeat("a", 80)} {
 		if got := webSlugify(in); got != want {
 			t.Errorf("webSlugify(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for ae, want := range map[string]bool{"gzip": true, "br, gzip;q=0.8": true, "gzip;q=0": false, "identity": false, "": false, "GZIP": true} {
+		r, _ := http.NewRequest("GET", "/", nil)
+		r.Header.Set("Accept-Encoding", ae)
+		if webAcceptsGzip(r) != want {
+			t.Errorf("webAcceptsGzip(%q) != %v", ae, want)
 		}
 	}
 	if !webETagMatch(`W/"abc", "def"`, `"abc"`) || !webETagMatch("*", `"x"`) || webETagMatch(`"abd"`, `"abc"`) {

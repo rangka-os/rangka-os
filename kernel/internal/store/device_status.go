@@ -16,13 +16,40 @@ const DeviceOfflineAfter = 15 * time.Minute
 // SetDeviceStatus stores a device's last heartbeat, marks it seen, and closes its open device_offline exception, in
 // one statement (audit F6).
 func SetDeviceStatus(ctx context.Context, q pg.Querier, org, device string, status map[string]any, at time.Time) error {
-	_, err := q.Query(ctx, `with d as (
-			update rk_devices set status = $3, status_at = $4, last_seen_at = $4 where org_id = $1 and id = $2 returning id)
-		update rk_exceptions set resolved_by = 'device', resolved_at = $4,
-			detail = detail || jsonb_build_object('back_at', $4::timestamptz)
-		where org_id = $1 and device = $2 and kind = 'device_offline' and resolved_at is null and exists (select 1 from d)`,
-		org, device, pg.JSON{V: status}, at)
+	_, err := SwapDeviceStatus(ctx, q, org, device, status, at)
 	return err
+}
+
+// DeviceBefore is a device as it was before a heartbeat: its outlet and name, and the status it had (nil before its
+// first heartbeat, or when the device is not found).
+type DeviceBefore struct {
+	Found        bool
+	Outlet, Name string
+	Code         string
+	Status       map[string]any
+}
+
+// SwapDeviceStatus is SetDeviceStatus that also returns the device as it was, read under the row's lock, so two
+// heartbeats of one device at once each see the other's status, never the same one twice (contract 0162 §1: a printer
+// whose paper runs out is told once).
+func SwapDeviceStatus(ctx context.Context, q pg.Querier, org, device string, status map[string]any, at time.Time) (DeviceBefore, error) {
+	res, err := q.Query(ctx, `with old as (
+			select id, outlet, name, code, status from rk_devices where org_id = $1 and id = $2 for update),
+		d as (
+			update rk_devices set status = $3, status_at = $4, last_seen_at = $4 where org_id = $1 and id = $2 returning id),
+		x as (
+			update rk_exceptions set resolved_by = 'device', resolved_at = $4,
+				detail = detail || jsonb_build_object('back_at', $4::timestamptz)
+			where org_id = $1 and device = $2 and kind = 'device_offline' and resolved_at is null and exists (select 1 from d))
+		select outlet, name, code, status from old`,
+		org, device, pg.JSON{V: status}, at)
+	if err != nil || len(res.Rows) == 0 {
+		return DeviceBefore{}, err
+	}
+	r := res.Rows[0]
+	b := DeviceBefore{Found: true, Outlet: str(r[0]), Name: str(r[1]), Code: str(r[2])}
+	b.Status, _ = r[3].(map[string]any)
+	return b, nil
 }
 
 // RaiseOfflineDevices records a device_offline exception for every paired device whose last heartbeat is older than

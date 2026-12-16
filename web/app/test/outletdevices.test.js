@@ -34,3 +34,12 @@ test("words: update states, device statuses and drivers; anything else reads unk
   assert.deepStrictEqual(["ok", "error", "disabled", "x"].map(P.deviceStatusText), ["Tersambung", "Bermasalah", "Dimatikan", "Belum dibuka"]);
   assert.deepStrictEqual(["scanner", "scale", "laser"].map(P.driverText), ["Pemindai barcode", "Timbangan", "Perangkat lain"]);
 });
+
+test("printerFlags: rangka-edge's real-time printer status (contract 0162 §1); none for an older agent", () => {
+  const f = (p) => plain(P.printerFlags(p)).map((x) => x.text + "/" + x.tone);
+  assert.deepStrictEqual(f({ name: "Kasir", status: "ok", error: "" }), []);
+  assert.deepStrictEqual(f({ status: "ok", paper: "ok", cover: "closed", online: true }), []);
+  assert.deepStrictEqual(f({ status: "ok", paper: "near_end", cover: "closed", online: true }), ["Kertas hampir habis/draft"]);
+  assert.deepStrictEqual(f({ status: "error", paper: "out", cover: "open", online: false }), ["Kertas habis/bad", "Tutup printer terbuka/bad", "Offline/bad"]);
+  assert.deepStrictEqual(f(null), []);
+});

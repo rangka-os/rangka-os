@@ -1096,6 +1096,57 @@ def test_counter_scanner_and_scale_through_rangka_edge(browser, ctx):
 
 
 
+def test_printer_paper_and_cover_from_rangka_edge_heartbeat(browser, ctx):
+    """Contract 0162 §1 (rangka-edge#12): rangka-edge's heartbeat says a printer's paper is near its end, then out with
+    the cover open and the printer offline. Pengaturan › Perangkat outlet shows each in words (Kertas hampir habis,
+    Kertas habis, Tutup printer terbuka, Offline) beside the printer, and the owner gets one notice that the paper ran
+    out, however often the heartbeat repeats it."""
+    import hashlib
+    code = "PRNT2345"
+    r = subprocess.run(["psql", ctx["db"], "-v", "ON_ERROR_STOP=1", "-q", "-c",
+                        "insert into rk_device_codes (code_hash, org_id, outlet, created_by, expires_at) values ('%s', 'site', 'Pusat', '%s', now() + interval '15 minutes')"
+                        % (hashlib.sha256(code.encode()).hexdigest(), OWNER[0])], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+
+    def call(path, body, token=None):
+        hdr = {"Content-Type": "application/json", "Rangka-Edge-Sync": "v1"}
+        if token:
+            hdr["Authorization"] = "Bearer " + token
+        req = urllib.request.Request(ctx["base"] + path, data=json.dumps(body).encode(), headers=hdr, method="POST")
+        with urllib.request.urlopen(req, timeout=30) as res:
+            return json.loads(res.read() or b"{}")
+
+    token = call("/api/v1/edge/register", {"pairing_code": code, "device": {"name": "Kasir printer", "platform": "windows/amd64", "version": "1.6.0"}})["token"]
+
+    def beat(printer):
+        call("/api/v1/edge/heartbeat", {"version": "rangka-edge 1.6.0", "platform": "windows/amd64", "queue": {"pending": 0, "rejected": 0},
+                                        "shift_open": True, "printers": [printer]}, token)
+
+    beat({"name": "Kasir 80", "status": "ok", "error": "", "paper": "near_end", "cover": "closed", "online": True, "checked_at": "2026-12-16T02:00:00Z"})
+    o, p = page_for(browser, ctx, OWNER, PHONE)
+    p.goto("/app/#/pengaturan/perangkat")
+    card = p.locator(".ap-odev-card", has_text="Kasir printer")
+    card.wait_for(timeout=10000)
+    printer = card.get_by_role("listitem").filter(has_text="Kasir 80")
+    txt = printer.inner_text()
+    assert "Kertas hampir habis" in txt and "Dicek" in txt and "Kertas habis" not in txt, txt
+    out = {"name": "Kasir 80", "status": "error", "error": "printer paper is out", "paper": "out", "cover": "open", "online": False, "checked_at": "2026-12-16T02:01:00Z"}
+    for _ in range(3):
+        beat(out)
+    p.reload()
+    card.wait_for(timeout=10000)
+    txt = printer.inner_text()
+    for want in ("Kertas habis", "Tutup printer terbuka", "Offline", "printer paper is out"):
+        assert want in txt, (want, txt)
+    assert "Kertas hampir habis" not in txt, txt
+    shot(ctx, p, "perangkat-outlet-printer-phone")
+    notices = o.request.get("/api/v1/notices?limit=50").json()
+    items = notices.get("items") or notices.get("data") or []
+    paper = [n for n in items if n.get("kind") == "kernel.devices.paper_out"]
+    assert len(paper) == 1 and paper[0]["title"] == "Kertas printer habis di Pusat", items
+    o.close()
+
+
 def test_clock_in_outside_with_reason_then_out(browser, ctx):
     o, _ = page_for(browser, ctx, OWNER, DESK)
     c, p = phone_for(browser, ctx, PEKERJA, geo={"latitude": -6.21, "longitude": 106.8, "accuracy": 12})

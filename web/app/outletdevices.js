@@ -9,7 +9,10 @@
  * config (update: {manifest_url, version}) and still checks every signature itself.
  *
  * Pure helpers (test/outletdevices.test.js): outletGroups, updateDraft, updateBody, updateProblem, updateStateText,
- * deviceStatusText, driverText.
+ * deviceStatusText, driverText, printerFlags.
+ *
+ * A printer rangka-edge asks for its real-time status (DLE EOT, contract 0162 §1) also shows its paper (hampir habis,
+ * habis), an open cover, offline, and when it was last checked.
  */
 (function (global) {
   "use strict";
@@ -64,8 +67,20 @@
   var DRIVERS = { scanner: T("Pemindai barcode"), scale: T("Timbangan") };
   function driverText(d) { return DRIVERS[d] || T("Perangkat lain"); }
 
+  /** A printer's real-time state from rangka-edge (contract 0162 §1): [{text, tone}] for each problem it reports, paper
+   * first, then the cover and offline (each a word on screen, so a screen reader reads it with the printer); [] when it reports none or sent no real-time fields (an older agent, a browser). */
+  function printerFlags(p) {
+    var out = [];
+    if (!p) return out;
+    if (p.paper === "out") out.push({ text: T("Kertas habis"), tone: "bad" });
+    else if (p.paper === "near_end") out.push({ text: T("Kertas hampir habis"), tone: "draft" });
+    if (p.cover === "open") out.push({ text: T("Tutup printer terbuka"), tone: "bad" });
+    if (p.online === false) out.push({ text: T("Offline"), tone: "bad" });
+    return out;
+  }
+
   RA.outletDevicesPure = { outletGroups: outletGroups, updateDraft: updateDraft, updateBody: updateBody, updateProblem: updateProblem,
-    updateStateText: updateStateText, deviceStatusText: deviceStatusText, driverText: driverText };
+    updateStateText: updateStateText, deviceStatusText: deviceStatusText, driverText: driverText, printerFlags: printerFlags };
 
   /* ================================================================ views */
   var React = global.React, R = global.Rangka;
@@ -84,7 +99,11 @@
       h("p", { className: "ap-muted" }, d.status_at ? T("Terakhir lapor {when}", { when: when(d.status_at) }) + (s.version ? " · " + T("versi {v}", { v: s.version }) : "") +
         (q.pending ? " · " + T("{n} menunggu dikirim", { n: q.pending }) : "") : T("Belum pernah lapor")),
       printers.length ? h("ul", { className: "ap-odev-list", "aria-label": T("Printer") }, printers.map(function (x, i) {
-        return h("li", { key: "p" + i }, h("span", null, x.name || T("Printer")), h(R.Lozenge, { tone: tone(x.status) }, deviceStatusText(x.status)), x.error ? h("small", null, x.error) : null);
+        var flags = printerFlags(x);
+        return h("li", { key: "p" + i },
+          h("span", null, x.name || T("Printer")), h(R.Lozenge, { tone: tone(x.status) }, deviceStatusText(x.status)),
+          flags.map(function (f, j) { return h(R.Lozenge, { key: "f" + j, tone: f.tone }, f.text); }),
+          x.error ? h("small", null, x.error) : null, x.checked_at ? h("small", null, T("Dicek {when}", { when: when(x.checked_at) })) : null);
       })) : null,
       devices.length ? h("ul", { className: "ap-odev-list", "aria-label": T("Pemindai dan timbangan") }, devices.map(function (x, i) {
         return h("li", { key: "d" + i }, h("span", null, x.name + " · " + driverText(x.driver)), h(R.Lozenge, { tone: tone(x.status) }, deviceStatusText(x.status)),

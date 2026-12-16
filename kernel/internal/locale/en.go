@@ -35,6 +35,10 @@ var english = map[string]string{
 	"perangkat kasir tidak terhubung": "till device offline",
 	"lainnya":                         "other",
 
+	// printers of paired devices (contract 0162 §1)
+	"Kertas printer habis di {outlet}": "Printer paper ran out at {outlet}",
+	"Printer {printer} di perangkat {device} kehabisan kertas. Ganti gulungan kertasnya agar struk bisa dicetak lagi.": "Printer {printer} on device {device} ran out of paper. Replace the roll so receipts can print again.",
+
 	// follows and shares (contract 0151)
 	"{by} mengubah {name}":                    "{by} changed {name}",
 	"{by} mengajukan {name}":                  "{by} submitted {name}",

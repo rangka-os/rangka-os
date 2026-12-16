@@ -874,6 +874,7 @@ func (e *Engine) NoticeKinds() []NoticeKind {
 		RepeatMadeKind:                       {Kind: RepeatMadeKind, Label: "Salinan otomatis dibuat", Severity: "info"},              // contract 0144 §5
 		RepeatFailedKind:                     {Kind: RepeatFailedKind, Label: "Salinan otomatis gagal", Severity: "warn", Mail: true}, // contract 0144 §5
 		ReminderDueKind:                      {Kind: ReminderDueKind, Label: "Pengingat", Severity: "info", Mail: true},               // contract 0145 §6
+		PaperOutKind:                         {Kind: PaperOutKind, Label: "Kertas printer habis", Severity: "warn", Mail: true},       // contract 0162 §1
 	}
 	for _, a := range reg.Apps {
 		if a.Kind != meta.KindModule || !reg.IsInstalled(a.Name) {

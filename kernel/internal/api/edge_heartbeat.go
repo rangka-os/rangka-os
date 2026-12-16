@@ -17,7 +17,8 @@ import (
 // its scanners and scales and where its self-update stands (contract 0138 §4). The kernel keeps the
 // last one on the device (rk_devices.status, status_at), shows it in GET /api/v1/devices, and a device silent for
 // store.DeviceOfflineAfter while it had a shift open or events queued becomes a device_offline exception for head
-// office (and its hourly notice). A heartbeat closes that exception. Nothing in it changes money or stock.
+// office (and its hourly notice). A heartbeat closes that exception. A printer whose paper runs out (rangka-edge's
+// real-time status, contract 0162 §1) tells the outlet and head office once. Nothing in it changes money or stock.
 
 const (
 	maxHeartbeat  = 16 << 10
@@ -32,14 +33,10 @@ type heartbeatIn struct {
 		Rejected        int        `json:"rejected"`
 		OldestPendingAt *time.Time `json:"oldest_pending_at"`
 	} `json:"queue"`
-	LastPushAt *time.Time `json:"last_push_at"`
-	LastPullAt *time.Time `json:"last_pull_at"`
-	ShiftOpen  bool       `json:"shift_open"`
-	Printers   []struct {
-		Name   string `json:"name"`
-		Status string `json:"status"`
-		Error  string `json:"error"`
-	} `json:"printers"`
+	LastPushAt *time.Time         `json:"last_push_at"`
+	LastPullAt *time.Time         `json:"last_pull_at"`
+	ShiftOpen  bool               `json:"shift_open"`
+	Printers   []heartbeatPrinter `json:"printers"` // with rangka-edge's real-time status (contract 0162 §1)
 	// rangka-edge's scanners and scales and its self-update (contract 0138 §4), optional
 	Devices []struct {
 		Name       string     `json:"name"`
@@ -98,11 +95,7 @@ func (s *Server) edgeHeartbeat(w http.ResponseWriter, r *http.Request, d *auth.D
 	now := s.Engine.Now().UTC()
 	printers := []map[string]any{}
 	for _, p := range in.Printers {
-		st := p.Status
-		if st != "ok" && st != "error" {
-			st = "unknown"
-		}
-		printers = append(printers, map[string]any{"name": clip(p.Name, 64), "status": st, "error": clip(p.Error, 200)})
+		printers = append(printers, printerStatus(p, now))
 	}
 	devices := []map[string]any{}
 	for _, x := range in.Devices {
@@ -129,10 +122,12 @@ func (s *Server) edgeHeartbeat(w http.ResponseWriter, r *http.Request, d *auth.D
 		}
 		status["update"] = map[string]any{"state": st, "version": clip(u.Version, 64), "error": clip(u.Error, 200), "checked_at": u.CheckedAt}
 	}
-	if err := store.SetDeviceStatus(r.Context(), s.DB, d.Org, d.ID, status, now); err != nil {
+	before, err := store.SwapDeviceStatus(r.Context(), s.DB, d.Org, d.ID, status, now)
+	if err != nil {
 		fail(w, err)
 		return
 	}
+	s.noticePaperOut(r.Context(), d.Org, d.ID, before, printers, now)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "server_time": now.Format(time.RFC3339),
 		"offline_after_s": int(store.DeviceOfflineAfter / time.Second)})
 }

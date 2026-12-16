@@ -50,7 +50,7 @@ Console) · Affects: owners (a Console screen, *Profil permintaan*), operators (
 | `at` | when the request started |
 | `method`, `route` | the ServeMux pattern (`GET /api/v1/r/{model}`), never the raw path: it carries record names |
 | `status` | the HTTP status answered (500 for a panic) |
-| `duration_ms` | wall time from the first byte the kernel saw to the handler's return |
+| `duration_ms` | wall time from when the API's handler chain took the request (before sign-in is resolved) to the handler's return |
 | `sql_count`, `sql_ms` | every statement the request ran, kept or not, and their summed time |
 | `request_id`, `actor` | the request id (`X-Request-Id`, 0131) and the member's id |
 | `statements` | up to 200: `seq` (order in the request), `sql`, `ms`, `rows`, `params` (how many), `error` (the SQLSTATE) |
@@ -185,6 +185,7 @@ route answers 403.
 - `kernel/internal/server/profiler_test.go` (database): owner only (member 403, token owner allowed), start → requests
   recorded with route, status, statements and no values (a record saved with a distinctive value: the value appears in
   no stored row), another organisation's requests not recorded, stop, summary and request lists, filters and
-  `bad_filter`, delete, 404 across organisations, the event reaching another instance's profiler.
+  `bad_filter`, delete, 404 across organisations, the `profile` event reaching the realtime hub (another instance's
+  reload is `Changed`, tested in the profiler package).
 - `web/console/test/profiler.test.js`: grouping statements, formatting; `web/console/test_console.py`: the screen in
   demo mode at 1440 and 390 px, start, a request's drawer, stop.

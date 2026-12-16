@@ -108,6 +108,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0152](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0152-impersonation-for-support.md) | Impersonation for support: an owner, or the host's support team under the owner's grant, views the app as a member, read only unless writes are asked for, time-boxed, with a banner, a notice to the member and every audit entry naming who was there | implemented |
 | [0150](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0150-assignment-rules.md) | Assignment rules: `assign:` on a model hands new records to a role or people in turn (round-robin or least open), inside the write | implemented |
 | [0151](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0151-follow-tags-and-share.md) | Follow a record, free tags with a list filter, and share one record with one person | implemented |
+| [0154](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0154-background-reports.md) | Background reports: a report or pivot run as a job, kept 24 hours, cached by its input and the person's scope, announced when ready | implemented |
 
 The base contract (v0) follows.
 

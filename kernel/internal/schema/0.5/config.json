@@ -16,9 +16,38 @@
     },
     "currency": {
       "enum": [
-        "IDR"
+        "IDR",
+        "AED",
+        "AUD",
+        "BHD",
+        "BND",
+        "CAD",
+        "CHF",
+        "CNY",
+        "DKK",
+        "EUR",
+        "GBP",
+        "HKD",
+        "INR",
+        "JPY",
+        "KRW",
+        "KWD",
+        "MYR",
+        "NOK",
+        "NZD",
+        "OMR",
+        "PHP",
+        "QAR",
+        "SAR",
+        "SEK",
+        "SGD",
+        "THB",
+        "TWD",
+        "USD",
+        "VND"
       ],
-      "default": "IDR"
+      "default": "IDR",
+      "description": "Base currency of the organisation (contract 0159): currency fields and the twins of money fields hold whole minor units of it (IDR: whole rupiah; USD: cents). It cannot change once the organisation has been synced. PPN (tax:), terbilang in rupiah, QRIS and XML tax files are for IDR only."
     },
     "timezone": {
       "type": "string",

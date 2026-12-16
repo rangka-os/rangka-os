@@ -205,3 +205,6 @@ func ValidCode(code string) bool {
 	}
 	return true
 }
+
+// Equal reports d == o.
+func (d Decimal) Equal(o Decimal) bool { return d.Cmp(o) == 0 }

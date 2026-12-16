@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# Contract 0159 tests: a rate feed on a test host (shaped like a central bank's daily rates: a list of currency, rate
+# and date); the server tests answer it with a fake transport.
+name: kurs_mock
+label: {id: Kurs uji}
+summary: {id: Penghubung uji untuk kurs harian.}
+version: 1.0.0
+hosts: [api.kurs.test]
+limits: {rate: 100 per minute}
+auth:
+  type: token
+  fields:
+    - {name: api_key, label: {id: Kunci API}, secret: true, required: true}
+triggers:
+  - name: rate_published
+    label: {id: Kurs baru terbit}
+    via: webhook
+    emit:
+      currency: currency
+      rate: rate
+      date: date
+actions:
+  - name: latest
+    label: {id: Kurs terbaru}
+    request:
+      method: GET
+      url: https://api.kurs.test/v1/latest?base={input.base}
+      headers: {Authorization: 'Bearer {auth.api_key}'}
+    input:
+      - {name: base, type: data, required: true}
+    output:
+      rates: rates

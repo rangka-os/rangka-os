@@ -364,6 +364,11 @@ func (v *validator) steps(p, at string, steps any, all map[string]vis) {
 				v.parens(p, w+"/return", st[k])
 			}
 		}
+		if fx, ok := st["fx_rate"].(map[string]any); ok { // contract 0159 §4
+			for _, fk := range sortedKeys(fx) {
+				v.parens(p, w+"/fx_rate/"+fk, fx[fk])
+			}
+		}
 		for _, k := range []string{"then", "else", "do", "on_fail"} {
 			v.steps(p, w+"/"+k, st[k], all)
 		}
@@ -941,6 +946,7 @@ func (v *validator) site(all map[string]vis) {
 				}
 			}
 		}
+		v.currencyConfig(cfg.Path, c) // contract 0159 §5
 		// PKP status moved to tax.pkp (contract 0010 §8): an org: pkp key is read by nothing, so say so
 		pkpAt := []dppAt{{"org/pkp", asMap(c["org"])}}
 		for _, id := range sortedKeys(asMap(c["orgs"])) {

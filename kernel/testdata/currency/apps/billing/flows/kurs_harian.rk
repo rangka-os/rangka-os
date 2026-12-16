@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+# Contract 0159 §4: the daily rate feed. The connector's answer is a list of {currency, rate, date}; each becomes the
+# organisation's rate of that day (source flow:kurs_harian).
+name: kurs_harian
+label: {id: Kurs harian}
+schedule: "0 8 * * *"
+steps:
+  - call: kurs_mock.latest
+    with: {base: "'IDR'"}
+    answer: kurs
+  - for_each: kurs.rates
+    as: r
+    do:
+      - fx_rate: {currency: r.currency, rate: r.rate, date: r.date}

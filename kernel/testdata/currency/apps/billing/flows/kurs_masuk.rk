@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+# Contract 0159 §4: a rate the vendor pushes (a webhook) becomes the organisation's rate of that day.
+name: kurs_masuk
+label: {id: Kurs masuk}
+on: kurs_mock.rate_published
+steps:
+  - fx_rate: {currency: event.currency, rate: event.rate, date: event.date}

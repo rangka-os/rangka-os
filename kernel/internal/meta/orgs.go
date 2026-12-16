@@ -225,6 +225,9 @@ func (r *Registry) TaxSettings(org string) map[string]any {
 	// (DPP nilai lain, PMK 83/2012 for jasa penyediaan tenaga kerja). Default false: PPN on the whole invoice.
 	feeOnly, _ := out["ppn_fee_only"].(bool)
 	out["ppn_fee_only"] = feeOnly
+	if !r.IsRupiahOrg(org) {
+		return noRupiahTax(out)
+	}
 	return out
 }
 

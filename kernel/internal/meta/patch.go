@@ -16,7 +16,7 @@ const PatchMaxSteps = 50
 
 // PatchRefusedSteps are the flow steps a patch may not use (validator patch_step, contract 0134 §3): they leave the
 // migration's transaction or the kernel, pause, run steps not checked as a patch, or move a workflow state.
-var PatchRefusedSteps = []string{"notify", "call", "emit", "wait", "approve", "run_flow", "transition"}
+var PatchRefusedSteps = []string{"notify", "call", "emit", "wait", "approve", "run_flow", "transition", "fx_rate"}
 
 // Patch is one patch file of a unit.
 type Patch struct {

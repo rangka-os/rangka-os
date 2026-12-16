@@ -1898,6 +1898,9 @@ def money_by_flow(connector, flows, sensitive, mapping_target=None):
                 # run_flow (contract 0117 §4): the other flow's writes are not followed here, so it fails closed
                 if isinstance(s.get("run_flow"), str) and s["run_flow"]:
                     st["unresolved"] = True
+                # an exchange rate (contract 0159 §4) changes the base amount of every foreign document saved after it
+                if s.get("fx_rate") is not None:
+                    st["unresolved"] = True
                 for k in ("then", "else", "do", "on_fail"):
                     walk(s.get(k))
 
@@ -4473,6 +4476,9 @@ def check_steps(rep, p, at, steps, allmodels, conns, mappings=None, on="", flows
                     parens(rep, p, f"{w}/{k}/{fk}", st[k][fk])
             elif k == "return":
                 parens(rep, p, f"{w}/return", st.get(k))
+        if isinstance(st.get("fx_rate"), dict):  # contract 0159 §4
+            for fk in sorted(st["fx_rate"]):
+                parens(rep, p, f"{w}/fx_rate/{fk}", st["fx_rate"][fk])
         for k in ("then", "else", "do", "on_fail"):
             check_steps(rep, p, f"{w}/{k}", st.get(k), allmodels, conns, mappings, on, flows)
         if isinstance(st.get("do"), list):
@@ -4882,7 +4888,7 @@ def check_translations(rep, V, only, translations):
                         f'the translation of "{k}" must keep its placeholders ({" ".join(want) or "none"}), not ({" ".join(got) or "none"})')
 
 
-PATCH_REFUSED_STEPS = ("notify", "call", "emit", "wait", "approve", "run_flow", "transition")
+PATCH_REFUSED_STEPS = ("notify", "call", "emit", "wait", "approve", "run_flow", "transition", "fx_rate")
 
 
 def load_patches(rep, patches, app, root):
@@ -6416,6 +6422,7 @@ def check_site(rep, V, root, apps, allmodels, sdocs, conns=None, overlays=None, 
             r = tax.get("dpp_ratio") if isinstance(tax, dict) else None
             if isinstance(r, str) and parse_dpp_ratio(r) is None:
                 rep.add("error", cp, where, "bad_dpp_ratio", f'dpp_ratio "{r}" must be two positive whole numbers like 11/12')
+        check_currency_config(rep, cp, cfg)  # contract 0159 §5
         pkp_where = [("org/pkp", cfg.get("org"))]
         for oid in sorted(orgs):
             oc = orgs[oid].get("config") if isinstance(orgs[oid], dict) else None
@@ -6461,6 +6468,23 @@ def check_site(rep, V, root, apps, allmodels, sdocs, conns=None, overlays=None, 
             rep.add("error", dp, "name", "unknown_dashboard", f'"{dn}" is not an installed dashboard{suggest(dn, sorted(dash_app))}')
             continue
         check_dashboard(rep, dp, db, allmodels, set(), allmodels, dash_app[dn])
+
+
+def check_currency_config(rep, cp, cfg):
+    """config.rk's base currencies (contract 0159 §5): a tax: block where the base currency is not IDR is an error
+    (tax_needs_idr), on the site and in an org's config (the org's own currency, else the site's). Twin of
+    validator.currencyConfig."""
+    site = cfg.get("currency") if isinstance(cfg.get("currency"), str) else "IDR"
+    if "tax" in cfg and site != "IDR":
+        rep.add("error", cp, "tax", "tax_needs_idr", f"tax (PPN) is for rupiah amounts; currency is {site}, so remove tax (contract 0159 §5)")
+    orgs = cfg.get("orgs") if isinstance(cfg.get("orgs"), dict) else {}
+    for oid in sorted(orgs):
+        oc = orgs[oid].get("config") if isinstance(orgs[oid], dict) else None
+        if not isinstance(oc, dict):
+            continue
+        code = oc["currency"] if isinstance(oc.get("currency"), str) else site
+        if "tax" in oc and code != "IDR":
+            rep.add("error", cp, f"orgs/{oid}/config/tax", "tax_needs_idr", f'tax (PPN) is for rupiah amounts; org "{oid}" has currency {code}, so remove its tax (contract 0159 §5)')
 
 
 def parse_dpp_ratio(s):

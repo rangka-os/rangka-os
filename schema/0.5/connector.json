@@ -1334,6 +1334,13 @@
       "type": "boolean",
       "description": "Marks a payment, bank or tax service: a company connector that touches money is flagged and gets a higher risk (contract 0033 §4)."
     },
+    "currencies": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^[A-Z]{3}$"},
+      "description": "The base currencies an action's currency inputs may be sent in (contract 0159 §5). Absent: [IDR], because a currency input is whole rupiah in an IDR organisation. The kernel refuses a call from an organisation whose base currency is not listed when the action has a currency input."
+    },
     "certification": {
       "type": "object",
       "required": ["tier"],

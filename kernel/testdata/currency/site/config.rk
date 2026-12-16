@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/config.json
+locale: id-ID
+currency: IDR
+timezone: Asia/Jakarta
+tax: {ppn_rate: 12, dpp_ratio: 11/12, pkp: true}
+apps: [billing]
+plan: dasar
+orgs:
+  toko_idr:
+    name: Toko Rupiah
+  toko_usd:
+    name: Toko Dolar
+    config: {currency: USD}
+  toko_jpy:
+    name: Toko Yen
+    config: {currency: JPY}

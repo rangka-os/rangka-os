@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/config.json
+# Contract 0159: PPN is for rupiah. The site keeps its amounts in USD and sets tax (tax_needs_idr); toko_jpy sets its
+# own tax (tax_needs_idr); toko_idr is IDR again and may set tax; toko_xyz names a code the kernel does not take
+# (schema enum).
+locale: en-US
+currency: USD
+timezone: Asia/Jakarta
+tax: {ppn_rate: 12}
+apps: [billing]
+plan: dasar
+orgs:
+  toko_idr:
+    name: Toko Rupiah
+    config: {currency: IDR, tax: {pkp: true}}
+  toko_jpy:
+    name: Toko Yen
+    config: {currency: JPY, tax: {pkp: true}}
+  toko_xyz:
+    name: Toko Entah
+    config: {currency: XYZ}

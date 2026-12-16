@@ -1,0 +1,11 @@
+billing/app.rk:1:1  warn   deprecated_layout  (root)  0.4 app.rk: split into modules/billing/module.rk and an app (contract 0001)
+billing/flows/kurs_harian.rk:7:5  error  schema  steps/0  {'fx_rate': {'currency': "'USD'"}} is not valid under any of the given schemas
+billing/flows/kurs_harian.rk:8:40  error  cel_syntax  steps/1/fx_rate/rate  unbalanced parentheses in `(1.08`
+../site/config.rk:20:24  error  schema  orgs/toko_xyz/config/currency  'XYZ' is not one of ['IDR', 'AED', 'AUD', 'BHD', 'BND', 'CAD', 'CHF', 'CNY', 'DKK', 'EUR', 'GBP', 'HKD', 'INR', 'JPY', 'KRW', 'KWD', 'MYR', 'NOK', 'NZD', 'OM…
+../site/config.rk:8:6  error  tax_needs_idr  tax  tax (PPN) is for rupiah amounts; currency is USD, so remove tax (contract 0159 §5)
+../site/config.rk:17:34  error  tax_needs_idr  orgs/toko_jpy/config/tax  tax (PPN) is for rupiah amounts; org "toko_jpy" has currency JPY, so remove its tax (contract 0159 §5)
+../site/config.rk:13:5  warn   letterhead_missing  orgs/toko_idr  org "toko_idr" has no letterheads/toko_idr.rk; its documents print without address, bank or signatory
+../site/config.rk:16:5  warn   letterhead_missing  orgs/toko_jpy  org "toko_jpy" has no letterheads/toko_jpy.rk; its documents print without address, bank or signatory
+../site/config.rk:19:5  warn   letterhead_missing  orgs/toko_xyz  org "toko_xyz" has no letterheads/toko_xyz.rk; its documents print without address, bank or signatory
+
+5 error(s), 4 warning(s)

@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+# Contract 0159: an fx_rate step needs currency and rate (schema), and its expressions must balance (parens).
+name: kurs_harian
+label: {id: Kurs harian}
+schedule: "0 8 * * *"
+steps:
+  - fx_rate: {currency: "'USD'"}
+  - fx_rate: {currency: "'EUR'", rate: "(1.08"}

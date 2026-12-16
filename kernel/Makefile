@@ -49,7 +49,7 @@ validate: build
 # with every consent code), the broken apps copy,
 # the broken apps + broken site (overlays, theme contrast) + broken connectors, and the
 # contract 0001 layout (modules/ + apps/), valid and broken, print formats + letterheads, valid and broken, and
-# processes (contract 0014: the canvas snapshot and a broken set), declared stock moves (contract 0021), valid and broken, work screens (contract 0030), valid and broken, the catalogue keys (contract 0036), valid and broken, and config.modules (contract 0032), valid and broken, kernel notices (contract 0066), valid and broken, system.rk maps (contract 0072), valid and broken, portal pages (contract 0073, booking pages 0130), valid and broken, connector field mappings (contract 0081), valid and broken, reports (contract 0120; valid in the catalogue, broken), outbound webhooks (contract 0092), valid and broken, every field type and check (contract 0111; broken in broken-apps and broken-site), calendar and Gantt views (contract 0118), valid and broken, gallery views (contract 0146), valid and broken, dashboard chart types and filters (contract 0122), valid and broken, app tests (contract 0137), valid and broken, and dynamic links with a select model field (contract 0142), valid and broken, and assignment rules (contract 0150), valid and broken, and virtual models (contract 0157), valid and broken.
+# processes (contract 0014: the canvas snapshot and a broken set), declared stock moves (contract 0021), valid and broken, work screens (contract 0030), valid and broken, the catalogue keys (contract 0036), valid and broken, and config.modules (contract 0032), valid and broken, kernel notices (contract 0066), valid and broken, system.rk maps (contract 0072), valid and broken, portal pages (contract 0073, booking pages 0130), valid and broken, connector field mappings (contract 0081), valid and broken, reports (contract 0120; valid in the catalogue, broken), outbound webhooks (contract 0092), valid and broken, every field type and check (contract 0111; broken in broken-apps and broken-site), calendar and Gantt views (contract 0118), valid and broken, gallery views (contract 0146), valid and broken, dashboard chart types and filters (contract 0122), valid and broken, app tests (contract 0137), valid and broken, and dynamic links with a select model field (contract 0142), valid and broken, and assignment rules (contract 0150), valid and broken, and virtual models (contract 0157), valid and broken, and base currencies and exchange rates (contract 0159), valid and broken.
 # template_error (a template Go's html/template cannot parse) is kernel only: Python has no Go template parser,
 # so the broken print input has no such template.
 compare-python: build compare-scaffold
@@ -142,7 +142,9 @@ compare-python: build compare-scaffold
 	            "testdata/extends/apps --site testdata/extends/site" \
 	            "testdata/broken-extends/apps --site testdata/broken-extends/site" \
 	            "testdata/virtual-models/apps --site testdata/virtual-models/site --connectors testdata/virtual-models/connectors" \
-	            "testdata/broken-virtual-models/apps --site testdata/broken-virtual-models/site --connectors testdata/broken-virtual-models/connectors"; do \
+	            "testdata/broken-virtual-models/apps --site testdata/broken-virtual-models/site --connectors testdata/broken-virtual-models/connectors" \
+	            "testdata/currency/apps --site testdata/currency/site --connectors testdata/currency/connectors" \
+	            "testdata/broken-currency/apps --site testdata/broken-currency/site --connectors testdata/currency/connectors"; do \
 	  python3 ../tools/rangka_validate.py $$args > $$D/py.txt; \
 	  set -- $$args; a=$$1; shift; $(BIN) validate --apps $$a "$$@" > $$D/go.txt; \
 	  if diff $$D/py.txt $$D/go.txt; then echo "identical ($$(tail -1 $$D/go.txt)): $$args"; else rc=1; fi; \

@@ -741,6 +741,43 @@
               "$ref": "model.json#/$defs/name"
             }
           }
+        },
+        {
+          "type": "object",
+          "title": "fx_rate",
+          "description": "Record an exchange rate of the organisation (contract 0159 §4): units of its base currency per one unit of currency, on date (default today). A rate already set for that currency and day is replaced; the source is flow:<this flow>",
+          "required": [
+            "fx_rate"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "fx_rate": {
+              "type": "object",
+              "required": [
+                "currency",
+                "rate"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "currency": {
+                  "$ref": "model.json#/$defs/cel",
+                  "description": "CEL: the ISO 4217 code of the foreign currency ('USD')"
+                },
+                "rate": {
+                  "$ref": "model.json#/$defs/cel",
+                  "description": "CEL: base-currency units per one unit of currency, above 0"
+                },
+                "date": {
+                  "$ref": "model.json#/$defs/cel",
+                  "description": "CEL: the day the rate is for, YYYY-MM-DD; today in the organisation time zone when absent"
+                }
+              }
+            },
+            "if": {
+              "$ref": "model.json#/$defs/cel",
+              "description": "Run the step only when this is true"
+            }
+          }
         }
       ]
     }

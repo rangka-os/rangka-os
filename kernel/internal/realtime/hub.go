@@ -29,6 +29,9 @@ type Hub struct {
 	relaying  atomic.Bool
 	driver    atomic.Value // "postgres" or "valkey": what Run or RunValkey delivers with
 	Log       func(format string, args ...any)
+	// OnProfile is told a profile event (contract 0155 §2.4: an organisation's recording started or stopped on some
+	// instance); nil = nobody. It is no client event. Set it before Run.
+	OnProfile func(ev store.Event)
 }
 
 type sub struct {
@@ -87,6 +90,12 @@ func (h *Hub) Driver() string {
 // token_end event (the triggers of contract 0114 §4) is no client event: it ends the streams opened with that
 // credential.
 func (h *Hub) Publish(ev store.Event) {
+	if ev.Type == "profile" {
+		if h.OnProfile != nil {
+			h.OnProfile(ev)
+		}
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if ev.Type == "session_end" || ev.Type == "token_end" {

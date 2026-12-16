@@ -108,6 +108,16 @@ type conn interface {
 
 // query runs one statement through the extended protocol and buffers the rows.
 func query(ctx context.Context, c conn, sql string, args []any) (*Result, error) {
+	if rec := recorderOf(ctx); rec != nil { // contract 0155: only while a recording runs
+		start := time.Now()
+		res, err := runQuery(ctx, c, sql, args)
+		rec.Statement(sql, len(args), time.Since(start), rowsOf(res), err)
+		return res, err
+	}
+	return runQuery(ctx, c, sql, args)
+}
+
+func runQuery(ctx context.Context, c conn, sql string, args []any) (*Result, error) {
 	args, err := encodeArgs(args)
 	if err != nil {
 		return nil, err
@@ -144,6 +154,16 @@ func exec(ctx context.Context, c conn, sql string, args []any) (*Result, error) 
 	if len(args) > 0 {
 		return query(ctx, c, sql, args)
 	}
+	if rec := recorderOf(ctx); rec != nil { // contract 0155
+		start := time.Now()
+		res, err := runExec(ctx, c, sql)
+		rec.Statement(sql, 0, time.Since(start), rowsOf(res), err)
+		return res, err
+	}
+	return runExec(ctx, c, sql)
+}
+
+func runExec(ctx context.Context, c conn, sql string) (*Result, error) {
 	tag, err := c.Exec(ctx, sql)
 	if err != nil {
 		return nil, wrapErr(err)
@@ -275,7 +295,15 @@ var errTxDone = errors.New("pg: transaction is finished")
 
 // Begin starts a transaction.
 func (p *Pool) Begin(ctx context.Context) (*Tx, error) {
+	var start time.Time
+	rec := recorderOf(ctx)
+	if rec != nil {
+		start = time.Now()
+	}
 	tx, err := p.p.Begin(ctx)
+	if rec != nil {
+		rec.Statement("begin", 0, time.Since(start), 0, wrapErr(err))
+	}
 	if err != nil {
 		return nil, wrapErr(err)
 	}
@@ -332,7 +360,16 @@ func (t *Tx) Commit(ctx context.Context) error {
 		return errTxDone
 	}
 	t.done = true
-	if err := t.tx.Commit(ctx); err != nil {
+	var start time.Time
+	rec := recorderOf(ctx)
+	if rec != nil {
+		start = time.Now()
+	}
+	err := t.tx.Commit(ctx)
+	if rec != nil {
+		rec.Statement("commit", 0, time.Since(start), 0, wrapErr(err))
+	}
+	if err != nil {
 		return t.note(wrapErr(err))
 	}
 	for _, fn := range t.after {
@@ -456,7 +493,15 @@ func (c *Conn) Exec(ctx context.Context, sql string, args ...any) (*Result, erro
 // Begin starts a transaction on the connection; it is the caller's until Commit or Rollback, and the connection
 // stays held after it.
 func (c *Conn) Begin(ctx context.Context) (*Tx, error) {
+	var start time.Time
+	rec := recorderOf(ctx)
+	if rec != nil {
+		start = time.Now()
+	}
 	tx, err := c.c.Begin(ctx)
+	if rec != nil {
+		rec.Statement("begin", 0, time.Since(start), 0, wrapErr(err))
+	}
 	if err != nil {
 		return nil, wrapErr(err)
 	}

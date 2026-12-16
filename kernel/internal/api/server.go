@@ -23,6 +23,7 @@ import (
 	"github.com/rangka-os/rangka-os/kernel/internal/mcp"
 	"github.com/rangka-os/rangka-os/kernel/internal/packages"
 	"github.com/rangka-os/rangka-os/kernel/internal/pg"
+	"github.com/rangka-os/rangka-os/kernel/internal/profiler"
 	"github.com/rangka-os/rangka-os/kernel/internal/push"
 	"github.com/rangka-os/rangka-os/kernel/internal/ratelimit"
 	"github.com/rangka-os/rangka-os/kernel/internal/realtime"
@@ -112,6 +113,10 @@ type Server struct {
 	Telemetry *telemetry.Telemetry
 	// MetricsToken is RANGKA_METRICS_TOKEN, the scraper's bearer token; "" = GET /metrics answers 404.
 	MetricsToken string
+
+	// Profiler records the requests of organisations whose owner started a recording (contract 0155); nil = the
+	// routes answer 501 and nothing is recorded.
+	Profiler *profiler.Profiler
 }
 
 type ctxKey struct{}
@@ -279,6 +284,10 @@ func (s *Server) authed(h func(w http.ResponseWriter, r *http.Request, c *caller
 		}
 		c := &caller{p: p, actor: Actor(p)}
 		errlog.SetCaller(r.Context(), c.actor.Org, c.actor.ID) // a 5xx of this request is entered in this org's error log (contract 0131 §1)
+		// the request profiler learns the organisation (contract 0155): one atomic load while no recording runs
+		if s.Profiler.Active() {
+			s.Profiler.SetCaller(r.Context(), c.actor.Org, c.actor.ID, r.Pattern)
+		}
 		src := Source(p, "api")
 		src.IP = s.ClientIP(r) // the access log's address (contract 0123 §2)
 		r = r.WithContext(engine.WithSource(r.Context(), src))
@@ -509,6 +518,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/system/errors/{id}/resolve", a(s.resolveErrorGroup(true)))
 	mux.HandleFunc("POST /api/v1/system/errors/{id}/reopen", a(s.resolveErrorGroup(false)))
 	mux.HandleFunc("GET /metrics", s.serveMetrics)
+	// request profiler (contract 0155): owner only
+	mux.HandleFunc("GET /api/v1/system/profiles", a(s.listProfiles))
+	mux.HandleFunc("POST /api/v1/system/profiles", a(s.startProfile))
+	mux.HandleFunc("GET /api/v1/system/profiles/{id}", a(s.getProfile))
+	mux.HandleFunc("POST /api/v1/system/profiles/{id}/stop", a(s.stopProfile))
+	mux.HandleFunc("DELETE /api/v1/system/profiles/{id}", a(s.deleteProfile))
+	mux.HandleFunc("GET /api/v1/system/profiles/{id}/requests", a(s.listProfileRequests))
+	mux.HandleFunc("GET /api/v1/system/profiles/{id}/requests/{rid}", a(s.getProfileRequest))
 	mux.HandleFunc("GET /api/v1/system/audit", a(s.listAudit))
 	// the audit screen and its export, with the access log of sensitive models (contract 0123 §3): owner only
 	mux.HandleFunc("GET /api/v1/audit", a(s.listAuditLog))
@@ -738,7 +755,7 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("GET /", s.static())
 	}
 	s.loadCORSOrigins()
-	return s.logRequests(s.cors(s.shape(mux)))
+	return s.logRequests(s.Profiler.Middleware(s.cors(s.shape(mux))))
 }
 
 func (s *Server) static() http.Handler {

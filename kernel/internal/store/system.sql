@@ -1787,3 +1787,47 @@ alter table rk_report_runs enable row level security;
 alter table rk_report_runs force row level security;
 drop policy if exists rk_org on rk_report_runs;
 create policy rk_org on rk_report_runs using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+-- request profiler (contract 0155): an owner's time-boxed recording of the organisation's requests, with the SQL
+-- statements each ran (redacted: never a value). At most one running per org (the partial unique index; one whose
+-- time ran out is closed before the next starts). Requests per recording are capped by rk_profiles.requests. No foreign
+-- key, so an org archive restores in any table order; recordings are purged 7 days after they ended and beyond the
+-- org's newest 10.
+create table if not exists rk_profiles (
+  id          bigserial primary key,
+  org_id      text not null,
+  started_by  text not null,
+  started_at  timestamptz not null,
+  ends_at     timestamptz not null,
+  stopped_at  timestamptz,
+  stopped_by  text not null default '',
+  stop_reason text not null default '',  -- stopped, expired
+  requests    int not null default 0,
+  dropped     int not null default 0
+);
+create unique index if not exists rk_profiles_running_idx on rk_profiles (org_id) where stopped_at is null;
+create index if not exists rk_profiles_org_idx on rk_profiles (org_id, started_at desc);
+create table if not exists rk_profile_requests (
+  id          bigserial primary key,
+  org_id      text not null,
+  profile_id  bigint not null,
+  at          timestamptz not null,
+  request_id  text not null default '',
+  actor       text not null default '',
+  method      text not null,
+  route       text not null,
+  status      int not null,
+  duration_us bigint not null,
+  sql_count   int not null default 0,
+  sql_us      bigint not null default 0,
+  statements  jsonb not null default '[]',  -- [{seq, sql, ms, rows, params, error?}], at most 200
+  trimmed     int not null default 0
+);
+create index if not exists rk_profile_requests_profile_idx on rk_profile_requests (profile_id, duration_us desc);
+alter table rk_profiles enable row level security;
+alter table rk_profiles force row level security;
+drop policy if exists rk_org on rk_profiles;
+create policy rk_org on rk_profiles using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));
+alter table rk_profile_requests enable row level security;
+alter table rk_profile_requests force row level security;
+drop policy if exists rk_org on rk_profile_requests;
+create policy rk_org on rk_profile_requests using (rk_org_ok(org_id)) with check (rk_org_ok(org_id));

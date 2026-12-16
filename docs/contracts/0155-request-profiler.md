@@ -95,8 +95,10 @@ Console) · Affects: owners (a Console screen, *Profil permintaan*), operators (
   process's profiler and call straight through when it is off.
 - Tests prove it (§10): `testing.AllocsPerRun` is 0 for the statement gate and for the middleware with the profiler
   off, and the benchmarks compare the gate off, on for another organisation, and on.
-- While some organisation records, the other organisations' requests pay a little: one small allocation per request
-  and a check per statement, until their caller is known and the recorder lets go of them.
+- While some organisation records, the other organisations' requests pay a little: four small allocations per
+  request (about 600 bytes: the record, the status writer, the context) and a check per statement, until their
+  caller is known and the recorder lets go of them. Measured on a 4-core i5-6500: the statement gate off 2.3 ns, on
+  without a recorder 8 ns; the middleware off 6.8 ns against 2 ns for the bare handler, 0 allocations either way.
 
 ### 6. API
 

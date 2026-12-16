@@ -501,6 +501,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 		Sched: s.Sched, Changes: s.Changes, Imports: &imports.Service{DB: db, Engine: e}, WebDir: cfg.WebDir, BrandDir: cfg.BrandDir, TemplatesDir: cfg.TemplatesDir, Org: cfg.Org, Site: site, Log: apiLog(cfg.Logger, logFor), DeployTarget: cfg.DeployTarget,
 		MaxUploadMB: intCfg(reg, "files.max_upload_mb", 20), AI: cfg.AI, PackageWarnings: cfg.packageWarnings}
 	s.setupObservability(reg, cfg.Logf) // error log, metrics, OTLP (contract 0131)
+	s.setupProfiler(ctx, cfg.Logf)      // request profiler (contract 0155)
 	s.applyLogLevel(reg)
 	if cfg.InternalToken != "" {
 		budget := time.Duration(intCfg(reg, "queue.tick_budget_s", 40)) * time.Second
@@ -1409,6 +1410,7 @@ func apiLog(l *slog.Logger, logFor func(string) func(string, ...any)) func(strin
 // Close flushes the OTLP exporter and releases the database.
 func (s *Server) Close() {
 	s.shutdownTelemetry()
+	s.closeProfiler()
 	if s.valkey != nil {
 		s.valkey.Close()
 	}

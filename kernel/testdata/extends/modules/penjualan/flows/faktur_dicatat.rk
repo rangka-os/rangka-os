@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+# The module's own flow on its own event: it runs before every extension.
+name: faktur_dicatat
+on: faktur.submitted
+steps:
+  - {notify: owner, template: {id: 'Faktur {event.name} diajukan'}}

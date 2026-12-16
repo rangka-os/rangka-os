@@ -5,8 +5,7 @@
   "description": "A sandboxed script's manifest (contract 0108): scripts/<name>.rk beside scripts/<name>.js in a module, an app or the site. The .js defines one function named after on:. Scripts are the last way out, used only when .rk, flows, stock: and workflows cannot declare the logic.",
   "type": "object",
   "required": [
-    "script",
-    "on"
+    "script"
   ],
   "additionalProperties": false,
   "properties": {
@@ -40,7 +39,30 @@
         "form_change",
         "form_button"
       ],
-      "description": "When the script runs: before_save returns a patch or {error, field}; validate nothing or {error, field} (or a list); after_* nothing; api a JSON value for POST /api/v1/m/<name>; schedule nothing, on its cron. form_load, form_change and form_button run in the web app's form only (never on the server) and act through form.*; form_button may return the body of its button's call."
+      "description": "When the script runs: before_save returns a patch or {error, field}; validate nothing or {error, field} (or a list); after_* nothing; api a JSON value for POST /api/v1/m/<name>; schedule nothing, on its cron. form_load, form_change and form_button run in the web app's form only (never on the server) and act through form.*; form_button may return the body of its button's call. Required unless extends: names the model and event (contract 0156)."
+    },
+    "extends": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Contract 0156: <model>.<event> of a model of another unit this unit requires (requires:, modules: or optional:), event one of before_save, validate, after_save, after_submit, after_cancel. Replaces model: and on:; the script runs after the model's own scripts of that event, in the order after: and before: declare (validator extends_target, extends_event, extends_own, extends_requires, extends_on)."
+    },
+    "after": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Contract 0156: modules or apps whose extensions of the same event run before this one. A unit that is not installed, or does not extend the event, adds nothing (validator extends_order, extends_cycle)."
+    },
+    "before": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Contract 0156: modules or apps whose extensions of the same event run after this one (validator extends_order, extends_cycle)."
     },
     "runs": {
       "type": "array",

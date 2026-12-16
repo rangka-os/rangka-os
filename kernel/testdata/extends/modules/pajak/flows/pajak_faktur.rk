@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: pajak_faktur
+label: {id: Catat PPN keluaran}
+extends: faktur.submitted
+after: [akuntansi]
+steps:
+  - {notify: owner, template: {id: 'PPN faktur {event.name} dicatat'}}

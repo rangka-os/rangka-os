@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: jurnal_faktur
+label: {id: Catat jurnal penjualan}
+extends: faktur.submitted
+before: [pajak]
+steps:
+  - {notify: owner, template: {id: 'Jurnal faktur {event.name} dicatat'}}

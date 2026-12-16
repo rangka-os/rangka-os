@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+# extends_event: pelanggan is not submittable
+name: batal_pelanggan
+extends: pelanggan.cancelled
+steps:
+  - {notify: owner, template: {id: 'x'}}

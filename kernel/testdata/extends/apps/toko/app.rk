@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/app.json
+# Extension points between units (contract 0156).
+name: toko
+version: 1.0.0
+title: {id: Toko}
+rangka: '>=0.5'
+summary: {id: App uji titik perluasan.}
+modules: {penjualan: ^1.0, pajak: ^1.0, akuntansi: ^1.0, loyalti: ^1.0}

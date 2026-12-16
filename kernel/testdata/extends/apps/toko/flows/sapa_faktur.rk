@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+# An app's glue flow extends a model of a module it lists.
+name: sapa_faktur
+extends: faktur.updated
+steps:
+  - {notify: owner, template: {id: 'Faktur {event.name} diubah'}}

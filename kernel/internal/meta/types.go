@@ -389,6 +389,9 @@ type Flow struct {
 	Fields     []string
 	DateField  string
 	OffsetDays int
+	// Extends is <model>.<event> of a flow that extends another unit's model (contract 0156); On then holds the same
+	// value, so the flow reads its event as an on: flow does
+	Extends string
 }
 
 // DefaultDateSchedule is when in the day an on: <model>.date flow without schedule: runs (contract 0116 §3).
@@ -669,6 +672,10 @@ func parseFlow(app string, doc *rk.Doc) *Flow {
 		if sm := asMap(s); sm != nil {
 			f.Steps = append(f.Steps, sm)
 		}
+	}
+	if m, e := extendsOf(raw, ExtendFlowEvents, "on", "schedule"); m != "" { // contract 0156
+		f.Extends = m + "." + e
+		f.On = f.Extends
 	}
 	return f
 }

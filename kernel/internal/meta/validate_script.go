@@ -23,6 +23,9 @@ func (v *validator) validateScripts() {
 		if !ok {
 			continue
 		}
+		if _, has := d["on"]; !has && d["extends"] == nil { // on: is required unless extends: names the event (contract 0156)
+			v.rep.extra("error", p, "(root)", "schema", "'on' is a required property")
+		}
 		if got, ok := d["script"].(string); !ok || got != s.Name {
 			v.rep.extra("error", p, "script", "name_mismatch", fmt.Sprintf(`script name "%s" must match the file name "%s"`, pyStr(d["script"]), s.Name))
 		}
@@ -31,6 +34,7 @@ func (v *validator) validateScripts() {
 		} else {
 			seen[s.Name] = s.Unit
 		}
+		d = scriptExtendsView(d) // contract 0156: model: and on: of a valid extends:
 		on, _ := d["on"].(string)
 		if !contains(ScriptEvents, on) {
 			continue // the schema reports it

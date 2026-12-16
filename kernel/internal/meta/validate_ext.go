@@ -116,7 +116,7 @@ func (v *validator) more() {
 		if got, ok := f.Raw["name"].(string); !ok || got != fn {
 			v.rep.extra("error", p, "name", "name_mismatch", fmt.Sprintf(`flow name "%s" must match the file name "%s"`, pyStr(f.Raw["name"]), fn))
 		}
-		if !truthy(f.Raw["on"]) && !truthy(f.Raw["schedule"]) && !called[fn] {
+		if !truthy(f.Raw["on"]) && !truthy(f.Raw["schedule"]) && f.Raw["extends"] == nil && !called[fn] { // extends: contract 0156
 			v.rep.extra("warn", p, "(root)", "never_runs", "a flow needs on: (an event) or schedule: (cron)")
 		}
 		v.conditionalAs(p, f.Raw["steps"])
@@ -138,7 +138,7 @@ func (v *validator) more() {
 		}
 		v.flowTrigger(p, f.Raw, all) // contract 0116 §1, §3
 		v.parens(p, "if", f.Raw["if"])
-		v.flowOn, _ = f.Raw["on"].(string)
+		v.flowOn = f.On // on:, or a valid extends: (contract 0156)
 		v.steps(p, "steps", f.Raw["steps"], all)
 		v.flowOn = ""
 		v.flowNotices(p, f, all) // contract 0066 §1.2, §6

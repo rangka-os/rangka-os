@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/module.json
+# Extension points between units (contract 0156): the module whose model others extend.
+name: penjualan
+version: 1.0.0
+title: {id: Penjualan}
+requires: {rangka: '>=0.5'}
+summary: {id: Modul uji titik perluasan.}

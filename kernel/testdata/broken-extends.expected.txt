@@ -1,0 +1,25 @@
+../modules/pajak/flows/bukan_teks.rk:3:10  error  schema  extends  12 is not of type 'string'
+../modules/pajak/flows/salah_event.rk:5:9  error  trigger_key_misplaced  fields  fields: is for on: <model>.changed
+../modules/pajak/scripts/ajukan_pelanggan.rk:3:1  error  script_on  on  model pelanggan is not submittable, so it has no after_submit (contract 0108 §2)
+../modules/pajak/scripts/salah_handler.js:1:1  error  script_handler  (root)  the code defines no top-level function before_save(...): the handler is named after on: (contract 0108 §2)
+../modules/pajak/scripts/tanpa_on.rk:1:1  error  schema  (root)  'on' is a required property
+../modules/pajak/flows/baris_anak.rk:3:10  error  extends_target  extends  "faktur_baris" is a child table: extend its parent document's events
+../modules/pajak/flows/batal_pelanggan.rk:4:10  error  extends_event  extends  model pelanggan is not submittable, so it is never cancelled
+../modules/pajak/flows/berubah.rk:3:10  error  extends_event  extends  "changed" is not an event a flow can extend (created, updated, submitted, cancelled, deleted, transitioned)
+../modules/pajak/flows/dipanggil.rk:4:10  error  extends_called  extends  flow dipanggil extends faktur.created, so run_flow and flow actions cannot run it: an extension runs on its event only (contract 0156)
+../modules/pajak/flows/dobel_on.rk:5:10  error  extends_on  extends  extends: replaces on: and schedule:; a flow either extends another unit's event or has a trigger of its own (contract 0156)
+../modules/penjualan/flows/faktur_sendiri.rk:4:10  error  extends_own  extends  faktur is a model of penjualan itself: use on: for its own events; extends: is for another unit's models (contract 0156)
+../modules/liar/flows/liar_faktur.rk:4:10  error  extends_requires  extends  faktur is a model of penjualan, which liar does not require: add penjualan to its manifest's requires:, modules: or optional: (contract 0156)
+../modules/pajak/flows/salah_event.rk:4:10  error  extends_event  extends  "validate" is not an event a flow can extend (created, updated, submitted, cancelled, deleted, transitioned)
+../modules/pajak/flows/salah_model.rk:3:10  error  extends_target  extends  "faktr" is not a model; did you mean "faktur"?
+../modules/pajak/flows/tanpa_titik.rk:3:10  error  extends_target  extends  "fakturdiajukan" is not <model>.<event>
+../modules/pajak/flows/urutan_salah.rk:5:9  error  extends_order  after/0  "akutansi" is not a module or app; did you mean "akuntansi"?
+../modules/pajak/flows/urutan_salah.rk:5:19  error  extends_order  after/1  pajak is this file's own unit: extensions of one unit run by file name
+../modules/pajak/flows/urutan_salah.rk:6:10  error  extends_order  before/0  akuntansi is in after: and before: alike
+../modules/pajak/flows/urutan_tanpa.rk:5:8  error  extends_order  after  after: orders an extension: it needs extends: <model>.<event> (contract 0156)
+../modules/pajak/scripts/dobel_model.rk:5:10  error  extends_on  extends  extends: replaces model: and on: (contract 0156)
+../modules/pajak/scripts/script_salah_event.rk:3:10  error  extends_event  extends  "submitted" is not an event a script can extend (before_save, validate, after_save, after_submit, after_cancel)
+../modules/akuntansi/flows/jurnal_faktur.rk:4:8  error  extends_cycle  after  the after: and before: of the extensions of faktur.submitted form a cycle between akuntansi, pajak; drop one of them (contract 0156)
+../modules/pajak/flows/pajak_faktur.rk:5:8  error  extends_cycle  after  the after: and before: of the extensions of faktur.submitted form a cycle between akuntansi, pajak; drop one of them (contract 0156)
+
+23 error(s), 0 warning(s)

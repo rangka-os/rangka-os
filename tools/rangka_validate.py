@@ -4072,7 +4072,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
         schema_errors(rep, V, "flow", p, f)
         if f.get("name") != fname:
             rep.add("error", p, "name", "name_mismatch", f'flow name "{f.get("name")}" must match the file name "{fname}"')
-        if not f.get("on") and not f.get("schedule") and fname not in called:
+        if not f.get("on") and not f.get("schedule") and f.get("extends") is None and fname not in called:  # extends: contract 0156
             rep.add("warn", p, "(root)", "never_runs", "a flow needs on: (an event) or schedule: (cron)")
         conditional_as(rep, p, f.get("steps"))
         on = f.get("on")
@@ -4091,7 +4091,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
                     rep.add("warn", p, "on", "poll_action_missing", f'poll trigger {on} names no action to send: the kernel does not poll it, so this flow never runs (contract 0002 §A.1)')
         check_flow_trigger(rep, p, f, allmodels)  # contract 0116 §1, §3
         parens(rep, p, "if", f.get("if"))
-        check_steps(rep, p, "steps", f.get("steps", []), allmodels, conns, mapping_by, on if isinstance(on, str) else "", flows)
+        check_steps(rep, p, "steps", f.get("steps", []), allmodels, conns, mapping_by, on if isinstance(on, str) else flow_extends_on(f), flows)
         check_flow_notices(rep, p, app, f, apps, allmodels, msg_by)  # contract 0066 §1.2, §6; 0116 §6
     check_action_flows(rep, allmodels, flows, only)  # contract 0139 §5
 
@@ -4156,6 +4156,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
     check_patches(rep, V, apps, allmodels, only, patches, conns, mapping_by, flows)  # contract 0134
     check_tests(rep, V, apps, allmodels, only, tests)  # contract 0137
     check_scripts(rep, V, apps, allmodels, only, scripts, stray_scripts, roles, sdocs.get("system.rk"))  # contract 0108
+    check_extends(rep, apps, allmodels, only, flows, scripts)  # contract 0156
 
 
 MEMBER_OWNED = ("email", "role", "outlets", "access", "account_id")
@@ -4726,6 +4727,170 @@ def load_patches(rep, patches, app, root):
             patches.append((app, st, p, d))
 
 
+EXTEND_FLOW_EVENTS = ["created", "updated", "submitted", "cancelled", "deleted", "transitioned"]  # contract 0156
+EXTEND_SCRIPT_EVENTS = ["before_save", "validate", "after_save", "after_submit", "after_cancel"]
+
+
+def split_extends(s):
+    """extends: <model>.<event> as (model, event), or None (meta SplitExtends)."""
+    model, dot, event = s.partition(".")
+    return (model, event) if dot and model and event and "." not in event else None
+
+
+def extends_of(d, events, keys):
+    """The (model, event) of a valid extends: when d names none of keys, else None (meta extendsOf)."""
+    s = d.get("extends")
+    if not isinstance(s, str) or any(d.get(k) is not None for k in keys):
+        return None
+    me = split_extends(s)
+    return me if me and me[1] in events else None
+
+
+def flow_extends_on(f):
+    """The <model>.<event> a flow extends, as the on: its steps read, or "" (contract 0156)."""
+    me = extends_of(f, EXTEND_FLOW_EVENTS, ("on", "schedule"))
+    return me[0] + "." + me[1] if me else ""
+
+
+def script_extends_view(d):
+    """A script manifest with model: and on: taken from a valid extends: (contract 0156), else the manifest."""
+    me = extends_of(d, EXTEND_SCRIPT_EVENTS, ("model", "on"))
+    return dict(d, model=me[0], on=me[1]) if me else d
+
+
+def order_extensions(items):
+    """Run order of one event's extensions (meta OrderExtensions): items are dicts with unit, name, after, before.
+    Returns (ordered, cyclic)."""
+    items = sorted(items, key=lambda x: (x["unit"], x["name"]))
+    by_unit = {}
+    for i, x in enumerate(items):
+        by_unit.setdefault(x["unit"], []).append(i)
+    succ, indeg = [set() for _ in items], [0] * len(items)
+
+    def link(a, b):
+        if b not in succ[a]:
+            succ[a].add(b)
+            indeg[b] += 1
+    for i, x in enumerate(items):
+        for u in x["after"]:
+            if u != x["unit"]:
+                for j in by_unit.get(u, []):
+                    link(j, i)
+        for u in x["before"]:
+            if u != x["unit"]:
+                for j in by_unit.get(u, []):
+                    link(i, j)
+    done, ordered = [False] * len(items), []
+    while True:
+        nxt = next((i for i in range(len(items)) if not done[i] and indeg[i] == 0), None)
+        if nxt is None:
+            break
+        done[nxt] = True
+        ordered.append(items[nxt])
+        for j in succ[nxt]:
+            indeg[j] -= 1
+    return ordered, [x for i, x in enumerate(items) if not done[i]]
+
+
+def unit_requires(a):
+    """What a unit's manifest lets it extend: requires: and optional: (modules: and optional: for an app)."""
+    if a is None:
+        return set()
+    man = a["manifest"] if isinstance(a.get("manifest"), dict) else {}
+    deps = man.get("modules") if a["kind"] == "app" else man.get("requires")
+    out = set(deps) if isinstance(deps, dict) else set()
+    return out | (set(man["optional"]) if isinstance(man.get("optional"), dict) else set())
+
+
+def check_extends(rep, apps, allmodels, only, flows, scripts):
+    """Extension points between units (contract 0156): extends:, after: and before: of flows and scripts (meta
+    validateExtends)."""
+    files = [("flow", flows[fn][0], fn, flows[fn][1], flows[fn][2]) for fn in sorted(flows) if isinstance(flows[fn][2], dict)]
+    files += [("script", unit, stem, p, d) for unit, stem, p, d, _, _ in scripts if isinstance(d, dict)]
+    called = called_flows(flows)
+    for mn in sorted(allmodels):
+        m = allmodels[mn][2]
+        for ac in m.get("actions") if isinstance(m, dict) and isinstance(m.get("actions"), list) else []:
+            if isinstance(ac, dict) and isinstance(ac.get("flow"), str):
+                called.add(ac["flow"])
+    by_target = {}
+    for kind, unit, name, p, raw in files:
+        x = check_extends_file(rep, apps, allmodels, only, called, kind, unit, name, p, raw)
+        if x is not None:
+            by_target.setdefault(x["model"] + "." + x["event"], []).append(x)
+    for t in sorted(by_target):
+        _, cyclic = order_extensions(by_target[t])
+        if not cyclic:
+            continue
+        names = ", ".join(sorted({x["unit"] for x in cyclic}))
+        for x in cyclic:
+            if only and x["unit"] not in only:
+                continue
+            at = "after" if x["raw"].get("after") is not None else "before"
+            rep.add("error", x["path"], at, "extends_cycle", f"the after: and before: of the extensions of {t} form a cycle between {names}; drop one of them (contract 0156)")
+
+
+def check_extends_file(rep, apps, allmodels, only, called, kind, unit, name, p, raw):
+    skip = bool(only) and unit not in only
+
+    def add(where, code, msg):
+        if not skip:
+            rep.add("error", p, where, code, msg)
+    ext = raw.get("extends")
+    if ext is None:
+        for k in ("after", "before"):
+            if raw.get(k) is not None:
+                add(k, "extends_order", k + ": orders an extension: it needs extends: <model>.<event> (contract 0156)")
+        return None
+    if not isinstance(ext, str):
+        return None  # the schema reports it
+    if kind == "flow" and (raw.get("on") is not None or raw.get("schedule") is not None):
+        add("extends", "extends_on", "extends: replaces on: and schedule:; a flow either extends another unit's event or has a trigger of its own (contract 0156)")
+        return None
+    if kind == "script" and (raw.get("on") is not None or raw.get("model") is not None):
+        add("extends", "extends_on", "extends: replaces model: and on: (contract 0156)")
+        return None
+    me = split_extends(ext)
+    if me is None:
+        add("extends", "extends_target", f'"{ext}" is not <model>.<event>')
+        return None
+    model, event = me
+    if model not in allmodels:
+        add("extends", "extends_target", f'"{model}" is not a model{suggest(model, allmodels)}')
+        return None
+    owner, _, m = allmodels[model]
+    m = m if isinstance(m, dict) else {}
+    if m.get("is_child") is True:
+        add("extends", "extends_target", f'"{model}" is a child table: extend its parent document\'s events')
+        return None
+    events = EXTEND_FLOW_EVENTS if kind == "flow" else EXTEND_SCRIPT_EVENTS
+    if event not in events:
+        add("extends", "extends_event", f'"{event}" is not an event a {kind} can extend ({", ".join(events)})')
+        return None
+    if kind == "flow" and event in ("submitted", "cancelled") and m.get("is_submittable") is not True:
+        add("extends", "extends_event", f"model {model} is not submittable, so it is never {event}")
+    if owner == unit:
+        add("extends", "extends_own", f"{model} is a model of {unit} itself: use on: for its own events; extends: is for another unit's models (contract 0156)")
+    elif unit != "site" and owner not in unit_requires(apps.get(unit)):
+        add("extends", "extends_requires", f"{model} is a model of {owner}, which {unit} does not require: add {owner} to its manifest's requires:, modules: or optional: (contract 0156)")
+    order = {"after": [], "before": []}
+    for k in ("after", "before"):
+        for i, n in enumerate(raw.get(k) if isinstance(raw.get(k), list) else []):
+            if not isinstance(n, str):
+                continue
+            w = f"{k}/{i}"
+            if n == unit:
+                add(w, "extends_order", f"{n} is this file's own unit: extensions of one unit run by file name")
+            elif n not in apps:
+                add(w, "extends_order", f'"{n}" is not a module or app{suggest(n, apps)}')
+            elif k == "before" and n in order["after"]:
+                add(w, "extends_order", f"{n} is in after: and before: alike")
+            order[k].append(n)
+    if kind == "flow" and name in called:
+        add("extends", "extends_called", f"flow {name} extends {ext}, so run_flow and flow actions cannot run it: an extension runs on its event only (contract 0156)")
+    return {"unit": unit, "name": name, "model": model, "event": event, "after": order["after"], "before": order["before"], "path": p, "raw": raw}
+
+
 def load_scripts(rep, scripts, stray, unit, root):
     """Sandboxed scripts (contract 0108 §2) in <root>/scripts: each manifest with its code, and the .js files that
     have no manifest beside them."""
@@ -5062,12 +5227,15 @@ def check_scripts(rep, V, apps, allmodels, only, scripts, stray, roles, system):
         schema_errors(rep, V, "script", p, d)
         if not isinstance(d, dict):
             continue
+        if "on" not in d and d.get("extends") is None:  # on: is required unless extends: names the event (contract 0156)
+            rep.add("error", p, "(root)", "schema", "'on' is a required property")
         if not isinstance(d.get("script"), str) or d.get("script") != stem:
             rep.add("error", p, "script", "name_mismatch", f'script name "{pystr(d.get("script"))}" must match the file name "{stem}"')
         if stem in seen:
             rep.add("error", p, "script", "script_name", f'script "{stem}" is already a script of {seen[stem]}; script names are unique in the site (contract 0108 §2)')
         else:
             seen[stem] = unit
+        d = script_extends_view(d)  # contract 0156: model: and on: of a valid extends:
         on = d.get("on")
         if not isinstance(on, str) or on not in SCRIPT_EVENTS:
             continue

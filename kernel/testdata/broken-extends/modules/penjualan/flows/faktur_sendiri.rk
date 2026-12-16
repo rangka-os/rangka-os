@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+# extends_own: a module extends its own model
+name: faktur_sendiri
+extends: faktur.created
+steps:
+  - {notify: owner, template: {id: 'x'}}

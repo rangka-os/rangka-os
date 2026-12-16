@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+# extends_order: after: with no extends:
+name: urutan_tanpa
+on: faktur.created
+after: [akuntansi]
+steps:
+  - {notify: owner, template: {id: 'x'}}

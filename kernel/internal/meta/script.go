@@ -105,6 +105,7 @@ type Script struct {
 	Source     string // the code; "" when HasSource is false
 	HasSource  bool
 	Version    string // sha256 (hex) of both files: the manifest, a NUL, the code (contract 0108 §2)
+	Extends    string // <model>.<event> of a script that extends another unit's model (contract 0156); Model and On hold its parts
 	Doc        *rk.Doc
 	Raw        map[string]any
 }
@@ -163,6 +164,9 @@ func parseScript(unit, stem, key, jsKey, path string, doc *rk.Doc) *Script {
 	s := &Script{Unit: unit, Name: stem, Model: str(raw, "model"), On: str(raw, "on"), RunAs: str(raw, "run_as"),
 		Schedule: str(raw, "schedule"), Label: label(raw["label"]), Key: key, JSKey: jsKey, Path: path, Doc: doc, Raw: raw,
 		JSPath: strings.TrimSuffix(path, filepath.Ext(path)) + ".js"}
+	if m, e := extendsOf(raw, ExtendScriptEvents, "model", "on"); m != "" { // contract 0156
+		s.Extends, s.Model, s.On = m+"."+e, m, e
+	}
 	s.Async, _ = raw["async"].(bool)
 	for _, r := range asList(raw["runs"]) {
 		if x, ok := r.(string); ok {
@@ -274,11 +278,18 @@ func (r *Registry) Script(name string) *Script {
 func (r *Registry) FormScripts(model string) []*Script {
 	var out []*Script
 	for _, s := range r.Scripts() {
-		if s.Model == model && s.RunsInForm() {
+		if s.Model == model && s.RunsInForm() && s.Extends == "" {
 			out = append(out, s)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	for _, on := range []string{ScriptBeforeSave, ScriptValidate} { // contract 0156: extensions after, in declared order
+		for _, s := range r.extensionScripts(model, on) {
+			if s.RunsInForm() {
+				out = append(out, s)
+			}
+		}
+	}
 	return out
 }
 
@@ -286,12 +297,12 @@ func (r *Registry) FormScripts(model string) []*Script {
 func (r *Registry) ScriptsOn(model, on string) []*Script {
 	var out []*Script
 	for _, s := range r.Scripts() {
-		if s.Model == model && s.On == on {
+		if s.Model == model && s.On == on && s.Extends == "" {
 			out = append(out, s)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
+	return append(out, r.extensionScripts(model, on)...) // contract 0156: extensions after, in declared order
 }
 
 // ScriptCallRoles lists the roles system.rk grants call on an api script (scripts.grants, contract 0108 §3).

@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/flow.json
+name: jurnal_faktur
+extends: faktur.submitted
+after: [pajak]
+steps:
+  - {notify: owner, template: {id: 'x'}}

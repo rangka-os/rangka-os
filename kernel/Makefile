@@ -137,7 +137,9 @@ compare-python: build compare-scaffold
 	            "testdata/app-tests/apps --site testdata/app-tests/site" \
 	            "testdata/broken-app-tests/apps --site testdata/broken-app-tests/site" \
 	            "testdata/field-masking/apps --site testdata/field-masking/site" \
-	            "testdata/broken-field-masking/apps --site testdata/broken-field-masking/site"; do \
+	            "testdata/broken-field-masking/apps --site testdata/broken-field-masking/site" \
+	            "testdata/extends/apps --site testdata/extends/site" \
+	            "testdata/broken-extends/apps --site testdata/broken-extends/site"; do \
 	  python3 ../tools/rangka_validate.py $$args > $$D/py.txt; \
 	  set -- $$args; a=$$1; shift; $(BIN) validate --apps $$a "$$@" > $$D/go.txt; \
 	  if diff $$D/py.txt $$D/go.txt; then echo "identical ($$(tail -1 $$D/go.txt)): $$args"; else rc=1; fi; \

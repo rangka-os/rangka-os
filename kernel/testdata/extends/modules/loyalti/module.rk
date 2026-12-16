@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/module.json
+name: loyalti
+version: 1.0.0
+title: {id: Loyalti}
+requires: {rangka: '>=0.5'}
+optional: {penjualan: ^1.0}
+summary: {id: Modul uji yang memperluas faktur bila terpasang.}

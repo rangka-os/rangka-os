@@ -27,6 +27,29 @@
       "type": "string",
       "description": "Event: <connector>.<trigger>, <model>.created|updated|submitted|cancelled|deleted|transitioned|changed|date, or omitted with schedule"
     },
+    "extends": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Contract 0156: <model>.<event> of a model of another unit this unit requires (requires:, modules: or optional:), event one of created, updated, submitted, cancelled, deleted, transitioned. Replaces on: and schedule:; the flow runs after the event's own flows, in the order after: and before: declare (validator extends_target, extends_event, extends_own, extends_requires, extends_on, extends_called)."
+    },
+    "after": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Contract 0156: modules or apps whose extensions of the same event run before this one. A unit that is not installed, or does not extend the event, adds nothing (validator extends_order, extends_cycle)."
+    },
+    "before": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Contract 0156: modules or apps whose extensions of the same event run after this one (validator extends_order, extends_cycle)."
+    },
     "schedule": {
       "type": "string",
       "pattern": "^(@(hourly|daily|weekly|monthly)|([0-9*,/-]+\\s+){4}[0-9*,/-]+)$",

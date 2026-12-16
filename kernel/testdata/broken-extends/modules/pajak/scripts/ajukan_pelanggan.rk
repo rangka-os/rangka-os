@@ -1,0 +1,4 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/script.json
+# script_on through the extends: view: pelanggan is not submittable
+script: ajukan_pelanggan
+extends: pelanggan.after_submit

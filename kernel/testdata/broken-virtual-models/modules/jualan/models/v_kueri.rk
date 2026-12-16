@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# virtual_query: an unknown model, a virtual model, a parameter the kernel does not bind
+name: v_kueri
+label: {id: Kueri}
+virtual:
+  source: query
+  models: [pelanggan, pelangan, stok_marketplace]
+  query: select p.name, p.nama from pelanggan p where p.nama = :nama
+fields:
+  - {name: nama, type: data, label: {id: Nama}}

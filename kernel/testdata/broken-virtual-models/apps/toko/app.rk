@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/app.json
+# Broken virtual models (contract 0157): every validator code.
+name: toko
+version: 1.0.0
+title: {id: Toko}
+rangka: '>=0.5'
+summary: {id: App uji model virtual yang salah.}
+modules: {jualan: ^1.0}

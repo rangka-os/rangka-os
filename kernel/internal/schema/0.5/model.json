@@ -645,6 +645,220 @@
       "type": "string",
       "pattern": "^[0-9]+(s|m|h)$",
       "description": "Cache list reads for this long (needs system.cache)."
+    },
+    "virtual": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source"
+      ],
+      "properties": {
+        "source": {
+          "enum": [
+            "connector",
+            "query"
+          ],
+          "description": "Where the records come from: a connector action, or a read-only statement over the organisation's own models."
+        },
+        "key": {
+          "type": "string",
+          "description": "The field whose value names a record; without it, the row's name (a connector row's property, a statement's column)."
+        },
+        "connector": {
+          "type": "string",
+          "description": "source connector: the connector whose actions list and get the rows."
+        },
+        "list": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "rows"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "description": "The action that lists rows."
+            },
+            "rows": {
+              "type": "string",
+              "description": "The action's output field that holds the rows (a list of objects)."
+            },
+            "input": {
+              "$ref": "#/$defs/virtual_input"
+            },
+            "page": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "input"
+              ],
+              "properties": {
+                "input": {
+                  "type": "string",
+                  "description": "The input that takes the page number (1, 2, ...) or the offset (0, size, ...)."
+                },
+                "style": {
+                  "enum": [
+                    "page",
+                    "offset"
+                  ],
+                  "default": "page"
+                },
+                "size_input": {
+                  "type": "string",
+                  "description": "The input that takes the page size."
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 500,
+                  "default": 50
+                },
+                "max": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20,
+                  "default": 1,
+                  "description": "Pages read at most; reading stops at a page with fewer than size rows."
+                }
+              }
+            }
+          }
+        },
+        "get": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "row"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "description": "The action that reads one row."
+            },
+            "row": {
+              "type": "string",
+              "description": "The action's output field that holds the row (an object)."
+            },
+            "input": {
+              "$ref": "#/$defs/virtual_input"
+            }
+          }
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "field <- dot path in a row; a field not listed reads the row's property of its own name."
+        },
+        "cache": {
+          "type": "string",
+          "pattern": "^([0-9]|[1-9][0-9]|[12][0-9][0-9]|300)s$",
+          "default": "30s",
+          "description": "How long the rows of one call are kept (0s to 300s)."
+        },
+        "models": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "description": "source query: every model the statement reads (contract 0120 §1)."
+        },
+        "query": {
+          "type": "string",
+          "maxLength": 16384,
+          "description": "source query: one read-only SELECT over the listed models; only :today and :user are bound (contract 0157 §4)."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "source": {
+                "const": "connector"
+              }
+            },
+            "required": [
+              "source"
+            ]
+          },
+          "then": {
+            "required": [
+              "connector",
+              "list"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "models"
+                  ]
+                },
+                {
+                  "required": [
+                    "query"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "source": {
+                "const": "query"
+              }
+            },
+            "required": [
+              "source"
+            ]
+          },
+          "then": {
+            "required": [
+              "models",
+              "query"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "connector"
+                  ]
+                },
+                {
+                  "required": [
+                    "list"
+                  ]
+                },
+                {
+                  "required": [
+                    "get"
+                  ]
+                },
+                {
+                  "required": [
+                    "fields"
+                  ]
+                },
+                {
+                  "required": [
+                    "cache"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "description": "Virtual model (contract 0157): no table; records are read from a connector action or a read-only statement, then gated by the read grant, row scope and filters like any list. Read-only for everyone."
     }
   },
   "additionalProperties": false,
@@ -675,6 +889,17 @@
     }
   },
   "$defs": {
+    "virtual_input": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
+      },
+      "description": "Action input <- q, name (get only), filter.<field>, or a fixed value (a number, true/false, a quoted 'text')."
+    },
     "label": {
       "type": "object",
       "description": "A label in Bahasa Indonesia (required) and optionally English.",

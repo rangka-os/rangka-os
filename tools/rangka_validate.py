@@ -4094,6 +4094,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
         check_steps(rep, p, "steps", f.get("steps", []), allmodels, conns, mapping_by, on if isinstance(on, str) else flow_extends_on(f), flows)
         check_flow_notices(rep, p, app, f, apps, allmodels, msg_by)  # contract 0066 §1.2, §6; 0116 §6
     check_action_flows(rep, allmodels, flows, only)  # contract 0139 §5
+    check_virtual_models(rep, allmodels, only, conns)  # contract 0157 §6
 
     # imports
     for app, st, p, d in sorted(app_imports, key=lambda x: (x[0], x[1])):
@@ -4319,6 +4320,9 @@ def check_import(rep, V, allmodels, stem, p, d):
     if model not in allmodels:
         rep.add("error", p, "model", "unknown_model", f'"{model}" is not a model{suggest(model, allmodels)}')
         return
+    if is_virtual(allmodels, model):  # contract 0157 §5
+        rep.add("error", p, "model", "virtual_write", virtual_write_msg(model, "nothing can be imported into it"))
+        return
     fields = {f["name"]: f for f in allmodels[model][2].get("fields", []) if "name" in f}
     lines = d.get("lines") if isinstance(d.get("lines"), dict) else None
     child, child_name = None, ""
@@ -4430,6 +4434,8 @@ def check_steps(rep, p, at, steps, allmodels, conns, mappings=None, on="", flows
         for k in ("find", "find_all", "create"):
             mn = st.get(k)
             if isinstance(mn, str):
+                if k == "create" and mn in allmodels and is_virtual(allmodels, mn):  # contract 0157 §5
+                    rep.add("error", p, f"{w}/create", "virtual_write", virtual_write_msg(mn, "a flow cannot create its records"))
                 if mn not in allmodels:
                     rep.add("error", p, f"{w}/{k}", "unknown_model", f'"{mn}" is not a model{suggest(mn, allmodels)}')
                 elif isinstance(st.get("set"), dict):
@@ -4581,6 +4587,166 @@ def check_action_flows(rep, allmodels, flows, only):
             if "queue" in ac:
                 rep.add("error", p, f"{at}/queue", "action_flow_queue", "a flow action does not take queue:: the press waits for its flow, whose calls with answer: go on in the background by themselves (contract 0139 §5)")
 
+
+
+# ---------- virtual models (contract 0157); mirrors kernel/internal/meta/validate_virtual.go
+VIRTUAL_CONFLICTS = ("is_child", "is_submittable", "append_only", "single", "tree", "workflow", "naming", "naming_on",
+                     "allow_rename", "valuation", "stock", "approvals", "assign", "actions", "automations", "on_submit", "on_cancel", "rules",
+                     "track_changes", "trash", "realtime")
+VIRTUAL_REFUSED_TYPES = {"table", "multilink", "dynamic_link", "attach", "image", "signature", "password", "money"}
+VIRTUAL_KEY_TYPES = {"data", "int", "barcode", "email", "phone", "select", "link"}
+VIRTUAL_QUERY_PARAMS = {"today", "user"}
+VIRTUAL_IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+
+def is_virtual(allmodels, mn):
+    return mn in allmodels and isinstance(allmodels[mn][2], dict) and isinstance(allmodels[mn][2].get("virtual"), dict)
+
+
+def virtual_write_msg(mn, what):
+    return f'"{mn}" is a virtual model: it is read-only and has no table, so {what.strip()} (contract 0157 \u00a75)'
+
+
+def virtual_input_word(v):
+    """(kind, arg) of a connector source's input value: q, name, filter (arg: the field), fixed, or ("", "")."""
+    if isinstance(v, bool) or isinstance(v, (int, float)):
+        return "fixed", ""
+    if isinstance(v, str):
+        if v in ("q", "name"):
+            return v, ""
+        if v.startswith("filter.") and VIRTUAL_IDENT.match(v[len("filter."):]):
+            return "filter", v[len("filter."):]
+        if len(v) >= 2 and v[0] == "'" and v[-1] == "'" and "'" not in v[1:-1]:
+            return "fixed", ""
+    return "", ""
+
+
+def check_virtual_models(rep, allmodels, only, conns):
+    """virtual models (contract 0157 §6); mirrors validate_virtual.go virtualModels."""
+    for mn in sorted(allmodels):
+        app, p, m = allmodels[mn]
+        if only and app not in only:
+            continue
+        if not isinstance(m, dict):
+            continue
+        flist = m.get("fields") if isinstance(m.get("fields"), list) else []
+        fields = {}
+        for f in flist:
+            if isinstance(f, dict) and isinstance(f.get("name"), str):
+                fields[f["name"]] = f
+        if isinstance(m.get("virtual"), dict):
+            check_virtual_model(rep, p, m, m["virtual"], fields, allmodels, conns)
+        for i, f in enumerate(flist):
+            if not isinstance(f, dict):
+                continue
+            at = f"fields/{i}"
+            typ = pystr(f.get("type"))
+            of = f.get("of")
+            if isinstance(of, str) and typ == "table" and is_virtual(allmodels, of):
+                rep.add("error", p, f"{at}/of", "virtual_link", f'"{of}" is a virtual model: its rows are not stored, so a table field cannot hold them (contract 0157 \u00a75)')
+            to = f.get("to") if isinstance(f.get("to"), str) else ""
+            if typ == "multilink" and is_virtual(allmodels, to):
+                rep.add("error", p, f"{at}/to", "virtual_link", f'"{to}" is a virtual model: a multilink needs stored records (contract 0157 \u00a75)')
+            if "on_delete" in f and typ == "link" and is_virtual(allmodels, to):
+                rep.add("error", p, f"{at}/on_delete", "virtual_link", f'"{to}" is a virtual model: its records are never deleted here, so on_delete has nothing to act on (contract 0157 \u00a75)')
+
+
+def check_virtual_model(rep, p, m, vm, fields, allmodels, conns):
+    for k in VIRTUAL_CONFLICTS:
+        v = m.get(k)
+        if k not in m or v is None or v is False or v == "":
+            continue
+        rep.add("error", p, k, "virtual_conflict", f"a virtual model has no table and is read-only; drop {k} (contract 0157 \u00a75)")
+    for i, f in enumerate(m.get("fields") if isinstance(m.get("fields"), list) else []):
+        if not isinstance(f, dict):
+            continue
+        t = pystr(f.get("type"))
+        if t in VIRTUAL_REFUSED_TYPES:
+            rep.add("error", p, f"fields/{i}/type", "virtual_field", f"a virtual model's field cannot be {t}: a source gives no plain value for it (contract 0157 \u00a76)")
+        if "compute" in f:
+            rep.add("error", p, f"fields/{i}/compute", "virtual_field", "a virtual model's fields are read from the source and never computed; drop compute (contract 0157 \u00a71)")
+    k = vm.get("key")
+    if isinstance(k, str):
+        if k not in fields:
+            rep.add("error", p, "virtual/key", "virtual_key", f'"{k}" is not a field of this model; key names the field whose value is a record\'s name')
+        elif pystr(fields[k].get("type")) not in VIRTUAL_KEY_TYPES:
+            rep.add("error", p, "virtual/key", "virtual_key", f'"{k}" is a {pystr(fields[k].get("type"))} field; key must be a data, int, barcode, email, phone, select or link field')
+    fm = vm.get("fields") if isinstance(vm.get("fields"), dict) else {}
+    for k in sorted(fm):
+        if k not in fields:
+            rep.add("error", p, f"virtual/fields/{k}", "virtual_fields", f'"{k}" is not a field of this model{suggest(k, list(fields))}')
+    source = pystr(vm.get("source"))
+    if source == "connector":
+        for part in ("list", "get"):
+            call = vm.get(part) if isinstance(vm.get(part), dict) else {}
+            inp = call.get("input") if isinstance(call.get("input"), dict) else {}
+            for k in sorted(inp):
+                val = inp[k]
+                w = f"virtual/{part}/input/{k}"
+                kind, arg = virtual_input_word(val)
+                if kind == "":
+                    if isinstance(val, str):
+                        rep.add("error", p, w, "virtual_input", f"input {k}: \"{pystr(val)}\" is not q, name, filter.<field> or a fixed value (a number, true/false or a quoted 'text')")
+                elif kind == "name" and part == "list":
+                    rep.add("error", p, w, "virtual_input", f"input {k}: name is the record's name, known only in get")
+                elif kind == "filter" and arg not in fields:
+                    rep.add("error", p, w, "virtual_input", f'input {k}: "{arg}" is not a field of this model')
+        if conns:
+            check_virtual_connector(rep, p, vm, conns)
+    if source == "query":
+        for i, s in enumerate(vm.get("models") if isinstance(vm.get("models"), list) else []):
+            if not isinstance(s, str):
+                continue
+            if s not in allmodels:
+                rep.add("error", p, f"virtual/models/{i}", "virtual_query", f'"{s}" is not a model{suggest(s, sorted(allmodels))}')
+            elif is_virtual(allmodels, s):
+                rep.add("error", p, f"virtual/models/{i}", "virtual_query", f'"{s}" is a virtual model: it has no table to read')
+        q = vm.get("query")
+        if isinstance(q, str):
+            reason, used = check_report_query(q)
+            if reason:
+                rep.add("error", p, "virtual/query", "virtual_query", f"the statement is not allowed: {reason} (contract 0120 \u00a73)")
+            else:
+                for n in used:
+                    if n not in VIRTUAL_QUERY_PARAMS:
+                        rep.add("error", p, "virtual/query", "virtual_query", f":{n} is not bound; a virtual model's statement may use only :today and :user")
+
+
+def check_virtual_connector(rep, p, vm, conns):
+    cn = vm.get("connector")
+    if not isinstance(cn, str):
+        return
+    if cn not in conns:
+        rep.add("error", p, "virtual/connector", "virtual_connector", f'"{cn}" is not a connector{suggest(cn, sorted(conns))}')
+        return
+    c = conns[cn][1] if isinstance(conns[cn][1], dict) else {}
+    for part in ("list", "get"):
+        call = vm.get(part) if isinstance(vm.get(part), dict) else {}
+        act = call.get("action")
+        if not isinstance(act, str):
+            continue
+        a = None
+        for x in c.get("actions") if isinstance(c.get("actions"), list) else []:
+            if isinstance(x, dict) and pystr(x.get("name")) == act:
+                a = x
+                break
+        w = f"virtual/{part}"
+        if a is None:
+            rep.add("error", p, f"{w}/action", "virtual_connector", f'connector {cn} has no action "{act}"')
+            continue
+        rows_key = "row" if part == "get" else "rows"
+        rows = call.get(rows_key)
+        if isinstance(rows, str) and rows not in (a.get("output") if isinstance(a.get("output"), dict) else {}):
+            rep.add("error", p, f"{w}/{rows_key}", "virtual_connector", f'action {cn}.{act} declares no output field "{rows}"')
+        inputs = {x["name"] for x in (a.get("input") if isinstance(a.get("input"), list) else []) if isinstance(x, dict) and isinstance(x.get("name"), str)}
+        for k in sorted(call.get("input") if isinstance(call.get("input"), dict) else {}):
+            if k not in inputs:
+                rep.add("error", p, f"{w}/input/{k}", "virtual_connector", f'action {cn}.{act} has no input "{k}"')
+        pg = call.get("page") if isinstance(call.get("page"), dict) else {}
+        for k in ("input", "size_input"):
+            s = pg.get(k)
+            if isinstance(s, str) and s not in inputs:
+                rep.add("error", p, f"{w}/page/{k}", "virtual_connector", f'action {cn}.{act} has no input "{s}"')
 
 
 # ---------- notification rules and message files (contract 0116); mirrors kernel/internal/meta/validate_message.go
@@ -9051,6 +9217,8 @@ def check_query_report(rep, allmodels, p, d):
     for i, m in enumerate(_lst(d.get("models"))):
         if isinstance(m, str) and m not in allmodels:
             rep.add("error", p, f"models/{i}", "unknown_model", f'"{m}" is not a model{suggest(m, sorted(allmodels))}')
+        elif isinstance(m, str) and is_virtual(allmodels, m):  # contract 0157 §5
+            rep.add("error", p, f"models/{i}", "virtual_write", virtual_write_msg(m, "a query report has no view of it to read"))
     declared, order, at = set(), [], {}
     for i, x in enumerate(_lst(d.get("params"))):
         pm = x if isinstance(x, dict) else {}

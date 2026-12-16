@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# virtual_query: a statement that writes; schema: a query source with list
+name: v_tulis
+label: {id: Tulis}
+virtual:
+  source: query
+  models: [pelanggan]
+  query: delete from pelanggan
+  list: {action: list_products, rows: products}
+fields:
+  - {name: nama, type: data, label: {id: Nama}}

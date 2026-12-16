@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# a stored model may link to a virtual model: the SKU is kept as a plain value
+name: faktur
+label: {id: Faktur}
+fields:
+  - {name: pelanggan, type: link, to: pelanggan, label: {id: Pelanggan}, in_list: true}
+  - {name: sku, type: link, to: stok_marketplace, label: {id: Produk marketplace}}
+  - {name: jatuh_tempo, type: date, label: {id: Jatuh tempo}}
+  - {name: total, type: currency, label: {id: Total}, in_list: true}

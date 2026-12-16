@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# virtual_key (a json key), virtual_connector (rows and row not declared, an input and a page input the actions do not have,
+# an action that does not exist)
+name: v_sambung
+label: {id: Sambung}
+virtual:
+  source: connector
+  connector: shop_mock
+  key: isi
+  list:
+    action: list_products
+    rows: items
+    input: {warna: "'merah'"}
+    page: {input: halaman}
+  get:
+    action: read_product
+    row: product
+fields:
+  - {name: isi, type: json, label: {id: Isi}}

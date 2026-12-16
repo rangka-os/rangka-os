@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/report.json
+# virtual_write: a query report reads a virtual model
+name: lapor_stok
+label: {id: Lapor stok}
+type: query
+models: [stok_marketplace]
+query: select sku from stok_marketplace
+columns:
+  - {name: sku, label: {id: SKU}}

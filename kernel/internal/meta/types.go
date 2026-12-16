@@ -165,6 +165,9 @@ type Model struct {
 	Tree *Tree
 	// Single (contract 0112 §5): one record per organisation, named after the model (settings).
 	Single bool
+	// Virtual (contract 0157): the model has no table; its records are read from a connector action or a read-only
+	// statement. nil for a stored model.
+	Virtual *Virtual
 }
 
 // Tree is a model's hierarchy (contract 0112 §1): Parent is the link field to the same model that holds each record's
@@ -639,6 +642,7 @@ func parseModel(app string, doc *rk.Doc) *Model {
 		m.Tree = &Tree{Parent: str(tm, "parent"), LeafField: str(tm, "leaf_field")}
 	}
 	m.Single = boolean(raw, "single") && !m.IsChild
+	m.Virtual = parseVirtual(raw) // contract 0157
 	m.byName = indexFields(m.Fields)
 	return m
 }

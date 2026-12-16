@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# receivables per customer summed from invoices by a read-only statement
+name: saldo_pelanggan
+label: {id: Saldo pelanggan}
+title_field: nama
+virtual:
+  source: query
+  models: [pelanggan, faktur]
+  query: |
+    select p.name, p.nama, coalesce(sum(f.total), 0) as piutang
+    from pelanggan p left join faktur f on f.pelanggan = p.name and f.jatuh_tempo <= :today
+    group by p.name, p.nama
+fields:
+  - {name: nama, type: data, label: {id: Pelanggan}, in_list: true}
+  - {name: piutang, type: currency, label: {id: Piutang}, in_list: true}

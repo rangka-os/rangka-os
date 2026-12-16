@@ -1,0 +1,31 @@
+../modules/jualan/models/v_konflik.rk:21:5  error  schema  rules/0  'on' is a required property
+../modules/jualan/models/v_tulis.rk:6:3  error  schema  virtual  {'source': 'query', 'models': ['pelanggan'], 'query': 'delete from pelanggan', 'list': {'action': 'list_products', 'rows': 'products'}} should not be valid u…
+../modules/jualan/models/tautan.rk:6:36  error  not_child  fields/0/of  "stok_marketplace" must set is_child: true to be used in a table field
+../modules/jualan/models/v_konflik.rk:18:36  error  not_child  fields/1/of  "faktur" must set is_child: true to be used in a table field
+../modules/jualan/flows/buat_stok.rk:6:13  error  virtual_write  steps/0/create  "stok_marketplace" is a virtual model: it is read-only and has no table, so a flow cannot create its records (contract 0157 §5)
+../modules/jualan/models/tautan.rk:6:36  error  virtual_link  fields/0/of  "stok_marketplace" is a virtual model: its rows are not stored, so a table field cannot hold them (contract 0157 §5)
+../modules/jualan/models/tautan.rk:7:41  error  virtual_link  fields/1/to  "stok_marketplace" is a virtual model: a multilink needs stored records (contract 0157 §5)
+../modules/jualan/models/tautan.rk:8:63  error  virtual_link  fields/2/on_delete  "stok_marketplace" is a virtual model: its records are never deleted here, so on_delete has nothing to act on (contract 0157 §5)
+../modules/jualan/models/v_asing.rk:7:14  error  virtual_connector  virtual/connector  "shop_mocks" is not a connector; did you mean "shop_mock"?
+../modules/jualan/models/v_konflik.rk:6:17  error  virtual_conflict  is_submittable  a virtual model has no table and is read-only; drop is_submittable (contract 0157 §5)
+../modules/jualan/models/v_konflik.rk:21:3  error  virtual_conflict  rules  a virtual model has no table and is read-only; drop rules (contract 0157 §5)
+../modules/jualan/models/v_konflik.rk:18:25  error  virtual_field  fields/1/type  a virtual model's field cannot be table: a source gives no plain value for it (contract 0157 §6)
+../modules/jualan/models/v_konflik.rk:19:57  error  virtual_field  fields/2/compute  a virtual model's fields are read from the source and never computed; drop compute (contract 0157 §1)
+../modules/jualan/models/v_konflik.rk:10:8  error  virtual_key  virtual/key  "kode" is not a field of this model; key names the field whose value is a record's name
+../modules/jualan/models/v_konflik.rk:15:33  error  virtual_fields  virtual/fields/warna  "warna" is not a field of this model
+../modules/jualan/models/v_konflik.rk:14:50  error  virtual_input  virtual/list/input/channel  input channel: "warna" is not a field of this model
+../modules/jualan/models/v_konflik.rk:14:21  error  virtual_input  virtual/list/input/search  input search: "cari" is not q, name, filter.<field> or a fixed value (a number, true/false or a quoted 'text')
+../modules/jualan/models/v_konflik.rk:14:35  error  virtual_input  virtual/list/input/status  input status: name is the record's name, known only in get
+../modules/jualan/models/v_kueri.rk:7:23  error  virtual_query  virtual/models/1  "pelangan" is not a model; did you mean "pelanggan"?
+../modules/jualan/models/v_kueri.rk:7:33  error  virtual_query  virtual/models/2  "stok_marketplace" is a virtual model: it has no table to read
+../modules/jualan/models/v_kueri.rk:8:10  error  virtual_query  virtual/query  :nama is not bound; a virtual model's statement may use only :today and :user
+../modules/jualan/models/v_sambung.rk:9:8  error  virtual_key  virtual/key  "isi" is a json field; key must be a data, int, barcode, email, phone, select or link field
+../modules/jualan/models/v_sambung.rk:12:11  error  virtual_connector  virtual/list/rows  action shop_mock.list_products declares no output field "items"
+../modules/jualan/models/v_sambung.rk:13:20  error  virtual_connector  virtual/list/input/warna  action shop_mock.list_products has no input "warna"
+../modules/jualan/models/v_sambung.rk:14:19  error  virtual_connector  virtual/list/page/input  action shop_mock.list_products has no input "halaman"
+../modules/jualan/models/v_sambung.rk:16:13  error  virtual_connector  virtual/get/action  connector shop_mock has no action "read_product"
+../modules/jualan/models/v_tulis.rk:8:10  error  virtual_query  virtual/query  the statement is not allowed: it must start with SELECT or WITH (contract 0120 §3)
+../site/imports/impor_stok.rk:4:8  error  virtual_write  model  "stok_marketplace" is a virtual model: it is read-only and has no table, so nothing can be imported into it (contract 0157 §5)
+../site/reports/lapor_stok.rk:6:10  error  virtual_write  models/0  "stok_marketplace" is a virtual model: it is read-only and has no table, so a query report has no view of it to read (contract 0157 §5)
+
+29 error(s), 0 warning(s)

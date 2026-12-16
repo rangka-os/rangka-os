@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# virtual_link: a table field, a multilink and on_delete into a virtual model
+name: tautan
+label: {id: Tautan}
+fields:
+  - {name: baris, type: table, of: stok_marketplace, label: {id: Baris}}
+  - {name: banyak, type: multilink, to: stok_marketplace, label: {id: Banyak}}
+  - {name: satu, type: link, to: stok_marketplace, on_delete: restrict, label: {id: Satu}}

@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# Contract 0157 tests: a marketplace that lists products in pages and reads one product.
+name: shop_mock
+label: {id: Toko uji}
+summary: {id: Stok produk marketplace untuk uji model virtual.}
+category: marketplace
+icon: store-2-line
+version: 0.1.0
+vendor: Toko uji
+docs: https://example.test/docs
+hosts: [api.shop.test]
+auth:
+  type: token
+  fields:
+    - {name: api_key, label: {id: API key}, secret: true, required: true}
+actions:
+  - name: list_products
+    label: {id: Daftar produk}
+    request:
+      method: GET
+      url: https://api.shop.test/v1/products
+      headers: {Authorization: 'Bearer {auth.api_key}'}
+      query: {search: '{input.search}', status: '{input.status}', channel: '{input.channel}', page: '{input.page}', per_page: '{input.per_page}'}
+    input:
+      - {name: search, type: data}
+      - {name: status, type: data}
+      - {name: channel, type: data}
+      - {name: page, type: int}
+      - {name: per_page, type: int}
+    output: {products: data.items, total: data.total}
+  - name: get_product
+    label: {id: Satu produk}
+    request:
+      method: GET
+      url: https://api.shop.test/v1/products/{input.sku}
+      headers: {Authorization: 'Bearer {auth.api_key}'}
+    input:
+      - {name: sku, type: data, required: true}
+    output: {product: data}

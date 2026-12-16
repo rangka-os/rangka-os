@@ -143,7 +143,8 @@ func (v *validator) more() {
 		v.flowOn = ""
 		v.flowNotices(p, f, all) // contract 0066 §1.2, §6
 	}
-	v.actionFlows(all) // contract 0139 §5
+	v.actionFlows(all)   // contract 0139 §5
+	v.virtualModels(all) // contract 0157 §6
 	v.imports(all, false)
 	for _, a := range v.reg.Apps {
 		if v.skip(a.Name) {
@@ -306,6 +307,9 @@ func (v *validator) steps(p, at string, steps any, all map[string]vis) {
 				continue
 			}
 			x, exists := all[mn]
+			if exists && k == "create" && isVirtual(all, mn) { // contract 0157 §5
+				v.rep.extra("error", p, w+"/create", "virtual_write", virtualWriteMsg(mn, "a flow cannot create its records"))
+			}
 			if !exists {
 				v.rep.extra("error", p, w+"/"+k, "unknown_model", fmt.Sprintf(`"%s" is not a model%s`, mn, suggest(mn, keys(all))))
 			} else if set, ok := st["set"].(map[string]any); ok {

@@ -68,6 +68,10 @@ func (v *validator) checkImport(stem string, im *Import, all map[string]vis) {
 		v.rep.extra("error", p, "model", "unknown_model", fmt.Sprintf(`"%s" is not a model%s`, im.Model, suggest(im.Model, keys(all))))
 		return
 	}
+	if isVirtual(all, im.Model) { // contract 0157 §5
+		v.rep.extra("error", p, "model", "virtual_write", virtualWriteMsg(im.Model, "nothing can be imported into it"))
+		return
+	}
 	fields := fieldMap(x.m)
 	var child map[string]map[string]any
 	var childName string

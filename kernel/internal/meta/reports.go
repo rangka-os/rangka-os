@@ -336,6 +336,8 @@ func (v *validator) queryReport(x *ReportDef, all map[string]vis) {
 		if s, ok := m.(string); ok {
 			if _, known := all[s]; !known {
 				v.rep.extra("error", p, fmt.Sprintf("models/%d", i), "unknown_model", fmt.Sprintf(`"%s" is not a model%s`, s, suggest(s, keys(all))))
+			} else if isVirtual(all, s) { // contract 0157 §5
+				v.rep.extra("error", p, fmt.Sprintf("models/%d", i), "virtual_write", virtualWriteMsg(s, "a query report has no view of it to read"))
 			}
 		}
 	}

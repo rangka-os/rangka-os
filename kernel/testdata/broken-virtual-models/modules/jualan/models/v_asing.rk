@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# virtual_connector: a connector that does not exist
+name: v_asing
+label: {id: Asing}
+virtual:
+  source: connector
+  connector: shop_mocks
+  list: {action: list_products, rows: products}
+fields:
+  - {name: judul, type: data, label: {id: Judul}}

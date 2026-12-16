@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/import.json
+# virtual_write: an import into a virtual model
+name: impor_stok
+model: stok_marketplace
+map:
+  sku: SKU

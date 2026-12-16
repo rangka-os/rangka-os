@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/model.json
+# virtual_conflict (is_submittable, rules), virtual_field (a table field, a compute), virtual_key (not a field),
+# virtual_fields, virtual_input (a word that is none, name in list, filter of a missing field)
+name: v_konflik
+label: {id: Konflik}
+is_submittable: true
+virtual:
+  source: connector
+  connector: shop_mock
+  key: kode
+  list:
+    action: list_products
+    rows: products
+    input: {search: cari, status: name, channel: filter.warna}
+  fields: {judul: title, warna: color}
+fields:
+  - {name: judul, type: data, label: {id: Judul}}
+  - {name: baris, type: table, of: faktur, label: {id: Baris}}
+  - {name: stok, type: int, label: {id: Stok}, compute: "1 + 1"}
+rules:
+  - {name: r, check: "stok > 0", message: {id: Stok}}

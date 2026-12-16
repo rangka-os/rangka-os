@@ -107,6 +107,8 @@ connector_auth:
   and trigger `verify.challenge`. It is refused in `url`, query and `body` (validator error `secret_misplaced`).
 - An API that takes its key in the query string can allow it per action with `allow_secret_in: [query]`. The validator
   reports a warning, so it stays visible in review.
+- An API that takes its key only in the URL path (Telegram Bot API) can name that one secret per action with
+  `secret_in_path: auth.<field>`, on a fixed https host listed in `hosts:` (contract 0161).
 - New connector key `hosts:` lists the hosts the connector talks to, for example `[graph.facebook.com]`.
   - Validator error `secret_host_undeclared`: an action that carries a secret has a URL whose host, after templating
     with settings, is not in `hosts`.

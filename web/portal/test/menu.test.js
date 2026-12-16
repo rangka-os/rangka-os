@@ -39,3 +39,12 @@ test("money formats rupiah without decimals", () => {
   assert.match(M.money(20000, "IDR").replace(/\s/g, " "), /^Rp\s?20\.000$/);
   assert.strictEqual(M.money("x"), "");
 });
+
+// Contract 0159: a price is whole minor units of the organisation's currency: cents for USD, none for JPY.
+test("money writes another base currency's minor units in major units", () => {
+  const norm = (s) => s.replace(/\s/g, " ");
+  assert.match(norm(M.money(125050, "USD")), /1\.250,50/);
+  assert.match(norm(M.money(125050, "USD")), /US\$|USD/);
+  assert.match(norm(M.money(1500, "JPY")), /1\.500$/);
+  assert.match(norm(M.money(20000, "IDR")), /^Rp\s?20\.000$/);
+});

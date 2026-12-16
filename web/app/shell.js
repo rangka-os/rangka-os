@@ -66,6 +66,7 @@
     if (parts[0] === "pengaturan" && parts[1] === "bahasa" && parts.length === 2) return { kind: "language" }; // contract 0125 §6
     if (parts[0] === "pengaturan" && parts[1] === "audit" && parts.length === 2) return { kind: "audit" }; // contract 0123 §4
     if (parts[0] === "pengaturan" && parts[1] === "perangkat" && parts.length === 2) return { kind: "outletDevices" }; // contracts 0058 §11, 0138
+    if (parts[0] === "pengaturan" && parts[1] === "kurs" && parts.length === 2) return { kind: "fxRates" }; // contract 0159 §6
     // a sign-in link from Tim (contract 0056 §4): #/masuk/tautan?t=<token>; Root opens it before asking who you are
     if (parts[0] === "masuk" && parts[1] === "tautan" && parts.length === 2) return { kind: "signinLink" };
     // the support team's one-time link (contract 0152 §3.3): #/masuk/dukungan?k=<code>
@@ -339,6 +340,13 @@
 
   /** The entries the kernel's features add: Persetujuan (counts.approvals as a badge), Proses bisnis, Impor data (one
    *  entry for a single import, else a group of the imports by label) and Sampah (contract 0104). */
+  /** Whether the business can use exchange rates (contract 0159 §6): its base is not IDR, or a model has a money field. */
+  function usesRates(meta) {
+    if (meta.currency && meta.currency.rupiah === false) return true;
+    var ms = meta.models || {};
+    return Object.keys(ms).some(function (k) { return ((ms[k] && ms[k].fields) || []).some(function (f) { return f && f.type === "money"; }); });
+  }
+
   function featureNav(meta, features, counts) {
     var more = [], imports = null;
     // Tugas saya (contract 0113 §8): the person's open assignments as its badge
@@ -353,6 +361,9 @@
     if (((meta.user && meta.user.roles) || []).indexOf("owner") >= 0) more.push({ id: "pengaturan/tampilan", label: T("Tampilan"), icon: "palette" });
     // Log audit (contract 0123 §4): who did what, the access log of sensitive models; the kernel answers the owner alone
     if (((meta.user && meta.user.roles) || []).indexOf("owner") >= 0) more.push({ id: "pengaturan/audit", label: T("Log audit"), icon: "shield" });
+    // Kurs mata uang (contract 0159 §6): the owner's exchange rates, once the business can use them (a base other than
+    // IDR, or a model with a money field); members read them from the page's address
+    if (((meta.user && meta.user.roles) || []).indexOf("owner") >= 0 && usesRates(meta)) more.push({ id: "pengaturan/kurs", label: T("Kurs mata uang"), icon: "chart" });
     // Perangkat outlet (contracts 0058 §11, 0138): paired devices, their heartbeat and rangka-edge updates; owner and head office
     if (((meta.user && meta.user.roles) || []).some(function (r) { return r === "owner" || r === "head_office"; })) more.push({ id: "pengaturan/perangkat", label: T("Perangkat outlet"), icon: "print" });
     // Halaman publik (contract 0109 §7): shown when the member may share at least one open page, or may propose a
@@ -586,6 +597,7 @@
       case "appearance": return "pengaturan/tampilan";
       case "publicPages": return "pengaturan/publik";
       case "noticePrefs": return "pengaturan/notifikasi";
+      case "fxRates": return "pengaturan/kurs";
       case "security": return "pengaturan/keamanan";
       case "language": return "pengaturan/bahasa";
       case "audit": return "pengaturan/audit";
@@ -975,7 +987,7 @@
   }
 
   /* ---------------------------------------------------------------- views */
-  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", language: "LanguagePage", audit: "AuditPage", outletDevices: "OutletDevicesPage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage", dataRequests: "DataRequestsPage", tasks: "TasksPage", schedules: "SchedulesPage", scheduled: "ScheduledPage", shared: "SharedPage", bulkEdit: "BulkEditPage", reports: "ReportsPage", reportRun: "ReportRunPage" };
+  var VIEWS = { list: "ListView", form: "FormView", dash: "DashboardView", approvals: "ApprovalInbox", import: "ImportWizard", processes: "ProcessList", process: "ProcessView", catalogue: "CataloguePage", team: "TeamPage", appearance: "AppearancePage", publicPages: "PublicPagesPage", noticePrefs: "NoticePrefsPage", security: "SecurityPage", language: "LanguagePage", audit: "AuditPage", outletDevices: "OutletDevicesPage", work: "WorkScreenView", mulai: "MulaiPage", trash: "TrashPage", dataRequests: "DataRequestsPage", tasks: "TasksPage", schedules: "SchedulesPage", scheduled: "ScheduledPage", shared: "SharedPage", bulkEdit: "BulkEditPage", reports: "ReportsPage", reportRun: "ReportRunPage", fxRates: "KursPage" };
 
   function Placeholder(p) {
     return h("div", { className: "rk-shell-content" }, h(R.EmptyState, { title: p.title, actions: p.home ? h(R.Button, { onClick: function () { RA.navigate(p.home); } }, T("Ke beranda")) : null }, p.children));
@@ -994,7 +1006,7 @@
     if (route.kind === "shared") return !!(features && features.follow);
     if (route.kind === "reports") return route.report ? !!(meta.reports || {})[route.report] : Object.keys(meta.reports || {}).length > 0;
     // the catalogue and Tim pages answer "no access" themselves
-    return route.kind === "approvals" || route.kind === "schedules" || route.kind === "bulkEdit" || route.kind === "reportRun" || route.kind === "catalogue" || route.kind === "team" || route.kind === "appearance" || route.kind === "publicPages" || route.kind === "noticePrefs" || route.kind === "security" || route.kind === "language" || route.kind === "audit" || route.kind === "outletDevices" || route.kind === "mulai";
+    return route.kind === "approvals" || route.kind === "schedules" || route.kind === "bulkEdit" || route.kind === "reportRun" || route.kind === "catalogue" || route.kind === "team" || route.kind === "appearance" || route.kind === "publicPages" || route.kind === "noticePrefs" || route.kind === "security" || route.kind === "language" || route.kind === "audit" || route.kind === "outletDevices" || route.kind === "mulai" || route.kind === "fxRates";
   }
 
   function Page(p) {

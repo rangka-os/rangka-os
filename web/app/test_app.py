@@ -9244,6 +9244,64 @@ def test_keyboard_shortcuts(page, ctx):
         page.keyboard.press("Control+Enter")
 
 
+def test_fx_rates(page, ctx):
+    """Contract 0159 §6: the owner keeps exchange rates in Pengaturan → Kurs mata uang (#/pengaturan/kurs): a typed rate
+    with an Indonesian decimal comma is saved for today, listed with its source, refused for the base currency, and
+    deleted; a sales manager reads the page without the form, and the kernel refuses their write."""
+    page.goto(ctx.base + "/app/#/pengaturan/kurs")
+    sign_in(page)
+    page.get_by_role("heading", name="Kurs mata uang").wait_for(timeout=15000)
+    page.get_by_text("Mata uang dasar usaha ini IDR.").wait_for(timeout=15000)
+    page.get_by_text("Belum ada kurs.").wait_for(timeout=15000)
+    form = page.get_by_role("form", name="Tambah kurs")
+    form.get_by_label("Mata uang").fill("idr")
+    form.get_by_label("Kurs (IDR per 1 unit)").fill("1")
+    form.get_by_role("button", name="Simpan kurs").click()
+    page.get_by_role("alert").filter(has_text="mata uang dasar usaha ini").wait_for(timeout=10000)
+    form.get_by_label("Mata uang").fill("usd")
+    form.get_by_label("Kurs (IDR per 1 unit)").fill("15.873,5")
+    form.get_by_role("button", name="Simpan kurs").click()
+    page.get_by_text("Kurs USD disimpan").first.wait_for(timeout=10000)
+    row = page.get_by_role("region", name="Daftar kurs").locator("tbody tr").first
+    row.wait_for(timeout=10000)
+    text = row.inner_text()
+    assert "USD" in text and "15.873,5" in text and "Diisi manual" in text, text
+    owner = Http(ctx.base).login(*ctx.owner)
+    st, body = owner.call("GET", "/api/v1/fx-rates")
+    assert st == 200 and body["base"] == "IDR" and body["data"][0]["rate"] == "15873.5", (st, body)
+    if ctx.args.shots:
+        page.screenshot(path=os.path.join(ctx.args.shots, f"kurs-{ctx.args.width}.png"), full_page=True)
+    row.get_by_role("button", name=re.compile("Hapus kurs USD")).click()
+    page.get_by_text("Belum ada kurs.").wait_for(timeout=10000)
+
+    mgr = Http(ctx.base).login(ctx.users[0][0], ctx.password)
+    assert mgr.call("GET", "/api/v1/fx-rates")[0] == 200
+    assert mgr.call("POST", "/api/v1/fx-rates", {"currency": "USD", "rate": 1})[0] == 403
+
+
+def test_base_currency_amounts(page, ctx):
+    """Contract 0159 §6: the web app writes currency fields in the organisation's base currency. With /api/v1/meta
+    saying USD (minor units 2), a sales invoice's total (whole minor units in the API) shows as dollars and cents in
+    the list and on the form, and the design system's number cards follow; IDR stays Rp (every other scenario)."""
+    def usd_meta(route):
+        resp = route.fetch()
+        m = resp.json()
+        m["currency"] = {"code": "USD", "minor_units": 2, "rupiah": False}
+        route.fulfill(response=resp, json=m)
+    page.route(re.compile(r".*/api/v1/meta(\?.*)?$"), usd_meta)
+    owner = Http(ctx.base).login(*ctx.owner)
+    st, lst = owner.call("GET", "/api/v1/r/sales_invoice?limit=1&sort=-grand_total")
+    assert st == 200 and lst["data"], (st, lst)
+    inv = lst["data"][0]
+    total = int(inv["grand_total"])
+    want = "USD " + f"{total // 100:,}".replace(",", ".") + "," + f"{total % 100:02d}"
+    page.goto(ctx.base + "/app/#/r/sales_invoice/" + urllib.parse.quote(inv["name"]))
+    sign_in(page)
+    page.get_by_text(want).first.wait_for(timeout=15000)
+    shown = page.evaluate("() => [window.RangkaAppAPI.rupiah(125050), window.Rangka.formatRupiah(125050), window.RangkaAppAPI.parseRupiah('12,50')]")
+    assert shown[0] == "USD 1.250,50" and shown[1] == "USD\u00a01.250,50" and shown[2] == 1250, shown
+
+
 def main():
     global CTX
     ap = argparse.ArgumentParser()

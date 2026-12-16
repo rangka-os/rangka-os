@@ -647,3 +647,20 @@ test("onPick turns bars, segments, legend entries and rows into buttons", () => 
   // without onPick nothing is a button
   assert.strictEqual(nodes(render(R.Chart({ type: "bar", data })), (n) => n.props.role === "button").length, 0);
 });
+
+// Contract 0159: amounts are whole minor units of the organisation's base currency; IDR prints as before.
+test("formatRupiah and compactNumber follow the base currency", () => {
+  const D = load();
+  assert.strictEqual(D.formatRupiah(1250000), "Rp 1.250.000");
+  assert.strictEqual(D.compactNumber(1250000, true), "Rp 1,3 jt");
+  D.setCurrency({ code: "USD", minor_units: 2 });
+  assert.strictEqual(D.formatRupiah(125050), "USD 1.250,50");
+  assert.strictEqual(D.formatRupiah(-5), "−USD 0,05");
+  assert.strictEqual(D.compactNumber(125000000, true), "USD 1,3 jt");
+  D.setCurrency({ code: "JPY", minor_units: 0 });
+  assert.strictEqual(D.formatRupiah(125050), "JPY 125.050");
+  D.setCurrency({ code: "IDR", minor_units: 0 });
+  assert.strictEqual(D.formatRupiah(1250000), "Rp 1.250.000");
+  D.setCurrency({ code: "bad" });
+  assert.strictEqual(D.formatRupiah(5), "Rp 5");
+});

@@ -2356,3 +2356,19 @@ body .ap-cal-month .ap-cal-ev-edit, body .ap-cal-daycol .ap-cal-ev-edit { min-he
 .ap-run-list h2 { font-size: var(--font-size-lg, 1.125rem); margin: 0 0 8px; }
 .ap-run-list .ap-report-item { align-items: center; }
 .ap-run-list .ap-report-item > span { flex: 1 1 auto; min-width: 0; }
+
+/* Kurs mata uang (contract 0159 §6): the base currency's note, the owner's form, the rates table */
+.ap-kurs-page { display: grid; gap: 16px; align-content: start; }
+.ap-kurs-note { margin: 0; max-width: 72ch; }
+.ap-kurs-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; align-items: end; padding: 16px;
+  border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--surface); }
+.ap-kurs-form label { display: grid; gap: 4px; min-width: 0; }
+.ap-kurs-form input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--surface); color: inherit; font: inherit; }
+.ap-kurs-form input:focus-visible { outline: 2px solid var(--focus, currentColor); outline-offset: 2px; }
+.ap-kurs-err { grid-column: 1 / -1; margin: 0; color: var(--bad, #b42318); }
+.ap-kurs-table { overflow-x: auto; border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--surface); }
+.ap-kurs-table:focus-visible { outline: 2px solid var(--focus, currentColor); outline-offset: 2px; }
+.ap-kurs-table table { width: 100%; border-collapse: collapse; }
+.ap-kurs-table th, .ap-kurs-table td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.ap-kurs-table .rk-num { text-align: right; font-variant-numeric: tabular-nums; }
+.ap-kurs-table tbody tr:last-child td { border-bottom: 0; }

@@ -590,7 +590,7 @@
     var fxCols = gridFxCols(cm.fields);
     var fxUsed = rows.some(function (r) { return fxCols.some(function (c) { return Number(r[c.name]) || 0; }); }) ||
       fxCols.some(function (c) { // a foreign currency on the document or on a line puts them on show
-        var base = (ctx.meta.config || {}).currency || "IDR", cf = c.currency_field;
+        var base = (ctx.meta.currency && ctx.meta.currency.code) || (ctx.meta.config || {}).currency || "IDR", cf = c.currency_field; // contract 0159
         return !!cf && ((!!p.rec[cf] && p.rec[cf] !== base) || rows.some(function (r) { return !!r[cf] && r[cf] !== base; }));
       });
     var fxs = useState(null), fxPick = fxs[0], setFxPick = fxs[1];

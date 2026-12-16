@@ -346,7 +346,7 @@
     return (rec[tf.name] || []).map(function (r) {
       var t = (text && r[text.name]) || (link && r[link.name] ? (ctx.cache && ctx.cache.title ? ctx.cache.title(link.to, r[link.name]) : null) || r[link.name] : "") || "";
       var q = qty && r[qty.name] != null ? String(r[qty.name]).replace(".", ",") + (uom && r[uom.name] ? " " + ((uom.type === "link" && uom.to && ctx.cache && ctx.cache.title ? ctx.cache.title(uom.to, r[uom.name]) : null) || r[uom.name]) : "") : "";
-      return { title: String(t), qty: q, amount: API ? lineAmountText(cf, r, rec, API.rupiah, (ctx.meta.config || {}).currency) : "" };
+      return { title: String(t), qty: q, amount: API ? lineAmountText(cf, r, rec, API.rupiah, (ctx.meta.currency && ctx.meta.currency.code) || (ctx.meta.config || {}).currency) : "" };
     });
   }
 

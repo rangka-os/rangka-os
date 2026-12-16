@@ -73,6 +73,7 @@
    *  when every group after it has exactly 3 digits and the part before the first separator is not "0" or empty;
    *  otherwise it is a decimal mark, rounded half-up ("0,500" = 1). */
   function parseRupiah(text) {
+    if (BASE.code !== "IDR") return parseBase(text);
     if (typeof text === "number") return Math.round(text);
     var s = String(text == null ? "" : text).replace(/[^0-9,.\-]/g, "");
     var neg = /^-/.test(s);
@@ -96,7 +97,52 @@
     return neg ? -n : n;
   }
 
+  /* The organisation's base currency (contract 0159, /api/v1/meta currency): a currency field holds whole minor units
+   * of it. IDR (the default, every site before 0159) keeps rupiah and parseRupiah exactly as they were; another base
+   * writes "USD 1.250,50" for 125050 and reads "12,50" (or "12.50", "USD 12,50") as 1250. setBase sets it (api.meta
+   * does, for the signed-in organisation) and passes it on to the design system's amounts. */
+  var BASE = { code: "IDR", minor: 0 };
+  var MINOR = { IDR: 0, JPY: 0, KRW: 0, VND: 0, BHD: 3, KWD: 3, OMR: 3 }; // ISO 4217 decimals; others 2 (contract 0159 §3)
+  function minorUnits(code) { code = String(code || "IDR").toUpperCase(); return code in MINOR ? MINOR[code] : 2; }
+  function setBase(c) {
+    c = c || {};
+    var code = typeof c.code === "string" && /^[A-Z]{3}$/.test(c.code) ? c.code : "IDR";
+    BASE = { code: code, minor: code === "IDR" ? 0 : minorUnits(code) };
+    if (global.Rangka && global.Rangka.setCurrency) global.Rangka.setCurrency({ code: BASE.code, minor_units: BASE.minor });
+    return BASE;
+  }
+  function base() { return { code: BASE.code, minor: BASE.minor }; }
+  /** A typed amount in the base's major units as whole minor units: the grouping rules of parseRupiah, then × 10^minor. */
+  function parseBase(text) {
+    var p = Math.pow(10, BASE.minor);
+    if (typeof text === "number") return Math.round(text * p);
+    var s = String(text == null ? "" : text).replace(/[^0-9,.\-]/g, "");
+    var neg = /^-/.test(s);
+    s = s.replace(/-/g, "");
+    if (s.replace(/[,.]/g, "") === "") return 0;
+    var last = Math.max(s.lastIndexOf(","), s.lastIndexOf(".")), whole = s, frac = "", first = s.search(/[,.]/);
+    if (first >= 0 && (first === 0 || s.slice(0, first) === "0")) { whole = s.slice(0, first); frac = s.slice(first + 1); }
+    else if (last >= 0) {
+      var groups = s.split(s.charAt(last)).slice(1);
+      if (!groups.every(function (x) { return x.length === 3; })) { whole = s.slice(0, last); frac = s.slice(last + 1); }
+    }
+    whole = whole.replace(/[,.]/g, "") || "0";
+    frac = frac.replace(/[,.]/g, "");
+    // whole minor units from the digits, rounded half up on the first dropped digit: no binary float decides a cent
+    var digits = frac.slice(0, BASE.minor), rest = frac.slice(BASE.minor);
+    while (digits.length < BASE.minor) digits += "0";
+    var n = parseInt(whole + digits, 10);
+    if (isNaN(n)) return 0;
+    if (rest && Number(rest.charAt(0)) >= 5) n += 1;
+    return neg ? -n : n;
+  }
+
   function rupiah(n) {
+    if (BASE.code !== "IDR") {
+      var x = Math.round(Number(n) || 0), p = Math.pow(10, BASE.minor), a = Math.abs(x);
+      var w = String(Math.floor(a / p)).replace(/\B(?=(\d{3})+(?!\d))/g, "."), f = BASE.minor ? "," + String(a % p).padStart(BASE.minor, "0") : "";
+      return (x < 0 ? "-" : "") + BASE.code + " " + w + f;
+    }
     n = Math.round(Number(n) || 0);
     var s = String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
     return (n < 0 ? "-" : "") + "Rp " + s;
@@ -108,18 +154,19 @@
   function money(n, cur) {
     if (n == null || n === "") return "";
     cur = String(cur || "IDR").toUpperCase();
-    if (cur === "IDR") return isFinite(Number(n)) ? rupiah(n) : "";
+    if (cur === "IDR") return isFinite(Number(n)) ? (BASE.code === "IDR" ? rupiah(n) : "Rp " + String(Math.round(Number(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ".")) : "";
     var m = /^\s*([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?\s*$/i.exec(String(n));
     if (!m || (!m[2] && !m[3])) return "";
+    var dec = minorUnits(cur); // ISO decimals (contract 0159 §6): two for most, none for JPY, three for KWD
     var digits = (m[2] || "0") + (m[3] || ""), point = (m[2] || "0").length + (m[4] ? parseInt(m[4], 10) : 0);
     while (point < 1) { digits = "0" + digits; point++; }
-    while (digits.length < point + 3) digits += "0";
-    var keep = digits.slice(0, point + 2).split("").map(Number), carry = Number(digits.charAt(point + 2)) >= 5 ? 1 : 0;
+    while (digits.length < point + dec + 1) digits += "0";
+    var keep = digits.slice(0, point + dec).split("").map(Number), carry = Number(digits.charAt(point + dec)) >= 5 ? 1 : 0;
     for (var i = keep.length - 1; i >= 0 && carry; i--) { keep[i] += 1; carry = keep[i] === 10 ? 1 : 0; if (carry) keep[i] = 0; }
     if (carry) keep.unshift(1);
-    var whole = keep.slice(0, keep.length - 2).join("").replace(/^0+(?=\d)/, ""), cents = keep.slice(-2).join("");
+    var whole = keep.slice(0, keep.length - dec).join("").replace(/^0+(?=\d)/, "") || "0", cents = dec ? keep.slice(-dec).join("") : "";
     var zero = /^0*$/.test(whole + cents);
-    return (m[1] === "-" && !zero ? "-" : "") + cur + " " + whole.replace(/\B(?=(\d{3})+(?!\d))/g, ".") + "," + cents;
+    return (m[1] === "-" && !zero ? "-" : "") + cur + " " + whole.replace(/\B(?=(\d{3})+(?!\d))/g, ".") + (dec ? "," + cents : "");
   }
 
   function tanggal(iso) {
@@ -384,6 +431,7 @@
         if (!m.imports) m.imports = {};
         // the tile source for RangkaApp.MapView and MapThumb (map.js, contract 0072 §2.4)
         if (global.RangkaApp) global.RangkaApp.mapsConfig = m.maps || null;
+        setBase(m.currency); // contract 0159: amounts of this organisation are minor units of its base currency
         return m;
       });
     };
@@ -794,6 +842,13 @@
     /** GET /api/v1/shared {limit, offset} → {data: [share], next}: what is shared with the caller */
     api.shared = function (o) { o = o || {}; return json("GET", "/api/v1/shared" + qs([["limit", o.limit], ["offset", o.offset]])); };
 
+    /* ----- exchange rates (contract 0159 §4) */
+    /** GET /api/v1/fx-rates {currency?} → {base, minor_units, data: [{currency, base, date, rate, source, set_by, updated_at}]}. */
+    api.fxRates = function (currency) { return json("GET", "/api/v1/fx-rates" + qs([["currency", currency]])); };
+    /** POST /api/v1/fx-rates {currency, rate, date?}: the owner's rate of that day (replacing one set before). */
+    api.saveFxRate = function (body) { return json("POST", "/api/v1/fx-rates", body); };
+    api.deleteFxRate = function (currency, date) { return json("DELETE", "/api/v1/fx-rates/" + enc(currency) + "/" + enc(date)); };
+
     /* ----- scheduled delivery (contract 0121 §7) */
     /** GET /api/v1/schedules → {data: [schedule], can_send_to_others}. */
     api.schedules = function () { return call("GET", "/api/v1/schedules").then(function (r) { return r.body; }); };
@@ -1095,6 +1150,9 @@
   create.parseRupiah = parseRupiah;
   create.rupiah = rupiah;
   create.money = money;
+  create.setBase = setBase;
+  create.base = base;
+  create.minorUnits = minorUnits;
   create.tanggal = tanggal;
   create.parseSSE = parseSSE;
   global.RangkaAppAPI = create;

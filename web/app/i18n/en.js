@@ -2719,6 +2719,31 @@
     "Ubah tulisan {t}": "Edit post {t}",
     "Urutan di menu (1 sampai 99)": "Place in the menu (1 to 99)",
     "https://wa.me/62… untuk WhatsApp, tel:+62… untuk telepon.": "https://wa.me/62… for WhatsApp, tel:+62… for a phone call."
+    "Belum ada kurs.": "No exchange rates yet.",
+    "Daftar kurs": "Exchange rates",
+    "Dari alur {name}": "From flow {name}",
+    "Diisi manual": "Entered by hand",
+    "Hanya pemilik usaha yang bisa mengubah kurs.": "Only the business owner can change exchange rates.",
+    "Hapus kurs {code} tanggal {day}": "Delete the {code} rate of {day}",
+    "Isi kurs di atas, atau pasang alur yang mengambil kurs dari penghubung.": "Enter a rate above, or add a flow that takes rates from a connector.",
+    "Kode mata uang harus tiga huruf, misalnya USD.": "A currency code is three letters, for example USD.",
+    "Kosongkan untuk hari ini": "Leave empty for today",
+    "Kurs ({code} per 1 unit)": "Rate ({code} per 1 unit)",
+    "Kurs ({code})": "Rate ({code})",
+    "Kurs harus angka lebih dari 0, paling banyak 10 angka desimal.": "A rate is a number above 0 with at most 10 decimals.",
+    "Kurs ini sudah tidak ada.": "This rate no longer exists.",
+    "Kurs mata uang": "Exchange rates",
+    "Kurs tidak bisa dihapus": "The rate could not be deleted",
+    "Kurs {code} disimpan": "{code} rate saved",
+    "Kurs {code} tanggal {day} dihapus": "{code} rate of {day} deleted",
+    "Mata uang": "Currency",
+    "Mata uang dasar usaha ini {code}. Kurs adalah nilai {code} untuk 1 unit mata uang asing. Dokumen mata uang asing yang kursnya dikosongkan memakai kurs terbaru pada atau sebelum tanggal dokumennya.": "This business keeps its amounts in {code}. A rate is the value in {code} of 1 unit of a foreign currency. A foreign-currency document saved with its rate empty takes the newest rate on or before its date.",
+    "Pemilik usaha bisa mengisi kurs di sini.": "The business owner can enter rates here.",
+    "Simpan kurs": "Save rate",
+    "Tambah kurs": "Add a rate",
+    "{code} adalah mata uang dasar usaha ini; kursnya selalu 1.": "{code} is this business's base currency; its rate is always 1.",
+    "kurs mata uang tercatat": "exchange rate recorded",
+    "◆ Disediakan Rangka Cloud": "◆ Provided by Rangka Cloud"
   };
   if (global.RangkaI18n) global.RangkaI18n.add("en", EN);
   if (typeof module !== "undefined" && module.exports) module.exports = EN;

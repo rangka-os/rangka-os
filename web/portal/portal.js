@@ -17,11 +17,17 @@
   }
 
   var currency = "IDR";
-  function money(v) {
+  var MINOR = { IDR: 0, JPY: 0, KRW: 0, VND: 0, BHD: 3, KWD: 3, OMR: 3 }; // ISO 4217 decimals (contract 0159)
+  function minorUnits(cur) { return cur in MINOR ? MINOR[cur] : 2; }
+  /** An amount in the page's currency; minor: the value is whole minor units (a currency field, contract 0159), so
+   *  125050 in USD is 1.250,50. A money field's decimal is already in major units. */
+  function money(v, minor) {
     var n = Number(v);
     if (!isFinite(n)) return v == null ? "" : String(v);
+    var d = minorUnits(currency);
+    if (minor && d) n = n / Math.pow(10, d);
     try {
-      return new Intl.NumberFormat("id-ID", { style: "currency", currency: currency, maximumFractionDigits: currency === "IDR" ? 0 : 2 }).format(n);
+      return new Intl.NumberFormat("id-ID", { style: "currency", currency: currency, minimumFractionDigits: d, maximumFractionDigits: d }).format(n);
     } catch (e) {
       return n.toLocaleString("id-ID");
     }
@@ -39,7 +45,8 @@
   function value(type, v) {
     if (v === null || v === undefined || v === "") return "–";
     switch (type) {
-      case "currency": case "money": return money(v);
+      case "currency": return money(v, true);
+      case "money": return money(v);
       case "date": case "datetime": return date(v);
       case "check": return v ? "Ya" : "Tidak";
       case "int": case "float": case "percent":
@@ -112,7 +119,7 @@
     var overdue = d.doc.state === "open" && due && due < today();
     if (d.doc.amount) {
       add(s, el("div", "amount-label", d.doc.state === "paid" ? "Sisa tagihan" : d.doc.amount.label),
-        el("div", "amount", money(d.doc.state === "paid" ? 0 : d.doc.amount.value)));
+        el("div", "amount", money(d.doc.state === "paid" ? 0 : d.doc.amount.value, d.doc.amount.type !== "money")));
     }
     var stateText = { open: overdue ? "Lewat jatuh tempo" : "Belum lunas", paid: "Lunas", cancelled: "Dibatalkan" }[d.doc.state] || d.doc.state;
     s.appendChild(el("div", "state " + (overdue ? "overdue" : d.doc.state), stateText));

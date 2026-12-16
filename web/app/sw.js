@@ -92,6 +92,7 @@
     "follow.js",
     "kiriman.js",
     "terjadwal.js",
+    "kurs.js",
     "bulkedit.js",
     "import.js",
     "../canvas/canvas.js",

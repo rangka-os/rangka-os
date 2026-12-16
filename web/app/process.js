@@ -92,6 +92,7 @@
     if (/^(find|find_all|for_each|set|return)(\s|$)/.test(d || L(n.label) || "")) return "";
     if (/^delete\s/.test(d)) return T("data terkait dihapus");
     if (/^run_flow\s/.test(d)) return T("alur lain ikut berjalan");
+    if (/^fx_rate(\s|$)/.test(d)) return T("kurs mata uang tercatat"); // contract 0159 §4
     var m = d.match(/^(create|update|notify|find|find_all|for_each)\s+(\S+)/);
     if (!m) return DO_TEXT[d] || (n.label && L(n.label)) || "";
     if (m[1] === "create") {

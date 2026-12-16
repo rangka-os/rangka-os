@@ -218,8 +218,10 @@
     var open = ds === 1 ? first(SUM_OPEN) : null, total = first(SUM_TOTAL), big = open || total;
     if (!big) return null;
     var facts = [], paid = open ? fd("paid_amount") : null, progress = null;
-    // the currency code of an amount: IDR for currency fields, the record's currency_field value for money fields
-    function cur(f) { return f.type === "money" ? String(rec[f.currency_field] || "IDR").toUpperCase() : "IDR"; }
+    // the currency code of an amount: the organisation's base currency (IDR unless set, contract 0159) for currency
+    // fields, the record's currency_field value for money fields (the base when empty)
+    var baseCode = (global.RangkaAppAPI && global.RangkaAppAPI.base) ? global.RangkaAppAPI.base().code : "IDR";
+    function cur(f) { return f.type === "money" ? String(rec[f.currency_field] || baseCode).toUpperCase() : baseCode; }
     if (open && total) facts.push({ name: total.name, label: labelText(total.label), value: rec[total.name], currency: cur(total) });
     if (paid) facts.push({ name: paid.name, label: labelText(paid.label), value: rec[paid.name] || 0, currency: cur(paid) });
     // a share only between amounts of one currency
@@ -1392,7 +1394,14 @@
     var sum = !isNew && sub ? docSummary(mm, rec, status, todayISO()) : null, sumEl = null;
     if (sum) {
       var day2 = API ? API.tanggal : function (x) { return String(x || "").slice(0, 10); };
-      var money = function (v, c) { return API ? (c && c !== "IDR" && API.money ? API.money(v, c) : API.rupiah(Number(v) || 0)) : String(v); };
+      // a currency field is whole minor units of the base (API.rupiah); a money field is a decimal in its currency, also when
+      // that is the base (contract 0159): in an IDR organisation both print as rupiah, exactly as before
+      var baseC = API && API.base ? API.base().code : "IDR";
+      var money = function (v, c, name) {
+        if (!API) return String(v);
+        var fd0 = name && eng.field(m, name), isMoney = fd0 && fd0.type === "money";
+        return c && (c !== baseC || isMoney) && API.money ? API.money(v, c) : API.rupiah(Number(v) || 0);
+      };
       var tf = mm.title_field && eng.field(m, mm.title_field), party = tf && rec[tf.name] ? RA.fieldText(ctx, tf, rec[tf.name]) : null;
       var lineText = summaryLine(sum.line, day2);
       var showTools = RA.DocTools && prints.length && docstatus === 1 && !(can.print === false);
@@ -1401,11 +1410,11 @@
           h("div", { className: "ap-docsum-main" },
             party ? h("span", { className: "ap-docsum-party" }, party) : null,
             h("span", { className: "ap-docsum-l" }, sum.big.label),
-            h("b", { className: "ap-docsum-big" }, money(sum.big.value, sum.big.currency)),
+            h("b", { className: "ap-docsum-big" }, money(sum.big.value, sum.big.currency, sum.big.name)),
             lineText ? h("span", { className: cx("ap-docsum-line", sum.line.tone && "t-" + sum.line.tone) },
               sum.line.tone === "bad" ? h(R.Icon, { name: "warning" }) : null, lineText) : null),
           sum.facts.length ? h("dl", { className: "ap-docsum-kv" }, sum.facts.map(function (f) {
-            return h("div", { key: f.name }, h("dt", null, f.label), h("dd", null, money(f.value, f.currency)));
+            return h("div", { key: f.name }, h("dt", null, f.label), h("dd", null, money(f.value, f.currency, f.name)));
           })) : null),
         sum.progress ? h("div", { className: "ap-docsum-bar", role: "img", "aria-label": Math.round(sum.progress * 100) + "% sudah dibayar" },
           h("i", { style: { width: (sum.progress * 100).toFixed(1) + "%" } })) : null,

@@ -134,7 +134,21 @@
   function Badge(p) { return h("span", { className: cx("rk-badge", p.appearance), "aria-label": p.label }, p.max && p.children > p.max ? p.max + "+" : p.children); }
 
   /* Rupiah: no decimals, dot thousands, "Rp " prefix, true minus sign. */
+  /* The organisation's base currency (contract 0159): a "rupiah" amount is whole minor units of it. IDR (the default)
+     prints as before; another base prints its code and decimals, "USD 1.250,50" for 125050. setCurrency sets it. */
+  var baseCur = { code: "IDR", minor: 0 };
+  function setCurrency(c) {
+    c = c || {};
+    var code = typeof c.code === "string" && /^[A-Z]{3}$/.test(c.code) ? c.code : "IDR", minor = Number(c.minor_units);
+    baseCur = { code: code, minor: code === "IDR" ? 0 : (minor >= 0 && minor <= 4 ? Math.floor(minor) : 2) };
+  }
+  function formatBase(n) {
+    var p = Math.pow(10, baseCur.minor), x = Math.round(Math.abs(n)), w = Math.floor(x / p).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+    var f = baseCur.minor ? "," + String(x % p).padStart(baseCur.minor, "0") : "";
+    return (n < 0 && x ? "−" : "") + baseCur.code + " " + w + f;
+  }
   function formatRupiah(n) {
+    if (baseCur.code !== "IDR") return formatBase(n);
     var neg = n < 0, v = Math.round(Math.abs(n)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
     return (neg ? "−" : "") + "Rp " + v;
   }
@@ -1624,6 +1638,7 @@
 
   /* ---- Dashboards: number cards, charts, lists on a 12-column grid */
   function compact(n, rupiah) {
+    if (rupiah && baseCur.code !== "IDR") return compact(n / Math.pow(10, baseCur.minor), false).replace(/^(−?)/, "$1" + baseCur.code + " ");
     var a = Math.abs(n), s = a >= 1e12 ? (a / 1e12).toFixed(1) + " T" : a >= 1e9 ? (a / 1e9).toFixed(1) + " M" : a >= 1e6 ? (a / 1e6).toFixed(1) + " jt" : a >= 1e3 ? (a / 1e3).toFixed(0) + " rb" : String(Math.round(a));
     s = s.replace(".0 ", " ").replace(".", ","); return (n < 0 ? "−" : "") + (rupiah ? "Rp " : "") + s;
   }
@@ -2754,7 +2769,7 @@
 
   var api = { Button: Button, Icon: Icon, StatusChip: StatusChip, Amount: Amount, Field: Field, Segmented: Segmented, StatCard: StatCard,
     DataTable: DataTable, DocumentHeader: DocumentHeader, PosKeypad: PosKeypad, Raka: Raka, rakaReact: rakaReact, rakaMood: rakaMood, RAKA_STATES: Object.keys(RAKA_STATES), RAKA_REACTIONS: RAKA_REACTIONS.slice(), rakaTurnState: rakaTurnState, formatRupiah: formatRupiah, Card: Card, Descriptions: Descriptions, Steps: Steps, Breadcrumb: Breadcrumb, PageHeader: PageHeader, AppShell: AppShell, LinkField: LinkField, ChildTable: ChildTable, DatePicker: DatePicker, DateRangePicker: DateRangePicker, formatTanggal: formatTanggal, Table: Table, Pagination: Pagination, Dialog: Dialog, Drawer: Drawer, DrawerSection: DrawerSection, CommandMenu: CommandMenu, Menu: Menu, ContextMenu: ContextMenu, Alert: Alert, Banner: Banner, Toast: Toast, Toaster: Toaster, Sidebar: Sidebar, Topbar: Topbar, Checkbox: Checkbox, RadioGroup: RadioGroup, Switch: Switch, Textarea: Textarea, NativeSelect: NativeSelect, Select: Select, MultiSelect: MultiSelect, Form: Form, FormSection: FormSection, ChatComposer: ChatComposer, Avatar: Avatar, AvatarGroup: AvatarGroup, ImagePreview: ImagePreview, ImageViewer: ImageViewer, Tabs: Tabs, EmptyState: EmptyState, Kbd: Kbd, IconButton: IconButton, ICONS: Object.keys(ICONS) };
-  api.Lozenge = Lozenge; api.Badge = Badge; api.TopNav = TopNav; api.AppSwitcher = AppSwitcher; api.AccountMenu = AccountMenu; api.Spinner = Spinner; api.Skeleton = Skeleton; api.FilterBar = FilterBar; api.FilterBuilder = FilterBuilder; api.SettingsLayout = SettingsLayout; api.SettingsSection = SettingsSection; api.SettingsRow = SettingsRow; api.NumberCard = NumberCard; api.Chart = Chart; api.ChartCard = ChartCard; api.ListCard = ListCard; api.DashGrid = DashGrid; api.Sparkline = Sparkline; api.filterCel = filterCel; api.compactNumber = compact;
+  api.Lozenge = Lozenge; api.Badge = Badge; api.TopNav = TopNav; api.AppSwitcher = AppSwitcher; api.AccountMenu = AccountMenu; api.Spinner = Spinner; api.Skeleton = Skeleton; api.FilterBar = FilterBar; api.FilterBuilder = FilterBuilder; api.SettingsLayout = SettingsLayout; api.SettingsSection = SettingsSection; api.SettingsRow = SettingsRow; api.NumberCard = NumberCard; api.Chart = Chart; api.ChartCard = ChartCard; api.ListCard = ListCard; api.DashGrid = DashGrid; api.Sparkline = Sparkline; api.filterCel = filterCel; api.compactNumber = compact; api.setCurrency = setCurrency;
   api.ViewSwitcher = ViewSwitcher; api.BulkBar = BulkBar; api.GroupList = GroupList; api.ReportTable = ReportTable; api.DocPanel = DocPanel;
   api.Logo = Logo; api.AuthLayout = AuthLayout;
   api.AskBar = AskBar; api.ChatDrawer = ChatDrawer; api.clampDockWidth = clampDockWidth; api.conversationTitle = conversationTitle; api.RakaLauncher = RakaLauncher;

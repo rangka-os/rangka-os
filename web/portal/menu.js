@@ -12,12 +12,18 @@
   }
 
   var formats = {};
+  // ISO 4217 decimals of a base currency (contract 0159): IDR is whole rupiah; JPY, KRW, VND none; BHD, KWD, OMR three
+  var MINOR = { IDR: 0, JPY: 0, KRW: 0, VND: 0, BHD: 3, KWD: 3, OMR: 3 };
+  function minorUnits(cur) { return cur in MINOR ? MINOR[cur] : 2; }
+  /** A base amount (a currency field: whole minor units of the organisation's currency, contract 0159) as text:
+   *  125050 in USD is "US$1.250,50"; IDR prints whole rupiah as before. */
   function money(v, currency) {
     var n = Number(v);
     if (!isFinite(n)) return "";
-    var cur = currency || "IDR";
+    var cur = currency || "IDR", d = minorUnits(cur);
+    if (d) n = n / Math.pow(10, d);
     try {
-      if (!formats[cur]) formats[cur] = new Intl.NumberFormat("id-ID", { style: "currency", currency: cur, maximumFractionDigits: cur === "IDR" ? 0 : 2 });
+      if (!formats[cur]) formats[cur] = new Intl.NumberFormat("id-ID", { style: "currency", currency: cur, minimumFractionDigits: d, maximumFractionDigits: d });
       return formats[cur].format(n);
     } catch (e) { return "Rp " + n.toLocaleString("id-ID"); }
   }

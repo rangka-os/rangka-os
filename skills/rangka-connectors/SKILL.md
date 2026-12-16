@@ -36,7 +36,9 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
   the account field first: changing it later deletes the keys (contract 0082).
 - Credentials are fields with `secret: true` and no `default:`. Never put a value in the file (`secret_literal`),
   never put a secret anywhere but a declared field (`secret_misplaced`), and use https only (`secret_plain_http`,
-  `secret_host_undeclared`). A key in a URL query needs `allow_secret_in: [query]`.
+  `secret_host_undeclared`). A key in a URL query needs `allow_secret_in: [query]`. A vendor that takes its key only
+  in the URL path (Telegram: `/bot{auth.bot_token}/sendMessage`) needs `secret_in_path: auth.bot_token` on that action:
+  one secret field, once in the path, https and a fixed host in `hosts:` (`secret_in_path_invalid`, contract 0161).
 - Signed requests (contract 0077): `auth.sign` with `alg: aws-sigv4` (`service`, `region`, `key_id`, `key`) for AWS
   APIs, or `alg: rsa-sha256` (a PEM private key, `header`, `lines`, `timestamp_offset: '+07:00'` for SNAP BI); a
   client certificate goes in `auth.tls {client_cert, client_key}`. The signing key and the client key are secret

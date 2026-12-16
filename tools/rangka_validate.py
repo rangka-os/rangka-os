@@ -2408,6 +2408,9 @@ def check_secret_hosts(rep, p, c):
         def used(x):
             return [n for n in secret if any("{auth." + n + "}" in t for t in _strings(x))]
         base, _, qs = url.partition("?")
+        pf = path_secret_field(c, a)
+        if pf:  # contract 0161: the one secret the action sends in its path
+            base = base.replace("{auth." + pf + "}", "")
         if used(base):
             rep.add("error", p, f"actions/{i}/request/url", "secret_misplaced", f'action "{name}" puts secret {", ".join(used(base))} in the URL: send it in a header (contract 0017 §5)')
         inq = used([qs, req.get("query")])
@@ -2432,6 +2435,64 @@ def check_secret_hosts(rep, p, c):
             found = True
         if not found:
             rep.add("error", p, f"actions/{i}/request/url", "secret_host_undeclared", f'action "{name}" sends a secret to {host}, which is not in hosts ({host_names(hosts)}) (contract 0017 §5)')
+
+
+# A secret in the URL path (contract 0161); twin of kernel meta/validate_path_secret.go
+PATH_SECRET_REF = re.compile(r"auth\.([a-z_][a-z0-9_]*)")
+
+
+def path_secret_field(c, a):
+    """kernel meta.PathSecretField: the secret auth field an action's secret_in_path names, else ""."""
+    s = a.get("secret_in_path") if isinstance(a, dict) else None
+    m = PATH_SECRET_REF.fullmatch(s) if isinstance(s, str) else None
+    if not m:
+        return ""
+    fields = (c.get("auth") or {}).get("fields") if isinstance(c.get("auth"), dict) else None
+    for f in fields if isinstance(fields, list) else []:
+        if isinstance(f, dict) and f.get("name") == m.group(1) and f.get("secret") is True:
+            return m.group(1)
+    return ""
+
+
+def url_path(url):
+    """kernel meta.URLPath: the path of a request URL as written, after the authority, before ? and #."""
+    rest = url.split("://", 1)[1] if "://" in url else url
+    i = rest.find("/")
+    if i < 0:
+        return ""
+    rest = rest[i:]
+    for sep in "?#":
+        rest = rest.split(sep, 1)[0]
+    return rest
+
+
+def check_path_secrets(rep, p, c):
+    """Contract 0161: an action sends at most one secret auth field in its URL path, named by secret_in_path:
+    auth.<field>, over https:// to a fixed host listed in hosts:, with {auth.<field>} exactly once in the path."""
+    declared = isinstance(c.get("hosts"), list)
+    for i, a in enumerate(c.get("actions") if isinstance(c.get("actions"), list) else []):
+        if not isinstance(a, dict) or "secret_in_path" not in a:
+            continue
+        name = a.get("name")
+        field = path_secret_field(c, a)
+        if not field:
+            rep.add("error", p, f"actions/{i}/secret_in_path", "secret_in_path_invalid", f'action "{name}": secret_in_path must name a secret auth field as auth.<field> (contract 0161)')
+            continue
+        req = a.get("request") if isinstance(a.get("request"), dict) else {}
+        raw = req.get("url")
+        if not isinstance(raw, str):
+            rep.add("error", p, f"actions/{i}/secret_in_path", "secret_in_path_invalid", f'action "{name}": secret_in_path needs a request.url (contract 0161)')
+            continue
+        where = f"actions/{i}/request/url"
+        if not raw.lower().startswith("https://") or any(ch in url_authority(raw) for ch in "{$"):
+            rep.add("error", p, where, "secret_in_path_invalid", f'action "{name}": secret_in_path needs an https:// URL with a fixed host; auth.{field} never shapes the host (contract 0161)')
+            continue
+        if not declared:
+            rep.add("error", p, where, "secret_in_path_invalid", f'action "{name}": secret_in_path needs hosts: listing {url_host(raw)} (contract 0161)')
+            continue
+        n = url_path(raw).count("{auth." + field + "}")
+        if n != 1:
+            rep.add("error", p, where, "secret_in_path_invalid", f'action "{name}": secret_in_path needs {{auth.{field}}} exactly once in the URL path, found {n} (contract 0161)')
 
 
 # Account hosts (contract 0082); twin of kernel meta/accounthost.go
@@ -4133,6 +4194,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
             check_certification(rep, p, cn, c)
             check_environments(rep, p, c)
             check_secret_hosts(rep, p, c)
+            check_path_secrets(rep, p, c)  # contract 0161
             check_oauth_grants(rep, p, c)
             check_account_hosts(rep, p, cn, c)
             check_consent(rep, p, cn, c)

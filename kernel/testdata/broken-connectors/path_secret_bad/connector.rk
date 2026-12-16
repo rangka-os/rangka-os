@@ -1,0 +1,44 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0161: every secret_in_path_invalid, and the rules of contract 0017 §5 that still hold beside it
+name: path_secret_bad
+label: {id: Path secret bad}
+summary: {id: 'Token di path URL yang salah tempat.'}
+version: 1.0.0
+hosts: [api.telegram.example.com]
+auth:
+  type: token
+  fields:
+    - {name: bot_token, label: {id: Bot token}, secret: true}
+    - {name: webhook_secret, label: {id: Webhook secret}, secret: true}
+    - {name: chat, label: {id: Chat}}
+actions:
+  - name: no_prefix
+    secret_in_path: bot_token
+    request: {method: GET, url: 'https://api.telegram.example.com/bot{auth.bot_token}/getMe'}
+  - name: not_secret
+    secret_in_path: auth.chat
+    request: {method: GET, url: 'https://api.telegram.example.com/c{auth.chat}/x', headers: {X-Key: '{auth.bot_token}'}}
+  - name: in_host
+    secret_in_path: auth.bot_token
+    request: {method: GET, url: 'https://{auth.bot_token}.telegram.example.com/getMe'}
+  - name: twice
+    secret_in_path: auth.bot_token
+    request: {method: GET, url: 'https://api.telegram.example.com/bot{auth.bot_token}/{auth.bot_token}'}
+  - name: absent
+    secret_in_path: auth.bot_token
+    request: {method: GET, url: 'https://api.telegram.example.com/getMe', headers: {Authorization: 'Bearer {auth.bot_token}'}}
+  - name: also_query
+    secret_in_path: auth.bot_token
+    request: {method: GET, url: 'https://api.telegram.example.com/bot{auth.bot_token}/getMe?t={auth.bot_token}'}
+  - name: other_secret
+    secret_in_path: auth.bot_token
+    request: {method: GET, url: 'https://api.telegram.example.com/bot{auth.bot_token}/{auth.webhook_secret}'}
+  - name: plain_http
+    secret_in_path: auth.bot_token
+    request: {method: GET, url: 'http://api.telegram.example.com/bot{auth.bot_token}/getMe'}
+  - name: other_host
+    secret_in_path: auth.bot_token
+    request: {method: GET, url: 'https://api.elsewhere.example.com/bot{auth.bot_token}/getMe'}
+  - name: not_text
+    secret_in_path: [auth.bot_token]
+    request: {method: GET, url: 'https://api.telegram.example.com/bot{auth.bot_token}/getMe'}

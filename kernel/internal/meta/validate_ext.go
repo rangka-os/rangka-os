@@ -181,6 +181,7 @@ func (v *validator) more() {
 			v.certification(cn, d, c)
 			v.environments(d, c)
 			v.secretHosts(d, c)
+			v.pathSecrets(d, c) // contract 0161
 			v.oauthGrants(d, c)
 			v.accountHosts(cn, d, c)
 			v.consent(cn, d, c)

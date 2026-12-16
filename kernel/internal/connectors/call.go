@@ -269,6 +269,7 @@ func (rt *Runtime) send(ctx context.Context, connector string, c map[string]any,
 	start := time.Now()
 	resp, err := cl.Do(hr)
 	if err != nil {
+		err = redactURLError(err, req)
 		switch {
 		case errors.Is(err, ErrRequestFile):
 			// a file that could not be read while sending, or a file body redirected to another host: request_file,

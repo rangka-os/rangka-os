@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0161: the bot token in the URL path of a fixed, declared https host (Telegram Bot API); nothing to report
+name: path_secret_ok
+label: {id: Path secret ok}
+summary: {id: 'Token bot di path URL, seperti Telegram.'}
+version: 1.0.0
+hosts: [api.telegram.example.com]
+auth:
+  type: token
+  fields:
+    - {name: bot_token, label: {id: Bot token}, secret: true}
+actions:
+  - name: send_message
+    secret_in_path: auth.bot_token
+    request:
+      method: POST
+      url: https://api.telegram.example.com/bot{auth.bot_token}/sendMessage
+      body: {chat_id: '{input.chat_id}', text: '{input.text}'}
+    input:
+      - {name: chat_id, type: data, required: true}
+      - {name: text, type: data, required: true}
+  - name: get_me
+    secret_in_path: auth.bot_token
+    request: {method: GET, url: 'https://api.telegram.example.com/bot{auth.bot_token}/getMe?x={input.x}'}
+    input:
+      - {name: x, type: data}

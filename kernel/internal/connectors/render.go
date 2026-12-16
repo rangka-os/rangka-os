@@ -77,6 +77,9 @@ type Rendered struct {
 	Environment string
 	// token is the OAuth2 access token the request carries, so a 401 refreshes only that token (contract 0084 §4)
 	token string
+	// pathSecret is the escaped value of the secret the action sends in its URL path (secret_in_path, contract 0161);
+	// SafeURL redacts it from the path. "" for every other action.
+	pathSecret, pathField string
 }
 
 // Resolver reads a connector's settings and auth values for an org.
@@ -319,6 +322,8 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 	privateKey := strings.TrimPrefix(meta.Str(meta.AsMap(meta.AsMap(c["auth"])["assertion"]), "key"), "auth.")
 	authVals := map[string]string{}
 	carries := false
+	pathField := meta.PathSecretField(c, a) // contract 0161
+	pathSecret := ""
 	var lookupErr error
 	lookup := func(name string, inURL, inQuery bool) (any, bool) {
 		head, rest, dotted := strings.Cut(name, ".")
@@ -370,6 +375,9 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 			if inQuery {
 				return url.QueryEscape(text), true
 			}
+			if pathField != "" && name == "auth."+pathField {
+				pathSecret = url.PathEscape(text)
+			}
 			return url.PathEscape(text), true
 		}
 		return v, true
@@ -378,6 +386,15 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 	rawURL, _ := req["url"].(string)
 	out := &Rendered{Method: strings.ToUpper(meta.Str(req, "method")), Headers: map[string]string{}, scrub: scrub}
 	out.URL, _ = render(rawURL, true).(string)
+	if pathField != "" {
+		if err := pathSecretRefusal(connector, action, rawURL); err != nil {
+			return nil, err
+		}
+		out.pathField, out.pathSecret = pathField, pathSecret
+		if v, ok := authVals[pathField]; ok {
+			scrub.addValue(pathField, v) // scrubbed by value too, even when the driver lists it under another version
+		}
+	}
 	hdrs := meta.AsMap(req["headers"])
 	hkeys := make([]string, 0, len(hdrs))
 	for k := range hdrs {
@@ -579,7 +596,7 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 		if account {
 			return nil, hosts.refuse(connector, action, "")
 		}
-		return nil, fmt.Errorf("url %q does not render to an absolute URL", scrub.String(out.URL))
+		return nil, fmt.Errorf("url %q does not render to an absolute URL", out.SafeURL())
 	}
 	if body.present && out.BodyBytes == nil && out.Method != "GET" {
 		if err := r.encode(ctx, org, req, body, out); err != nil {

@@ -120,6 +120,9 @@ func (v *validator) secretHosts(d *rk.Doc, c map[string]any) {
 			return out
 		}
 		base, qs, _ := strings.Cut(raw, "?")
+		if pf := PathSecretField(c, asMap(x)); pf != "" { // contract 0161: the one secret the action sends in its path
+			base = strings.ReplaceAll(base, "{auth."+pf+"}", "")
+		}
 		if u := used(base); len(u) > 0 {
 			v.rep.extra("error", d.Path, where, "secret_misplaced", fmt.Sprintf(`action "%s" puts secret %s in the URL: send it in a header (contract 0017 §5)`, name, strings.Join(u, ", ")))
 		}

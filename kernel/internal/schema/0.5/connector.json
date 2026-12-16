@@ -1057,6 +1057,10 @@
             "const": false,
             "description": "false: auth.sign does not sign this action (contract 0087); Basic, OAuth2 and the action's own headers still apply"
           },
+          "secret_in_path": {
+            "type": "string",
+            "description": "auth.<field>: the one secret auth field this action sends in its URL path, for a vendor that takes its key nowhere else (Telegram Bot API: /bot{auth.bot_token}/sendMessage). The URL must be https:// with a fixed host listed in hosts:, and the placeholder appears exactly once, in the path; the kernel redacts it from every URL it records (contract 0161)"
+          },
           "allow_secret_in": {
             "type": "array",
             "items": {

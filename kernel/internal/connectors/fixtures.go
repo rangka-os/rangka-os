@@ -106,7 +106,7 @@ func evalMapping(spec, vars map[string]any) (map[string]any, map[string]error) {
 // the scrubber knows (plain, base64, URL-encoded, a Basic header the kernel built), is replaced by [redacted:<field>].
 func (r *Rendered) Masked() *Rendered {
 	out := *r
-	out.URL = r.scrub.String(r.URL)
+	out.URL = r.SafeURL()
 	out.Headers = make(map[string]string, len(r.Headers))
 	for k, v := range r.Headers {
 		out.Headers[k] = r.scrub.String(v)

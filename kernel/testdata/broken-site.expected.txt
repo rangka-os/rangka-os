@@ -397,6 +397,21 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/oauth_port_bad/connector.rk:11:14  error  secret_host_undeclared  auth/token_url  auth.token_url sends the client secret and refresh token to login.vendor.example, which is not in hosts () (contract 0017 §5, 0082 §1)
 ../broken-connectors/oauth_type_bad/connector.rk:10:10  error  oauth2_grant_invalid  auth/grant  auth.grant is for auth.type oauth2 (contract 0084 §1)
 ../broken-connectors/oauth_type_bad/connector.rk:11:10  error  oauth2_grant_invalid  auth/scope  auth.scope is for auth.type oauth2 (contract 0084 §1)
+../broken-connectors/path_secret_bad/connector.rk:43:21  error  schema  actions/9/secret_in_path  ['auth.bot_token'] is not of type 'string'
+../broken-connectors/path_secret_bad/connector.rk:17:33  error  secret_misplaced  actions/0/request/url  action "no_prefix" puts secret bot_token in the URL: send it in a header (contract 0017 §5)
+../broken-connectors/path_secret_bad/connector.rk:32:33  error  secret_misplaced  actions/5/request/url  action "also_query" puts secret bot_token in the query string: send it in a header, or allow it with allow_secret_in: [query] (contract 0017 §5)
+../broken-connectors/path_secret_bad/connector.rk:35:33  error  secret_misplaced  actions/6/request/url  action "other_secret" puts secret webhook_secret in the URL: send it in a header (contract 0017 §5)
+../broken-connectors/path_secret_bad/connector.rk:38:33  error  secret_plain_http  actions/7/request/url  action "plain_http" sends a secret over plain http: use https (contract 0017 §5)
+../broken-connectors/path_secret_bad/connector.rk:41:33  error  secret_host_undeclared  actions/8/request/url  action "other_host" sends a secret to api.elsewhere.example.com, which is not in hosts (api.telegram.example.com) (contract 0017 §5)
+../broken-connectors/path_secret_bad/connector.rk:44:33  error  secret_misplaced  actions/9/request/url  action "not_text" puts secret bot_token in the URL: send it in a header (contract 0017 §5)
+../broken-connectors/path_secret_bad/connector.rk:16:21  error  secret_in_path_invalid  actions/0/secret_in_path  action "no_prefix": secret_in_path must name a secret auth field as auth.<field> (contract 0161)
+../broken-connectors/path_secret_bad/connector.rk:19:21  error  secret_in_path_invalid  actions/1/secret_in_path  action "not_secret": secret_in_path must name a secret auth field as auth.<field> (contract 0161)
+../broken-connectors/path_secret_bad/connector.rk:23:33  error  secret_in_path_invalid  actions/2/request/url  action "in_host": secret_in_path needs an https:// URL with a fixed host; auth.bot_token never shapes the host (contract 0161)
+../broken-connectors/path_secret_bad/connector.rk:26:33  error  secret_in_path_invalid  actions/3/request/url  action "twice": secret_in_path needs {auth.bot_token} exactly once in the URL path, found 2 (contract 0161)
+../broken-connectors/path_secret_bad/connector.rk:29:33  error  secret_in_path_invalid  actions/4/request/url  action "absent": secret_in_path needs {auth.bot_token} exactly once in the URL path, found 0 (contract 0161)
+../broken-connectors/path_secret_bad/connector.rk:38:33  error  secret_in_path_invalid  actions/7/request/url  action "plain_http": secret_in_path needs an https:// URL with a fixed host; auth.bot_token never shapes the host (contract 0161)
+../broken-connectors/path_secret_bad/connector.rk:43:21  error  secret_in_path_invalid  actions/9/secret_in_path  action "not_text": secret_in_path must name a secret auth field as auth.<field> (contract 0161)
+../broken-connectors/path_secret_nohosts/connector.rk:14:33  error  secret_in_path_invalid  actions/0/request/url  action "get_me": secret_in_path needs hosts: listing api.telegram.example.com (contract 0161)
 ../broken-connectors/sftp_bad/connector.rk:22:46  error  response_format  actions/0/response  action "list_files" is not an HTTP action: response applies to request: actions (contract 0093 §1)
 ../broken-connectors/sftp_bad/connector.rk:15:3  error  sftp_auth  sftp  sftp has both password and private_key: use one (contract 0093 §6)
 ../broken-connectors/sftp_bad/connector.rk:17:13  error  sftp_auth  sftp/password  sftp.password must be {auth.<field>} of a secret auth field, not "{auth.plain_pw}" (contract 0093 §6)
@@ -589,4 +604,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:24:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-553 error(s), 37 warning(s)
+568 error(s), 37 warning(s)

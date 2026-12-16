@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0161: secret_in_path needs hosts:
+name: path_secret_nohosts
+label: {id: Path secret no hosts}
+summary: {id: 'Token di path URL tanpa daftar host.'}
+version: 1.0.0
+auth:
+  type: token
+  fields:
+    - {name: bot_token, label: {id: Bot token}, secret: true}
+actions:
+  - name: get_me
+    secret_in_path: auth.bot_token
+    request: {method: GET, url: 'https://api.telegram.example.com/bot{auth.bot_token}/getMe'}

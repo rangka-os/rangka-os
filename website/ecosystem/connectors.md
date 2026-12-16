@@ -15,6 +15,27 @@ GrabFood, Accurate / Jurnal import.
 Apps use connectors from flows (`on: whatsapp_business.message_received`, `call:` steps). Secrets come from `${ENV}`
 values in the site, never from the connector file.
 
+## A secret in the URL path
+
+A vendor that takes its key only in the URL path, such as the Telegram Bot API, names that one secret on the action
+(contract 0161):
+
+```yaml
+hosts: [api.telegram.org]
+actions:
+  - name: send_message
+    secret_in_path: auth.bot_token
+    request:
+      method: POST
+      url: https://api.telegram.org/bot{auth.bot_token}/sendMessage
+      body: {chat_id: '{input.chat_id}', text: '{input.text}'}
+```
+
+The field must be `secret: true`, the URL `https://` with a fixed host listed in `hosts:`, and the placeholder must
+appear once, in the path (`secret_in_path_invalid` otherwise). Every other secret still goes in a header. The kernel
+writes the URL as `/bot[redacted:bot_token]/sendMessage` wherever it records one: errors, the audit, the job queue,
+`rangka connector test`.
+
 ## Request bodies
 
 An action sends JSON unless its `request.encoding` says otherwise ([contract 0083](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0083-connector-request-bodies.md)).

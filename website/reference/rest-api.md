@@ -49,6 +49,8 @@ curl -s -H "Authorization: Bearer rk_…" https://<kernel>/api/v1/openapi.json -
 | GET | `/pivot/{model}` | `?rows=a,b:month&cols=c&values=count,sum:<field>&filter=&q=&view=` → a [pivot](#pivots-and-reports) of the rows the list matches |
 | GET | `/reports` · `/reports/{name}` | The [reports](#pivots-and-reports) the caller may open; one run, `?p.<param>=<value>` for a query report |
 | GET | `/export/pivot/{model}` · `/export/reports/{name}` | The same as a file: `format=csv` (default), `xlsx`, `html` or `pdf` (the printed sheet of contract 0148: letterhead, filters and axes, header row on every page; a PDF counts toward `pdf_month`; 501 `pdf_unavailable` without Chromium). Needs an `export` grant without `if:` on every model read |
+| POST | `/reports/{name}/runs` · `/pivot/{model}/runs` | The same in the [background](#background-reports): 202 a new run, 200 a kept one with the same input (`cached: true`) or one still running; `fresh=1` skips a kept result |
+| GET | `/report-runs` · `/report-runs/{id}` · `/report-runs/{id}/result` · `/report-runs/{id}/export` | The caller's [background runs](#background-reports), one run, its rows (`offset`, `limit` up to 1,000) or pivot, its file (`format=csv\|xlsx`) |
 | (header) | `Idempotency-Key` on `POST /r/{model}`, `/submit`, `/cancel`, `/amend`, `/rename`, `/actions/{action}` | A retry with the same key answers the stored result (`Idempotency-Replayed: true`) and writes nothing; another body is 409 `idempotency_conflict`, the same request still running 409 `idempotency_in_progress`. Body `_occurred_at` (RFC 3339) goes to the audit ([contract 0030](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0030-work-screens.md) §6, §7) |
 | (body) | `_if` on `PATCH /r/{model}/{name}` | `{field: value}` checked under the row lock; a mismatch is 409 `precondition_failed` (contract 0030 §6a) |
 | GET | `/screens/{name}` | A work screen the caller may open: `{name, screen, set}`, `set` = the screen's `set:` evaluated for the caller now; 404 otherwise ([contract 0030](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0030-work-screens.md)) |
@@ -567,6 +569,36 @@ A query report runs read-only, as the caller: one view per listed model (the cal
 fields hidden from them read as null), parameters bound by type, 10 s at most, 10,000 rows at most. 403
 `report_denied` when the caller's read grant on a listed model has an `if:`; 422 `report_param_required`,
 `report_param_invalid`, `report_failed` (the database's message) and `report_timeout`.
+
+### Background reports
+
+Contract [0154](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0154-background-reports.md). A report or
+a pivot too big for a request runs as a `report_run` job as the caller: `POST /reports/{name}/runs?p.<param>=…` or
+`POST /pivot/{model}/runs?rows=…`, the same query string as the `GET`. Every refusal the `GET` would answer comes back
+at once (403, 404, 400, 422). A query report's run has 10 minutes and keeps up to 1,000,000 rows (`truncated` past
+them), streamed into a compressed result; a pivot runs as `GET /pivot` does.
+
+```json
+{"id": "rrn_3f2a…", "source": "report", "name": "umur_piutang", "label": "Umur piutang", "state": "queued",
+ "cached": false, "params": {"params": {"per_tanggal": "2026-12-16"}}, "row_count": 0, "truncated": false,
+ "size": 0, "error": null, "created_at": "…", "started_at": null, "finished_at": null, "expires_at": "…"}
+```
+
+- `state` goes `queued` → `running` → `ready` or `failed` (`error: {code, message}`). When it ends the caller gets the
+  notice `kernel.report_run.ready` (info) or `kernel.report_run.failed` (warn), linking to `/app/#/laporan-latar/<id>`.
+- A run is kept **24 hours** and purged hourly. Only the person who started it reads it (404 for anyone else). It is
+  bound to their roles, outlets and user record: after a change the result is 409 `report_run_stale`, and a run still
+  queued fails with `scope_changed`.
+- **Cache:** the same person with the same roles and outlets, the same report definition and the same resolved input
+  (parameters after defaults, a pivot after its saved view) gets the kept run back (`cached: true`).
+- `GET /report-runs/{id}/result`: a query report answers the `GET /reports/{name}` shape for rows `offset` to
+  `offset + limit` (default 200, at most 1,000) plus `total` and `offset`; a pivot `{type: "pivot", model, pivot}`. 409
+  `report_run_not_ready` or `report_run_failed` before that.
+- `GET /report-runs/{id}/export?format=csv|xlsx&sep=semicolon` needs the `export` grant without `if:` on every model
+  read; XLSX of more than 1,048,000 rows is 422 `too_many_rows`.
+- Limits: 2 queued or running runs per person, 5 per organisation (409 `report_run_busy`); 64 MiB compressed per
+  result (`report_run_too_large`); a start is 403 `plan_limit` when the plan's database storage is full. Runs are in no
+  backup, and an erasure (personal data request) deletes every run of the organisation.
 
 ## Scheduled delivery
 

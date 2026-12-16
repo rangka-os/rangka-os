@@ -76,6 +76,14 @@ Parameter types: `text`, `int`, `number`, `currency`, `date` (default may be `to
   `col_totals`, `total`, `count`.
 - Read the numbers the kernel returns; never add them up yourself.
 
+## Big reports in the background (contract 0154)
+
+When a query report answers `truncated: true` (the first 10,000 rows only) or 422 `report_timeout` (past 10 seconds),
+the full result is a **background run**: the person presses "Siapkan di latar" on the report page, sees "Sedang
+disiapkan", gets a notification when it is ready and opens or downloads it (Excel, CSV) within 24 hours. A run keeps
+up to 1,000,000 rows and may take up to 10 minutes. You cannot start one (MCP only reads): tell the person where the
+button is. A run is the person's own: nobody else opens it, and it is computed with their outlets and hidden fields.
+
 ## Sending on a schedule (contract 0121)
 
 "Kirim ringkasan ini ke WhatsApp saya tiap Senin jam 7" is a **delivery schedule**, not a flow and not a change set.

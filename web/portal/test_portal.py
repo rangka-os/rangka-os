@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""End-to-end suite for the customer portal pages at phone width (contract 0130 §8, rangka-os#388).
+"""End-to-end suite for the customer portal pages at phone width (contract 0130 §8, rangka-os#388; web pages, 0158).
 
     python3 web/portal/test_portal.py [--width 390] [--shots DIR] [--keep] [-k NAME]
 
 Builds the kernel into a temp dir, starts a throwaway Postgres (kernel/scripts/pgtemp.sh) and, for each scenario, a
 database and a kernel serving one fixture site with --web <repo>/web: kernel/testdata/open-portal (catalogue),
-order-page (order_page) and booking-portal (booking). The owner (ceo@saga.co.id / rangka-demo) makes the records and
+order-page (order_page), booking-portal (booking) and web-pages (a web page and its blog). The owner (ceo@saga.co.id / rangka-demo) makes the records and
 switches the page on over HTTP; then a visitor without cookies uses the page in Chromium at 390 x 844 with touch.
 
 A scenario fails on an exception, a console error, an HTTP answer >= 400 or a failed request the scenario did not
@@ -286,8 +286,49 @@ def test_booking_consent(page, k, ctx):
         raise AssertionError(f"bookings = {rows}")
 
 
+def test_web_page(page, k, ctx):
+    """web page (contract 0158): the home page's menu, map and contact form, the blog and a post, server-rendered HTML."""
+    o = k.owner
+    o.make("barang", {"nama": "Kopi susu", "harga": 25000, "grup": "Kopi", "keterangan": "Gula aren", "modal": 9100})
+    o.make("barang", {"nama": "Roti sobek", "harga": 18000, "grup": "Roti", "habis": True})
+    for p in ("katalog", "kontak", "beranda", "kabar"):
+        o.call("POST", f"/api/v1/portal/{p}/open", {}, 201)
+    o.call("POST", "/api/v1/web/posts", {"page": "kabar", "title": "Menu baru: kopi pandan", "category": "promo", "status": "published",
+                                         "summary": "Mulai Senin.", "body": "Kopi pandan **dingin** mulai Senin."}, 201)
+    page.goto(k.base + f"/p/{ORG}")
+    page.get_by_role("heading", name="Kopi Senja", level=1).wait_for()
+    if page.evaluate("() => [...document.scripts].filter(s => !s.src && s.type !== 'application/ld+json').length"):
+        raise AssertionError("inline script on a web page")
+    menu = page.locator("#menu").inner_text()
+    for want in ("Kopi susu", "Rp", "25.000", "Habis"):
+        if want not in menu:
+            raise AssertionError(f"menu lacks {want!r}: {menu}")
+    if "9.100" in page.content():
+        raise AssertionError("a hidden field is on the page")
+    phone_layout(page)
+    page.get_by_role("button", name="Tampilkan peta").click()
+    page.locator(".leaflet-container").wait_for()
+    form = page.locator("form.cform")
+    form.get_by_label("Nama").fill("Rina")
+    form.get_by_role("button", name="Kirim").click()  # subject and message are required: the page says so first
+    form.locator(".err:not([hidden])").first.wait_for()
+    form.get_by_label("Subjek").select_option("harga")
+    form.get_by_label("Pesan").fill("Ada paket untuk kantor?")
+    form.get_by_role("button", name="Kirim").click()
+    form.get_by_text("Terima kasih, kami hubungi Anda.").wait_for()
+    leads = o.call("GET", "/api/v1/r/prospek", None, 200)["data"]
+    if len(leads) != 1 or leads[0]["nama"] != "Rina" or leads[0]["subjek"] != "harga":
+        raise AssertionError(f"leads = {leads}")
+    page.get_by_role("navigation", name="Menu").get_by_role("link", name="Kabar").click()
+    page.get_by_role("link", name=re.compile("Menu baru: kopi pandan")).click()
+    page.get_by_role("heading", name="Menu baru: kopi pandan", level=1).wait_for()
+    if "dingin" not in page.locator("article").inner_text():
+        raise AssertionError("post body missing")
+    phone_layout(page)
+
+
 SCENARIOS = [("catalogue", "open-portal", test_catalogue), ("order_page", "order-page", test_order_page), ("booking", "booking-portal", test_booking),
-             ("booking_consent", "booking-portal", test_booking_consent)]
+             ("booking_consent", "booking-portal", test_booking_consent), ("web_page", "web-pages", test_web_page)]
 
 
 def main():

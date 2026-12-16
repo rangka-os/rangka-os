@@ -237,7 +237,7 @@ func (s *Server) webMap(b *strings.Builder, blk map[string]any) {
 			`" data-max="` + strconv.Itoa(tiles.Tiles.MaxZoom) + `" data-label="` + esc(label) + `"><button type="button" class="btn2">Tampilkan peta</button></div>`)
 	}
 	osm := fmt.Sprintf("https://www.openstreetmap.org/?mlat=%s&mlon=%s#map=%d/%s/%s", f(lat), f(lng), zoom, f(lat), f(lng))
-	b.WriteString(`<p><a href="` + esc(osm) + `" rel="noopener" target="_blank">Buka di peta</a></p></div></section>`)
+	b.WriteString(`<p><a class="lnk" href="` + esc(osm) + `" rel="noopener" target="_blank">Buka di peta</a></p></div></section>`)
 }
 
 // webContact writes a contact block; it reports whether it wrote the intake form (which needs web.js).
@@ -249,11 +249,11 @@ func (s *Server) webContact(ctx context.Context, b *strings.Builder, site *webSi
 	}
 	if raw := meta.Str(blk, "phone"); raw != "" {
 		if d := meta.WebPhoneDigits(raw); d != "" {
-			items = append(items, `<li><span class="k">Telepon</span><a href="tel:+`+d+`">`+esc(raw)+`</a></li>`)
+			items = append(items, `<li><span class="k">Telepon</span><a class="lnk" href="tel:+`+d+`">`+esc(raw)+`</a></li>`)
 		}
 	}
 	if e := meta.Str(blk, "email"); e != "" && meta.WebEmailOK(e) {
-		items = append(items, `<li><span class="k">Email</span><a href="mailto:`+esc(url.PathEscape(e))+`">`+esc(e)+`</a></li>`)
+		items = append(items, `<li><span class="k">Email</span><a class="lnk" href="mailto:`+esc(url.PathEscape(e))+`">`+esc(e)+`</a></li>`)
 	}
 	if a := meta.WebLabel(blk, "address").Text(); a != "" {
 		items = append(items, `<li><span class="k">Alamat</span>`+esc(a)+`</li>`)
@@ -370,7 +370,7 @@ func (s *Server) webContactForm(ctx context.Context, b *strings.Builder, site *w
 		disabled = ` disabled`
 	}
 	b.WriteString(`<button type="submit" class="btn"` + disabled + `>Kirim</button><p class="msg" role="status" aria-live="polite"></p>`)
-	b.WriteString(`<noscript><p><a href="` + esc(action) + `">Buka formulir di halaman sendiri</a></p></noscript></form>`)
+	b.WriteString(`<noscript><p><a class="lnk" href="` + esc(action) + `">Buka formulir di halaman sendiri</a></p></noscript></form>`)
 	return true, nil
 }
 
@@ -418,6 +418,6 @@ func (s *Server) webPostsBlock(ctx context.Context, b *strings.Builder, site *we
 		return err
 	}
 	b.WriteString(`<section class="b posts"><div class="w">` + webHeading(blk, blog.Label.Text()) + webPostList(site, blog, list, covers, "h3"))
-	b.WriteString(`<p class="more"><a href="` + esc(site.pageHref(reg, blog.Name)) + `">Lihat semua tulisan</a></p></div></section>`)
+	b.WriteString(`<p class="more"><a class="lnk" href="` + esc(site.pageHref(reg, blog.Name)) + `">Lihat semua tulisan</a></p></div></section>`)
 	return nil
 }

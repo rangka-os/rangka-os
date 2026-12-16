@@ -581,13 +581,13 @@ func (s *Server) webPostDoc(ctx context.Context, site *webSite, p *meta.Portal, 
 	}
 	blog := site.pageHref(reg, p.Name)
 	var b strings.Builder
-	b.WriteString(`<article class="b post"><div class="w md"><p class="meta"><a href="` + esc(blog) + `">← ` + esc(p.Label.Text()) + `</a></p>`)
+	b.WriteString(`<article class="b post"><div class="w md"><p class="meta"><a class="lnk" href="` + esc(blog) + `">← ` + esc(p.Label.Text()) + `</a></p>`)
 	b.WriteString(`<h1>` + esc(post.Title) + `</h1><p class="meta">`)
 	if post.PublishedAt != nil {
 		b.WriteString(`<time datetime="` + post.PublishedAt.UTC().Format(time.RFC3339) + `">` + esc(webDate(*post.PublishedAt, site.loc)) + `</time>`)
 	}
 	if c := p.Web.Category(post.Category); c != nil {
-		b.WriteString(` · <a href="` + esc(blog+"?kategori="+url.QueryEscape(c.Value)) + `">` + esc(c.Label.Text()) + `</a>`)
+		b.WriteString(` · <a class="lnk" href="` + esc(blog+"?kategori="+url.QueryEscape(c.Value)) + `">` + esc(c.Label.Text()) + `</a>`)
 	}
 	b.WriteString(`</p>`)
 	img := webImageURL(site.paths, post.Cover, known)

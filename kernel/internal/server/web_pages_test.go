@@ -93,7 +93,7 @@ func TestWebPagesPublic(t *testing.T) {
 		`<b>Kopi susu</b><p>Gula aren</p></div><span class="price">Rp` + "\u00a0" + `25.000</span>`, `<span class="out">Habis</span>`, `<h3 class="grp">Kopi</h3>`,
 		`<a class="btn" href="/p/kopi-senja/katalog">Pesan sekarang</a>`,
 		`data-lat="-6.914700"`, `Tampilkan peta`, `https://www.openstreetmap.org/?mlat=-6.914700&amp;mlon=107.609800`,
-		`href="https://wa.me/6281234567890" rel="noopener">Chat WhatsApp</a>`, `<a href="tel:+62220000000">`, `<a href="mailto:halo@kopisenja.test">`,
+		`href="https://wa.me/6281234567890" rel="noopener">Chat WhatsApp</a>`, `<a class="lnk" href="tel:+62220000000">`, `<a class="lnk" href="mailto:halo@kopisenja.test">`,
 		`<th scope="row">Jumat</th><td>07.00–12.00, 13.00–22.00</td>`, `<th scope="row">Minggu</th><td>Tutup</td>`,
 		`data-form="/p/kopi-senja/kontak"`, `name="v_name"`, `name="subjek"`, `<option value="harga">Harga</option>`, `name="website"`,
 		`<script src="/portal/web.js" defer></script>`, `<nav class="nav" aria-label="Menu"><a href="/p/kopi-senja" aria-current="page">Beranda</a><a href="/p/kopi-senja/kabar">Kabar</a></nav>`,
@@ -199,7 +199,7 @@ func TestWebPagesBlog(t *testing.T) {
 	pg := c.must(200, "GET", "/p/kopi-senja/kabar/@menu-baru-kopi-pandan", nil)
 	pb := string(pg.Body)
 	for _, want := range []string{`<h1>Menu baru: kopi pandan</h1>`, `<time datetime="2026-12-16T03:00:00Z">16 Desember 2026</time>`,
-		`<a href="/p/kopi-senja/kabar?kategori=promo">Promo</a>`, `<strong>Senin</strong>`, `"@type":"BlogPosting"`, `og:type" content="article"`,
+		`<a class="lnk" href="/p/kopi-senja/kabar?kategori=promo">Promo</a>`, `<strong>Senin</strong>`, `"@type":"BlogPosting"`, `og:type" content="article"`,
 		`<link rel="canonical" href="https://kopi.example/p/kopi-senja/kabar/@menu-baru-kopi-pandan">`, `article:published_time`} {
 		if !strings.Contains(pb, want) {
 			t.Fatalf("post lacks %q:\n%s", want, pb)

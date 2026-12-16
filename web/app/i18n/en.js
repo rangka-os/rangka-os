@@ -2718,7 +2718,7 @@
     "Ubah tulisan": "Edit post",
     "Ubah tulisan {t}": "Edit post {t}",
     "Urutan di menu (1 sampai 99)": "Place in the menu (1 to 99)",
-    "https://wa.me/62… untuk WhatsApp, tel:+62… untuk telepon.": "https://wa.me/62… for WhatsApp, tel:+62… for a phone call."
+    "https://wa.me/62… untuk WhatsApp, tel:+62… untuk telepon.": "https://wa.me/62… for WhatsApp, tel:+62… for a phone call.",
     "Belum ada kurs.": "No exchange rates yet.",
     "Daftar kurs": "Exchange rates",
     "Dari alur {name}": "From flow {name}",

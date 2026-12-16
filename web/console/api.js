@@ -308,6 +308,16 @@
         role_map: [], jit: false, jit_role: "", domains: [], sso_required: false, scim_role: "" } };
     }
     var ssoState = newSSOState();
+    function newLDAPState() {
+      return { saved: false, settings: { org: "kopi-senja", enabled: false, label: "", url: "", start_tls: false, ca_cert: "", bind_dn: "", user_base: "", user_attr: "uid",
+        user_filter: "", attr_id: "", attr_email: "mail", attr_name: "", attr_groups: "memberOf", group_base: "", nested: false, role_map: [], require_group: false,
+        jit: false, jit_role: "", domains: [], required: false, bind_password_set: false } };
+    }
+    var ldapState = newLDAPState();
+    function ldapView() {
+      return { saved: ldapState.saved, settings: ldapState.settings, plaintext_allowed: false, login_url: "/auth/ldap/kopi-senja/login",
+        roles: [{ name: "sales_manager", label: "Manajer sales" }, { name: "sales_rep", label: "Sales" }] };
+    }
     function ssoView() {
       var b = "https://kopisenja.contoh.example", o = "kopi-senja";
       return { saved: ssoState.saved, settings: ssoState.settings,
@@ -1081,6 +1091,42 @@
       },
       linkSSO: function () { return fail(409, "demo_only", "Mode demo: hubungkan akun SSO hanya di kernel sungguhan."); },
       ackSPKey: function () { return reply({}); },
+      /** Directory settings in demo mode (contract 0153 §1): the shapes of GET/PUT /api/v1/sso/ldap, in memory. */
+      ldap: function () {
+        if (db.role !== "owner") return fail(403, "forbidden", SSO_FORBIDDEN);
+        return reply(ldapView());
+      },
+      saveLDAP: function (body) {
+        if (db.role !== "owner") return fail(403, "forbidden", SSO_FORBIDDEN);
+        var bad = function (field, message) { return fail(422, "bad_request", message, { error: { code: "bad_request", message: message, field: field } }); };
+        var pwSet = body.bind_password !== undefined ? !!body.bind_password : ldapState.settings.bind_password_set;
+        if (body.url && !/^ldaps?:\/\/[^/?#@]+$/.test(body.url)) return bad("url", "Alamat server harus ldaps://host[:port] atau ldap://host[:port].");
+        if (/^ldap:/.test(body.url || "") && !body.start_tls) return bad("url", "Pakai ldaps:// atau StartTLS.");
+        if (body.enabled && !body.url) return bad("url", "Alamat server wajib diisi.");
+        if (body.enabled && !body.bind_dn) return bad("bind_dn", "Akun layanan wajib diisi.");
+        if (body.enabled && !pwSet) return bad("bind_password", "Kata sandi akun layanan wajib diisi.");
+        if (body.enabled && !body.user_base) return bad("user_base", "Base pengguna wajib diisi.");
+        if (body.require_group && !(body.role_map || []).length) return bad("require_group", "Isi minimal satu baris grup → peran dulu.");
+        if (body.required && !body.enabled) return bad("required", "Aktifkan masuk dengan LDAP dulu sebelum mewajibkannya.");
+        var st = Object.assign({}, body, { org: "kopi-senja", bind_password_set: pwSet, updated_by: me().user.email, updated_at: nowIso() });
+        delete st.bind_password;
+        ldapState.settings = st;
+        ldapState.saved = true;
+        db.audit.unshift({ at: nowIso(), org: "kopi-senja", actor: me().user.email, kind: "ldap.updated", target: "org/kopi-senja", summary: "directory settings changed" });
+        return reply(ldapView());
+      },
+      deleteLDAP: function () {
+        if (db.role !== "owner") return fail(403, "forbidden", SSO_FORBIDDEN);
+        ldapState = newLDAPState();
+        return reply({});
+      },
+      testLDAP: function (body) {
+        if (!ldapState.saved) return fail(404, "not_found", "Simpan pengaturan LDAP dulu.");
+        if (!body || !body.username) return reply({ ok: true });
+        return reply({ ok: true, found: true, user: { dn: "uid=" + body.username + "," + (ldapState.settings.user_base || "ou=people,dc=contoh,dc=co,dc=id"),
+          email: body.username + "@contoh.co.id", name: "Contoh Pengguna", disabled: false, role: "sales_rep",
+          groups: [{ dn: "cn=kasir,ou=groups,dc=contoh,dc=co,dc=id", name: "kasir" }] } });
+      },
       orgs: function () { return reply({ data: db.orgs }); },
       members: function (id) { return db.members[id] ? reply({ data: db.members[id] }) : fail(404, "not_found", "Organisasi tidak ada"); },
       unlockMember: function (userId) {
@@ -1318,6 +1364,14 @@
       /** POST /auth/saml/{org}/link (contract 0096 §3.2): {location} to navigate to. */
       ackSPKey: pick(function () { return post("/api/v1/sso/sp-key/ack", {}); }, function () { return demo.ackSPKey(); }),
       linkSSO: pick(function (org, to, password) { return post("/auth/saml/" + encodeURIComponent(org) + "/link", { to: to, password: password }); }, function () { return demo.linkSSO(); }),
+      /* directory sign-in of the signed-in organisation (contract 0153 §1): bind_password is write-only */
+      ldap: pick(function () { return get("/api/v1/sso/ldap"); }, function () { return demo.ldap(); }),
+      saveLDAP: pick(function (body) { return http("PUT", "/api/v1/sso/ldap", body); }, function (body) { return demo.saveLDAP(body); }),
+      deleteLDAP: pick(function () { return http("DELETE", "/api/v1/sso/ldap"); }, function () { return demo.deleteLDAP(); }),
+      /** POST /api/v1/sso/ldap/test {username?} → {ok, found?, user?: {dn, email, name, groups, role, disabled}} */
+      testLDAP: pick(function (body) { return post("/api/v1/sso/ldap/test", body || {}); }, function (body) { return demo.testLDAP(body); }),
+      /** POST /auth/ldap/{org}/link (contract 0153 §4.3): 204 when linked. */
+      linkLDAP: pick(function (org, body) { return post("/auth/ldap/" + encodeURIComponent(org) + "/link", body); }, function () { return demo.linkSSO(); }),
 
       /* organisation */
       orgs: pick(function () { return get("/api/v1/orgs").then(list); }, function () { return demo.orgs().then(list); }),

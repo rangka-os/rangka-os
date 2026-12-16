@@ -1872,6 +1872,136 @@
     return h("div", { className: "cn-copyrow" }, h("code", { className: "cn-mono cn-copyval" }, p.value || "—"),
       p.value ? h(R.Button, { size: "sm", variant: "quiet", icon: "copy", "aria-label": "Salin " + p.label, onClick: function () { copyText(p.ctx, p.value, p.label); } }, "Salin") : null);
   }
+  /** The provider's signing certificates as the kernel reads them (contract 0153 §7): which one to drop after a rotation. */
+  function CertList(p) {
+    if (!p.certs.length) return null;
+    return h("ul", { className: "cn-stackv cn-certlist", "aria-label": "Sertifikat tersimpan" }, p.certs.map(function (c) {
+      return h("li", { key: c.sha256 }, h("span", null, c.subject || "Sertifikat"), " · ",
+        c.expired ? h(R.Badge, { appearance: "important" }, "Kedaluwarsa") : h("span", { className: "cn-muted" }, "berlaku sampai " + dt(c.not_after)),
+        h("div", { className: "cn-mono cn-muted" }, "SHA-256 " + c.sha256.slice(0, 16) + "…"));
+    }));
+  }
+  /* ---------------------------------------------------------------- Direktori LDAP / Active Directory (contract 0153) */
+  function LDAPSection(p) {
+    var ctx = p.ctx;
+    var v = useLoad(function () { return api.ldap(); }, []);
+    var fs = useState(null), form = fs[0], setForm = fs[1];
+    var es = useState({}), errs = es[0], setErrs = es[1];
+    var bs = useState(null), busy = bs[0], setBusy = bs[1];
+    var ts = useState({ username: "", result: null }), test = ts[0], setTest = ts[1];
+    var ds = useState(false), confirmDel = ds[0], setConfirmDel = ds[1];
+    var ls = useState(null), linkForm = ls[0], setLinkForm = ls[1];
+    useEffect(function () {
+      if (!v.data) return;
+      var st = v.data.settings || {};
+      setForm(Object.assign({}, st, { bind_password: "", domainsText: (st.domains || []).join(", "), role_map: (st.role_map || []).slice() }));
+    }, [v.data]);
+    var title = "Direktori LDAP / Active Directory";
+    var desc = "Anggota masuk dengan nama pengguna dan kata sandi direktori kantor. Rangka mencari orangnya dengan akun layanan lewat TLS, lalu memeriksa kata sandinya ke direktori.";
+    if (v.error) return h(Section, { title: title, description: desc }, h(ErrorBox, { error: v.error, onRetry: v.reload }));
+    if (!v.data || !form) return h(Section, { title: title, description: desc }, h(Loading));
+    var d = v.data, roles = (d.roles || []).map(function (r) { return { value: r.name, label: r.label + " (" + r.name + ")" }; });
+    var roleOpts = [{ value: "", label: "Tidak ada" }].concat(roles);
+    var rows = form.role_map || [];
+    function set(k, val) { var n = Object.assign({}, form); n[k] = val; setForm(n); var e = Object.assign({}, errs); delete e[k]; setErrs(e); }
+    function field(k, label, extra) {
+      return h(R.Field, Object.assign({ label: label, value: form[k] || "", error: errs[k], onChange: function (e) { set(k, e.target.value); } }, extra || {}));
+    }
+    function body() {
+      var b = { enabled: !!form.enabled, label: form.label || "", url: form.url || "", start_tls: !!form.start_tls, ca_cert: form.ca_cert || "", bind_dn: form.bind_dn || "",
+        user_base: form.user_base || "", user_attr: form.user_attr || "", user_filter: form.user_filter || "", attr_id: form.attr_id || "", attr_email: form.attr_email || "",
+        attr_name: form.attr_name || "", attr_groups: form.attr_groups || "", group_base: form.group_base || "", nested: !!form.nested,
+        role_map: rows.filter(function (r) { return r.group || r.role; }), require_group: !!form.require_group, jit: !!form.jit, jit_role: form.jit_role || "",
+        domains: (form.domainsText || "").split(/[\s,]+/).filter(Boolean), required: !!form.required };
+      if (form.bind_password) b.bind_password = form.bind_password; // write-only: left out keeps the stored one
+      return b;
+    }
+    function save() {
+      setBusy("save");
+      api.saveLDAP(body()).then(function () { setBusy(null); ctx.toast("ok", "Pengaturan LDAP disimpan"); v.reload(); },
+        function (e) { setBusy(null); var f = e && e.body && e.body.error && e.body.error.field; if (f) { var x = {}; x[f === "domains" ? "domainsText" : f] = e.message; setErrs(x); } ctx.toast("bad", "Belum bisa disimpan", e.message); });
+    }
+    function runTest() {
+      setBusy("test");
+      api.testLDAP({ username: test.username }).then(function (r) { setBusy(null); setTest({ username: test.username, result: r }); },
+        function (e) { setBusy(null); setTest({ username: test.username, result: { error: e.message } }); });
+    }
+    function remove() {
+      setConfirmDel(false);
+      api.deleteLDAP().then(function () { ctx.toast("ok", "Pengaturan LDAP dihapus"); v.reload(); }, function (e) { ctx.toast("bad", "Belum bisa dihapus", e.message); });
+    }
+    function link() {
+      setBusy("link");
+      api.linkLDAP(ctx.me && ctx.me.org || "", { username: linkForm.username, directory_password: linkForm.directory, password: linkForm.password }).then(function () {
+        setBusy(null); setLinkForm(null); ctx.toast("ok", "Akun direktori terhubung", "Mulai sekarang kamu bisa masuk dengan " + (d.settings.label || "LDAP") + ".");
+      }, function (e) { setBusy(null); ctx.toast("bad", "Belum bisa menghubungkan", e.message); });
+    }
+    var res = test.result, user = res && res.user;
+    return h(React.Fragment, null,
+      h(Section, { title: title, description: desc },
+        h("div", { className: "cn-grid2" },
+          h(R.Card, { title: "Server" }, h("div", { className: "cn-stackv" },
+            field("label", "Teks tombol", { hint: "Muncul sebagai \"Masuk dengan …\". Kosong: LDAP." }),
+            field("url", "Alamat server", { placeholder: "ldaps://dc1.kantor.co.id", hint: errs.url ? undefined : d.plaintext_allowed ? "Mode pengembangan: ldap:// tanpa StartTLS diizinkan operator." : "ldaps:// (port 636), atau ldap:// dengan StartTLS." }),
+            h(R.Switch, { label: "StartTLS", description: "Untuk ldap://: koneksi dienkripsi sebelum apa pun dikirim.", checked: !!form.start_tls, onChange: function (on) { set("start_tls", on); } }),
+            h(R.Textarea, { label: "Sertifikat CA (PEM, opsional)", hint: errs.ca_cert || "Kosong memakai CA sistem. Tempel CA perusahaan, atau sertifikat server sendiri untuk menyematkannya.", rows: 3, value: form.ca_cert || "", onChange: function (e) { set("ca_cert", e.target.value); } }),
+            field("bind_dn", "Akun layanan (DN)", { placeholder: "cn=rangka,ou=layanan,dc=kantor,dc=co,dc=id" }),
+            h(R.Field, { label: "Kata sandi akun layanan", type: "password", autoComplete: "new-password", value: form.bind_password || "", error: errs.bind_password,
+              placeholder: form.bind_password_set ? "Tersimpan. Ketik untuk mengganti." : "", hint: "Disimpan terenkripsi dan tidak pernah ditampilkan lagi.", onChange: function (e) { set("bind_password", e.target.value); } }))),
+          h(R.Card, { title: "Pencarian pengguna" }, h("div", { className: "cn-stackv" },
+            field("user_base", "Base pengguna", { placeholder: "ou=people,dc=kantor,dc=co,dc=id" }),
+            field("user_attr", "Atribut nama pengguna", { hint: "uid untuk OpenLDAP; sAMAccountName atau userPrincipalName untuk Active Directory." }),
+            field("user_filter", "Filter tambahan (opsional)", { placeholder: "(objectClass=person)" }),
+            field("attr_id", "Atribut ID tetap (opsional)", { hint: "objectGUID (Active Directory) atau entryUUID (OpenLDAP). Kosong: DN entri." }),
+            field("attr_email", "Atribut e-mail"),
+            field("attr_name", "Atribut nama", { placeholder: "displayName" })))),
+        h("div", { className: "cn-grid2" },
+          h(R.Card, { title: "Grup" }, h("div", { className: "cn-stackv" },
+            field("attr_groups", "Atribut grup di entri pengguna", { hint: "memberOf. Kosongkan kalau direktori tidak mengisinya." }),
+            field("group_base", "Base grup (opsional)", { hint: "Juga cari grup yang anggotanya (member, uniqueMember, memberUid) orang ini." }),
+            h(R.Switch, { label: "Grup bertingkat", description: "Ikuti grup di dalam grup di base grup, sampai 5 tingkat.", checked: !!form.nested, onChange: function (on) { set("nested", on); } }),
+            errs.nested ? h(R.Alert, { tone: "bad" }, errs.nested) : null)),
+          h(R.Card, { title: "Grup ke peran", extra: h("span", { className: "rk-card-sub" }, "Nama grup (cn) atau DN-nya. Baris pertama yang cocok dipakai.") }, h("div", { className: "cn-stackv" },
+            rows.length ? rows.map(function (r, i) {
+              return h("div", { key: i, className: "cn-maprow" },
+                h(R.Field, { label: "Grup", value: r.group, onChange: function (e) { var n = rows.slice(); n[i] = { group: e.target.value, role: r.role }; set("role_map", n); } }),
+                h(R.NativeSelect, { label: "Peran", value: r.role, options: roleOpts, onChange: function (e) { var n = rows.slice(); n[i] = { group: r.group, role: e.target.value }; set("role_map", n); } }),
+                h(R.Button, { variant: "quiet", icon: "delete", "aria-label": "Hapus baris grup LDAP " + (i + 1), onClick: function () { set("role_map", rows.filter(function (_, j) { return j !== i; })); } }));
+            }) : h("p", { className: "cn-muted" }, "Belum ada. Tanpa baris, peran anggota tidak diubah saat masuk."),
+            errs.role_map ? h(R.Alert, { tone: "bad" }, errs.role_map) : null,
+            h("div", null, h(R.Button, { icon: "add", onClick: function () { set("role_map", rows.concat([{ group: "", role: "" }])); } }, "Tambah baris")),
+            h(R.Switch, { label: "Hanya anggota grup yang dipetakan", description: "Orang tanpa grup di daftar ini ditolak, dan anggota yang sudah terhubung kehilangan keanggotaannya saat mencoba masuk. Akun yang dinonaktifkan di Active Directory juga. Pemilik tidak pernah ditolak.", checked: !!form.require_group, onChange: function (on) { set("require_group", on); } }),
+            errs.require_group ? h(R.Alert, { tone: "bad" }, errs.require_group) : null))),
+        h(R.Card, { title: "Anggota dan keamanan" }, h("div", { className: "cn-stackv" },
+          h(R.Field, { label: "Domain e-mail perusahaan", hint: errs.domainsText || "Dipisah koma. Akun yang ada hanya dihubungkan otomatis kalau e-mailnya di domain ini dan akun itu tidak dipakai di usaha lain.", value: form.domainsText || "", onChange: function (e) { set("domainsText", e.target.value); } }),
+          h(R.Switch, { label: "Buat anggota otomatis", description: "Orang dengan e-mail di domain di atas yang belum punya akun langsung jadi anggota saat pertama masuk.", checked: !!form.jit, onChange: function (on) { set("jit", on); } }),
+          form.jit ? h(R.NativeSelect, { label: "Peran anggota baru", value: form.jit_role || "", options: roleOpts, onChange: function (e) { set("jit_role", e.target.value); } }) : null,
+          errs.jit_role ? h(R.Alert, { tone: "bad" }, errs.jit_role) : null,
+          h(R.Switch, { label: "Aktifkan masuk dengan LDAP", description: "Tombol masuk muncul di halaman masuk usaha ini.", checked: !!form.enabled, onChange: function (on) { set("enabled", on); } }),
+          h(R.Switch, { label: "Wajibkan LDAP", description: "Anggota selain pemilik tidak bisa lagi masuk dengan kata sandi Rangka, dan sesi kata sandi mereka langsung berakhir. Pemilik tetap bisa sebagai jalan darurat.", checked: !!form.required, onChange: function (on) { set("required", on); } }),
+          errs.required ? h(R.Alert, { tone: "bad" }, errs.required) : null,
+          h("div", { className: "cn-actions" },
+            h(R.Button, { variant: "primary", onClick: save, loading: busy === "save" }, "Simpan LDAP"),
+            d.saved && d.settings.enabled ? h(R.Button, { onClick: function () { setLinkForm({ username: "", directory: "", password: "" }); } }, "Hubungkan akun LDAP saya") : null,
+            d.saved ? h(R.Button, { variant: "danger", onClick: function () { setConfirmDel(true); } }, "Hapus pengaturan LDAP") : null))),
+        h(R.Card, { title: "Uji koneksi" }, h("div", { className: "cn-stackv" },
+          h("p", { className: "cn-muted" }, "Memakai pengaturan yang tersimpan. Tidak memeriksa kata sandi siapa pun."),
+          h(R.Field, { label: "Nama pengguna (opsional)", value: test.username, onChange: function (e) { setTest({ username: e.target.value, result: null }); } }),
+          h("div", null, h(R.Button, { onClick: runTest, loading: busy === "test", disabled: !d.saved }, "Uji koneksi")),
+          h("div", { role: "status", "aria-live": "polite" },
+            res && res.error ? h(R.Alert, { tone: "bad", title: "Belum berhasil" }, res.error) : null,
+            res && !res.error && !user ? h(R.Alert, { tone: res.found === false ? "warn" : "ok", title: res.found === false ? "Terhubung, tapi pengguna tidak ditemukan (atau ada lebih dari satu)" : "Terhubung dan akun layanan diterima" }) : null,
+            user ? h(R.Alert, { tone: user.disabled ? "warn" : "ok", title: user.disabled ? "Ditemukan, tapi akunnya dinonaktifkan" : "Pengguna ditemukan" },
+              h(R.Descriptions, { column: 1, items: [["DN", h("code", { className: "cn-mono" }, user.dn)], ["E-mail", user.email || "—"], ["Nama", user.name || "—"],
+                ["Grup", (user.groups || []).map(function (g) { return g.name || g.dn; }).join(", ") || "—"], ["Peran dari grup", user.role || "Tidak ada yang cocok"]] })) : null)))),
+      confirmDel ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Hapus pengaturan LDAP?", confirmLabel: "Hapus", cancelLabel: "Batal", onClose: function () { setConfirmDel(false); }, onConfirm: remove },
+        "Tombol masuk dengan LDAP hilang, kewajiban LDAP berakhir, dan kata sandi akun layanan dihapus. Akun dan keanggotaan tetap ada.") : null,
+      linkForm ? h(R.Dialog, { title: "Hubungkan akun LDAP", confirmLabel: "Hubungkan", cancelLabel: "Batal", onClose: function () { setLinkForm(null); }, onConfirm: link },
+        h("p", null, "Masuk sekali dengan akun direktorimu, lalu ketik kata sandi Rangka-mu untuk memastikan ini memang akunmu."),
+        h(R.Field, { label: "Nama pengguna direktori", autoComplete: "off", value: linkForm.username, onChange: function (e) { setLinkForm(Object.assign({}, linkForm, { username: e.target.value })); } }),
+        h(R.Field, { label: "Kata sandi direktori", type: "password", autoComplete: "off", value: linkForm.directory, onChange: function (e) { setLinkForm(Object.assign({}, linkForm, { directory: e.target.value })); } }),
+        h(R.Field, { label: "Kata sandi Rangka", type: "password", autoComplete: "current-password", value: linkForm.password, onChange: function (e) { setLinkForm(Object.assign({}, linkForm, { password: e.target.value })); } })) : null);
+  }
   function SSOScreen(ctx) {
     var v = useLoad(function () { return api.sso(); }, []);
     var fs = useState(null), form = fs[0], setForm = fs[1];
@@ -1899,7 +2029,7 @@
     function body() {
       return { enabled: !!form.enabled, label: form.label || "", idp_entity_id: form.idp_entity_id || "", idp_sso_url: form.idp_sso_url || "", idp_certs: splitCerts(form.certs),
         metadata_url: form.metadata_url || "", attr_email: form.attr_email || "", attr_name: form.attr_name || "", attr_groups: form.attr_groups || "",
-        role_map: (form.role_map || []).filter(function (r) { return r.group || r.role; }), jit: !!form.jit, jit_role: form.jit_role || "",
+        role_map: (form.role_map || []).filter(function (r) { return r.group || r.role; }), require_group: !!form.require_group, jit: !!form.jit, jit_role: form.jit_role || "",
         domains: (form.domainsText || "").split(/[\s,]+/).filter(Boolean), sso_required: !!form.sso_required, scim_role: form.scim_role || "" };
     }
     function save() {
@@ -1969,7 +2099,8 @@
               h(R.Field, { label: "Teks tombol", hint: "Muncul sebagai \"Masuk dengan …\". Kosong: SSO.", value: form.label || "", onChange: function (e) { set("label", e.target.value); }, error: errs.label }),
               h(R.Field, { label: "Entity ID penyedia", value: form.idp_entity_id || "", onChange: function (e) { set("idp_entity_id", e.target.value); }, error: errs.idp_entity_id }),
               h(R.Field, { label: "Alamat SSO penyedia (HTTP-Redirect)", type: "url", value: form.idp_sso_url || "", onChange: function (e) { set("idp_sso_url", e.target.value); }, error: errs.idp_sso_url }),
-              h(R.Textarea, { label: "Sertifikat penanda tangan (PEM)", hint: errs.certs || "Boleh lebih dari satu untuk pergantian sertifikat. Pesan tanpa tanda tangan selalu ditolak.", rows: 4, value: form.certs || "", onChange: function (e) { set("certs", e.target.value); } }))))),
+              h(R.Textarea, { label: "Sertifikat penanda tangan (PEM)", hint: errs.certs || "Boleh lebih dari satu untuk pergantian sertifikat. Pesan tanpa tanda tangan selalu ditolak.", rows: 4, value: form.certs || "", onChange: function (e) { set("certs", e.target.value); } }),
+              h(CertList, { certs: d.idp_cert_info || [] }))))),
         h(Section, { title: "Atribut dan peran", description: "Nama atribut kosong memakai NameID (kalau berupa e-mail) atau nama atribut yang umum." },
           h("div", { className: "cn-grid2" },
             h(R.Card, { title: "Atribut" }, h("div", { className: "cn-stackv" },
@@ -1984,7 +2115,9 @@
                   h(R.Button, { variant: "quiet", icon: "delete", "aria-label": "Hapus baris " + (i + 1), onClick: function () { set("role_map", rows.filter(function (_, j) { return j !== i; })); } }));
               }) : h("p", { className: "cn-muted" }, "Belum ada. Tanpa baris, peran anggota tidak diubah saat masuk."),
               errs.role_map ? h(R.Alert, { tone: "bad" }, errs.role_map) : null,
-              h("div", null, h(R.Button, { icon: "add", onClick: function () { set("role_map", rows.concat([{ group: "", role: "" }])); } }, "Tambah baris")))))),
+              h("div", null, h(R.Button, { icon: "add", onClick: function () { set("role_map", rows.concat([{ group: "", role: "" }])); } }, "Tambah baris")),
+              h(R.Switch, { label: "Hanya anggota grup yang dipetakan", description: "Orang tanpa grup di daftar ini ditolak, dan anggota yang sudah terhubung kehilangan keanggotaannya saat mencoba masuk. Pemilik tidak pernah ditolak.", checked: !!form.require_group, onChange: function (on) { set("require_group", on); } }),
+              errs.require_group ? h(R.Alert, { tone: "bad" }, errs.require_group) : null)))),
         h(Section, { title: "Anggota" },
           h(R.Card, null, h("div", { className: "cn-stackv" },
             h(R.Field, { label: "Domain e-mail perusahaan", hint: errs.domainsText || "Dipisah koma. Akun yang ada hanya dihubungkan otomatis kalau e-mailnya di domain ini dan akun itu tidak dipakai di usaha lain.", value: form.domainsText || "", onChange: function (e) { set("domainsText", e.target.value); } }),
@@ -2016,7 +2149,8 @@
               h(R.Field, { label: "Nama token", value: tk.name, placeholder: "Entra ID", onChange: function (e) { setTk({ name: e.target.value, days: tk.days }); } }),
               h(R.Field, { label: "Berlaku (hari, kosong = tanpa batas)", numeric: true, value: tk.days, onChange: function (e) { setTk({ name: tk.name, days: e.target.value.replace(/[^0-9]/g, "") }); } }),
               h(R.Button, { icon: "key", onClick: mint, loading: busy === "mint", disabled: !d.saved }, "Buat token")),
-            !d.saved ? h("p", { className: "cn-muted" }, "Simpan pengaturan di atas dulu sebelum membuat token.") : null)))),
+            !d.saved ? h("p", { className: "cn-muted" }, "Simpan pengaturan di atas dulu sebelum membuat token.") : null))),
+        h(LDAPSection, { ctx: ctx })),
       confirmDel ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Hapus pengaturan SSO?", confirmLabel: "Hapus", cancelLabel: "Batal", onClose: function () { setConfirmDel(false); }, onConfirm: remove },
         "Tombol masuk dengan SSO hilang, kewajiban SSO berakhir, dan semua token SCIM dicabut. Akun dan keanggotaan tetap ada.") : null,
       confirmRevoke != null ? h(R.Dialog, { variant: "danger", icon: "warning", title: "Cabut token SCIM?", confirmLabel: "Cabut", cancelLabel: "Batal", onClose: function () { setConfirmRevoke(null); }, onConfirm: function () { revoke(confirmRevoke); } },

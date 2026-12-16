@@ -181,6 +181,34 @@ with sync_playwright() as pw:
             fail(f"{width} processes: console errors {errs[:3]}")
         ctx.close()
 
+    # 1b2. directory sign-in (contract 0153 §8): the LDAP section saves in demo mode, keeps the service password
+    #      write-only, and the connection test shows the person and the role their groups give
+    for width in (1440, 390):
+        ctx, page, errs = new_page(browser, width, "light")
+        page.goto(BASE + "?demo=1#/sso")
+        page.wait_for_selector("text=Direktori LDAP / Active Directory", timeout=15000)
+        page.get_by_label("Alamat server").fill("ldap://dc1.kantor.co.id")
+        page.get_by_label("Akun layanan (DN)").fill("cn=rangka,ou=layanan,dc=kantor,dc=co,dc=id")
+        page.get_by_label("Kata sandi akun layanan").fill("rahasia-layanan")
+        page.get_by_label("Base pengguna").fill("ou=people,dc=kantor,dc=co,dc=id")
+        page.get_by_role("button", name="Simpan LDAP").click()
+        page.wait_for_selector("text=Pakai ldaps:// atau StartTLS.", timeout=5000)
+        page.get_by_label("Alamat server").fill("ldaps://dc1.kantor.co.id")
+        page.get_by_role("button", name="Simpan LDAP").click()
+        page.wait_for_selector("text=Pengaturan LDAP disimpan", timeout=5000)
+        page.wait_for_function("[...document.querySelectorAll('input[type=password]')].some(i => i.placeholder.indexOf('Tersimpan') === 0 && i.value === '')", timeout=5000)
+        page.get_by_label("Nama pengguna (opsional)").fill("sari")
+        page.get_by_role("button", name="Uji koneksi").click()
+        page.wait_for_selector("text=Pengguna ditemukan", timeout=5000)
+        if "uid=sari" not in page.locator(".cn-main").inner_text():
+            fail(f"{width} sso ldap: test result without the DN")
+        ov = page.evaluate(OVERFLOW_JS)
+        if ov["doc"] > ov["W"] + 1:
+            fail(f"{width} sso ldap: horizontal page scroll {ov['doc']} > {ov['W']}")
+        if errs:
+            fail(f"{width} sso ldap: console errors {errs[:3]}")
+        ctx.close()
+
     # 1c. catalogue (contract 0036, read only): Katalog lists the apps with a status word; Konektor also lists
     #     connectors that are not installed, and a not-installed one opens with its auth fields (never a value)
     ctx, page, errs = new_page(browser, 1440, "light")

@@ -219,7 +219,7 @@ restoring a backup into a new database started in another mode moves an installa
 - The whole `internal/store`, `internal/engine`, `internal/api`, `internal/backup`, `internal/sandbox`,
   `internal/jobs` and `internal/server` suites run in all three modes (`RANGKA_TEST_ISOLATION`, `make
   test-isolation`). Tests that read the catalog by table name now name schema `public` (a partition has its parent's
-  name in another schema). In database mode four tests skip, with the reason in the skip: three that check the
+  name in another schema). In database mode five tests skip, with the reason in the skip: three that check the
   planner's primary-key and unique-index names on the parent table (database mode has none there, §4; the isolation
   tests cover the unique indexes), and the two restores as a plain owner role (an org database needs `CREATEDB` and
   `postgres_fdw`). Three backup tests that turn the source into an older installation by hand use a shared-mode source

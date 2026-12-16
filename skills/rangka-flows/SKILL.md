@@ -98,8 +98,9 @@ steps: [...]
   `notify`, `call` (`<connector>.<action>`), `emit` (a custom outbound webhook event), `if`/`then`/`else`,
   `for_each` (`as`, `do`, at most 2000 items),
   `wait` (`'3d'` or `{until: ...}`), `approve`, `delete` (a variable's record, into Sampah with its links'
-  `on_delete`), `set` (variables: `{name: CEL}`), `run_flow` (`with:` is the other flow's `event`, `as:` its `return`)
-  and `return` (ends the flow). Every step takes `if:`. `wait` and `approve` only at the top level;
+  `on_delete`), `set` (variables: `{name: CEL}`), `run_flow` (`with:` is the other flow's `event`, `as:` its `return`),
+  `fx_rate` (`{currency, rate, date?}`: the org's exchange rate of a day, base units per one unit, contract 0159; feed
+  it from a connector's webhook or an answered `call`) and `return` (ends the flow). Every step takes `if:`. `wait` and `approve` only at the top level;
   inside `for_each` they are `for_each_pause`.
 - **A connector's answer: `call` with `answer:`** (contract 0139). `call: biteship.get_rates`, `with:`, `answer:
   rates` makes the run wait: the steps after it read `rates.<field>`, only the fields the action declares in
@@ -285,7 +286,7 @@ and `steps` (flow steps).
 - It runs once per organisation inside the migration of the upgrade; a failure rolls the upgrade back. Never ask a
   person to run SQL instead.
 - Only `find`, `find_all`, `create`, `update`, `delete`, `set`, `for_each`, `if`/`then`/`else`, `map` and `return`.
-  `notify`, `call`, `emit`, `wait`, `approve`, `run_flow` and `transition` are refused (`patch_step`).
+  `notify`, `call`, `emit`, `wait`, `approve`, `run_flow`, `transition` and `fx_rate` are refused (`patch_step`).
 - Write only the module's own models (an app: its modules'); `create` of another unit's model is `patch_model`, and
   an `update`, `delete` or `map` onto one fails the patch at run time (422 `patch_model`).
   Ledger and stock rows are never created by a patch, and submitted documents stay as they are.

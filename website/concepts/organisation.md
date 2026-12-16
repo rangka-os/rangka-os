@@ -22,6 +22,25 @@ ai: {enabled: true, auto_apply: never, approvers: [owner, sales_manager]}
 
 The kernel installs the modules each app lists. Reference: [config.rk](/reference/schema/config).
 
+### Base currency
+
+`currency` is the currency the organisation keeps its own amounts in: IDR by default, or one of AED, AUD, BHD, BND,
+CAD, CHF, CNY, DKK, EUR, GBP, HKD, INR, JPY, KRW, KWD, MYR, NOK, NZD, OMR, PHP, QAR, SAR, SEK, SGD, THB, TWD, USD and
+VND. An org in `orgs:` may set its own. `currency` fields and the twins of money fields hold whole minor units of it:
+rupiah for IDR (exactly as before), cents for USD (`1250` is USD 12.50), whole yen for JPY. The API, CEL and hooks
+see those integers; the app, prints, exports, imports and the portal show and read major units (`USD 1.250,50`).
+
+- Pick it before the organisation records amounts: the kernel records it on the first sync and refuses a later change
+  (rupiah would read as cents).
+- PPN is for rupiah: `tax:` where the currency is not IDR is an error (`tax_needs_idr`); an org that only inherits an
+  IDR site's `tax:` has no PPN. Terbilang names the currency instead of "rupiah"; XML tax files, QRIS and connectors
+  that take rupiah (DOKU, Xendit, …) are refused for such an org unless the connector lists the currency in
+  `currencies:`.
+- Exchange rates: Pengaturan → Kurs mata uang (the owner), `POST /api/v1/fx-rates`, or a flow's `fx_rate` step fed by
+  a connector. A foreign-currency document saved with an empty rate takes the newest rate on or before its date.
+
+Full rules: [contract 0159](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0159-base-currencies-and-exchange-rates.md).
+
 ### Several organisations in one site
 
 One site can hold several legal entities, for example two PTs that share a team. `orgs:` lists them; each one's

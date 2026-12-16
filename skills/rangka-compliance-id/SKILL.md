@@ -38,7 +38,7 @@ In a checkout: `rangka catalogue --json --apps <apps> --site <site>` and open `s
 
 | Need | Where it lives in Rangka |
 | --- | --- |
-| PPN rate, DPP factor, PKP status | `config.rk` → `tax: {ppn_rate, dpp_ratio, pkp, ppn_fee_only}`; per legal entity `orgs.<id>.config.tax`. CEL reads it as `tax.ppn_rate`, `tax.dpp_num`, `tax.dpp_den`, `tax.pkp` |
+| PPN rate, DPP factor, PKP status | `config.rk` → `tax: {ppn_rate, dpp_ratio, pkp, ppn_fee_only}`; per legal entity `orgs.<id>.config.tax`. CEL reads it as `tax.ppn_rate`, `tax.dpp_num`, `tax.dpp_den`, `tax.pkp`. Rupiah only: an entity whose `currency` is not IDR cannot set `tax:` (`tax_needs_idr`), gets no PPN, no XML (Coretax) files and no QRIS (contract 0159) |
 | Business identity on documents | `config.rk` → `org: {legal_name, npwp, pkp}` |
 | PPN on a sales invoice | module `invoicing`, `sales_invoice`: `tax_rate` (default from `tax.pkp` and `tax.ppn_rate`, editable only by owner/finance), `dpp_num`/`dpp_den`, `ppn_base`, `ppn`, `tax_rate_reason` when 0% |
 | PPN on purchases | module `procurement`, `vendor_bill` (`tax_rate`, `ppn`); `vendor.pkp` set by owner or finance after checking the supplier's SPPKP |

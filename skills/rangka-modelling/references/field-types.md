@@ -37,7 +37,7 @@ overlay the same field needs an `x_` name.
 | --- | --- | --- |
 | `int` | counts: units, days, sessions | `{name: qty, type: int, label: {id: Jumlah unit}, required: true, default: '1'}` |
 | `float` | measures with fractions: kg, litre, score | `{name: score, type: float, label: {id: Nilai}}` |
-| `currency` | rupiah, whole numbers; money by default (high risk) | `{name: amount, type: currency, label: {id: Jumlah}, required: true}` |
+| `currency` | the business's own amounts: whole rupiah, or whole minor units of `config.currency` (cents for USD, contract 0159); money by default (high risk) | `{name: amount, type: currency, label: {id: Jumlah}, required: true}` |
 | `money` | an amount in another currency; needs `currency_field` | see below |
 | `percent` | discounts, rates, probability | `{name: discount, type: percent, label: {id: Diskon}, default: '0'}` |
 | `rating` | a 1 to 5 score from a person | `{name: satisfaction, type: rating, label: {id: Kepuasan}}` |
@@ -49,7 +49,10 @@ overlay the same field needs an `x_` name.
   - {name: total_fx, type: money, currency_field: currency, label: {id: Total (valas)}, compute: "sum(lines.map(l, l.amount_fx))"}
 ```
 
-The kernel adds a read-only rupiah twin (`total_fx_idr`) for lists and dashboards. `money` needs the `currency`
+The kernel adds a read-only twin (`total_fx_idr`) in the base currency (rupiah, or the minor units of
+`config.currency`) for lists and dashboards. Leave `rate` empty to let the kernel take the business's rate of the day
+(Pengaturan → Kurs mata uang, or a flow's `fx_rate` step); never write rupiah literals (`total > 5000000`) into a
+model meant for a non-IDR business. `money` needs the `currency`
 module installed for the `link`; otherwise `currency_field` may be a `data` field.
 
 - A stock quantity (`stock: true`) is high risk and only means something with a model-level `stock:` rule

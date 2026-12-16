@@ -21,7 +21,7 @@ fields:
 | Group | Types |
 | --- | --- |
 | Text | `data` (one line), `text` (long), `phone`, `npwp` (16 digits), `email`, `url`, `password` (write-only, stored as a hash), `richtext` (sanitised HTML), `markdown`, `barcode` (Code 128, or QR with `symbology: qr`), `color` |
-| Numbers | `int`, `float`, `currency` (rupiah, no decimals), `money` (any currency, see below), `percent`, `rating`, `duration` |
+| Numbers | `int`, `float`, `currency` (the organisation's base currency in whole minor units: rupiah for IDR), `money` (any currency, see below), `percent`, `rating`, `duration` |
 | Choice | `check`, `select`, `multiselect` |
 | Dates | `date`, `datetime`, `daterange`, `time` (`HH:MM` or `HH:MM:SS`) |
 | Relations | `link`, `multilink` (many to many), `dynamic_link`, `table` (child rows) — see [Relations](./relations) |
@@ -48,7 +48,8 @@ gets stricter ([contract 0126](https://github.com/rangka-os/rangka-os/blob/main/
 
 ## Money in other currencies
 
-`currency` is rupiah only. For documents in USD or another currency use `money`:
+`currency` is the organisation's base currency (rupiah unless `config.currency` says otherwise, [contract
+0159](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0159-base-currencies-and-exchange-rates.md)). For documents in another currency use `money`:
 
 ```yaml
 fields:
@@ -85,6 +86,12 @@ fields:
   significant digits loses precision. Never do money arithmetic in client floats.
 
 Full rules: [contract 0013](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0013-money-and-currency.md).
+
+In an organisation whose base currency is not IDR ([contract 0159](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0159-base-currencies-and-exchange-rates.md)) read "rupiah" above as
+"the base currency": the twin is whole minor units of it (`round(total × rate × 100)` for USD), a document in the base
+currency rounds its money to the base's decimals (USD 2, JPY 0, KWD 3), and a money decimal written into a `currency`
+field is scaled to minor units. A document whose rate is empty takes the organisation's newest rate on or before its
+`posting_date` or `date` (Pengaturan → Kurs mata uang, or a flow's `fx_rate` step).
 
 ## Common field properties
 

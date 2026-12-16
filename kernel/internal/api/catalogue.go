@@ -129,10 +129,12 @@ func catalogueUnits(reg *meta.Registry, apps bool) []any {
 		if a.Title == nil {
 			title = map[string]any{"id": a.Name}
 		}
+		extends, extendedBy := catalogueExtensions(reg, a)
 		out = append(out, map[string]any{
 			"name": a.Name, "kind": kind, "title": title, "summary": summary, "category": categoryOr(category), "icon": icon,
 			"version": a.Version, "installed": installed, "installed_by": by, "requires": requires, "required_by": requiredBy,
 			"models": models, "in_plan": inPlanNow, "plan": plan, "source": sourceOf(a),
+			"extends": extends, "extended_by": extendedBy,
 		})
 	}
 	return out
@@ -325,4 +327,48 @@ func requestHosts(c map[string]any) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// catalogueExtensions is a unit's extends (what it declares on other units' model events, installed or not, with
+// the model's label) and extended_by (the installed extensions of other units on its models, by model and event in
+// run order), contract 0156 §6.
+func catalogueExtensions(reg *meta.Registry, a *meta.App) (extends, extendedBy []any) {
+	extends, extendedBy = []any{}, []any{}
+	for _, x := range reg.UnitExtensions(a.Name) {
+		var label any
+		if m := reg.Models[x.Model]; m != nil {
+			label = m.Label
+		}
+		extends = append(extends, map[string]any{"kind": x.Kind, "name": x.Name, "model": x.Model, "model_label": label,
+			"event": x.Event, "after": x.After, "before": x.Before})
+	}
+	if !reg.IsInstalled(a.Name) {
+		return extends, extendedBy
+	}
+	own := map[string]bool{}
+	for _, mn := range a.Models {
+		own[mn] = true
+	}
+	type target struct{ model, event string }
+	seen := map[target]bool{}
+	var targets []target
+	for _, x := range reg.Extensions() {
+		t := target{x.Model, x.Event}
+		if own[x.Model] && !seen[t] {
+			seen[t] = true
+			targets = append(targets, t)
+		}
+	}
+	sort.Slice(targets, func(i, j int) bool {
+		if targets[i].model != targets[j].model {
+			return targets[i].model < targets[j].model
+		}
+		return targets[i].event < targets[j].event
+	})
+	for _, t := range targets {
+		for _, x := range reg.ExtensionsOf(t.model, t.event) {
+			extendedBy = append(extendedBy, map[string]any{"unit": x.Unit, "kind": x.Kind, "name": x.Name, "model": x.Model, "event": x.Event})
+		}
+	}
+	return extends, extendedBy
 }

@@ -26,6 +26,7 @@ const (
 	EdgeLifecycle  = "lifecycle"  // between consecutive status steps of a model
 	EdgeHandoff    = "handoff"    // from the last step (else node) of a stage to the first node of the next
 	EdgeTransition = "transition" // between two workflow states (contract 0107); one edge per from state of a transition
+	EdgeExtension  = "extension"  // from one extension's trigger to the next of the same event (contract 0156)
 )
 
 // Kinds lists the node kinds in the order a group shows them; every group's counts carry all of them.
@@ -67,6 +68,8 @@ type Node struct {
 	// kernel's sentence from structure (§2), set on flow and automation triggers and on actions with built-in copy.
 	Description meta.Label `json:"description,omitempty"`
 	Summary     meta.Label `json:"summary,omitempty"`
+	// Extension is set on the trigger of a flow or script another unit declares with extends: (contract 0156 §5)
+	Extension *NodeExtension `json:"extension,omitempty"`
 }
 
 // Edge joins two nodes.
@@ -359,6 +362,7 @@ func (b *builder) model(m *meta.Model, main bool) {
 		b.say(id, am["description"], b.automationSummary(m, am))
 		b.edge(c, id, EdgeFlow)
 	}
+	b.extensions(m) // contract 0156 §5: what other units add to m's events, in run order
 	for _, name := range sortedFlows(b.reg) {
 		if f := b.reg.Flows[name]; !b.flows[name] && touches(meta.AsList(f.Raw["steps"]), m.Name, map[string]string{}) {
 			b.flows[name] = true
@@ -481,8 +485,9 @@ func (b *builder) lifecycle(m *meta.Model, srcs []src) {
 	}
 }
 
-// flow adds a flow's trigger (pointer "/"), its guard and its steps as action nodes chained by flow edges.
-func (b *builder) flow(f *meta.Flow) {
+// flow adds a flow's trigger (pointer "/"), its guard and its steps as action nodes chained by flow edges, and
+// returns the trigger's id.
+func (b *builder) flow(f *meta.Flow) string {
 	s := src{file: b.keys[f.Doc], doc: f.Doc, data: f.Raw}
 	c := b.guard(s, "/", f.Raw, "if")
 	detail := f.On
@@ -490,6 +495,7 @@ func (b *builder) flow(f *meta.Flow) {
 		detail = f.Schedule
 	}
 	prev := b.node(KindTrigger, s, "/", "/", labelOr(f.Raw["label"], nil, f.Name), detail, editable(f.Raw, "on", "schedule"))
+	trigger := prev
 	b.say(prev, f.Raw["description"], b.flowSummary(f))
 	b.edge(c, prev, EdgeFlow)
 	vars := map[string]string{}
@@ -526,6 +532,7 @@ func (b *builder) flow(f *meta.Flow) {
 		}
 		prev = id
 	}
+	return trigger
 }
 
 // stepModel is the model a step finds, creates, updates or deletes ("" for other steps); vars maps as-names to models.

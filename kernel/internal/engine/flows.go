@@ -1371,8 +1371,8 @@ func sortedKeys(m map[string]any) []string {
 	return out
 }
 
-// recordFlows runs every installed flow whose on: is <model>.<event>, in the write's transaction and as the
-// writer. The event is a copy of the record's fields at top level (flows written for 0.4 read event.<field>),
+// recordFlows runs every installed flow whose on: is <model>.<event> (by name), then the flows that extend it (contract
+// 0156, in declared order), in the write's transaction and as the writer. The event is a copy of the record's fields at top level (flows written for 0.4 read event.<field>),
 // with model, name, op, record (the record) and before (the stored record before the write; null on created)
 // on top. Writes made by a flow do not start flows again. ran reports whether a flow ran (not skipped by if:).
 func (o *op) recordFlows(m *meta.Model, before, rec store.Record, event string) (ran bool, err error) {
@@ -1393,11 +1393,13 @@ func (o *op) recordFlowsWith(m *meta.Model, before, rec store.Record, event stri
 	want := m.Name + "." + event
 	names := make([]string, 0, len(reg.Flows))
 	for n, f := range reg.Flows {
-		if f.On == want && reg.IsInstalled(f.App) {
+		if f.On == want && f.Extends == "" && reg.IsInstalled(f.App) {
 			names = append(names, n)
 		}
 	}
 	sort.Strings(names)
+	// then the flows other units declare with extends: on this event, in their declared order (contract 0156)
+	names = append(names, reg.ExtensionFlows(m.Name, event)...)
 	for _, n := range names {
 		ev := recordEvent(reg, m, before, rec, event)
 		for k, v := range extra {

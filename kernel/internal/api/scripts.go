@@ -105,6 +105,7 @@ type ScriptInfo struct {
 	Unit     string                `json:"unit"`
 	Model    string                `json:"model,omitempty"`
 	On       string                `json:"on"`
+	Extends  string                `json:"extends,omitempty"` // <model>.<event> of an extension script (contract 0156)
 	Runs     []string              `json:"runs"`
 	Async    bool                  `json:"async,omitempty"`
 	RunAs    string                `json:"run_as,omitempty"`
@@ -123,7 +124,7 @@ type ScriptInfo struct {
 }
 
 func scriptInfo(reg *meta.Registry, sc *meta.Script, off map[string]store.ScriptDisabled, stats map[string]store.ScriptRunStats) ScriptInfo {
-	in := ScriptInfo{Name: sc.Name, Label: sc.Label, Unit: sc.Unit, Model: sc.Model, On: sc.On, Runs: sc.Runs, Async: sc.Async, RunAs: sc.RunAs,
+	in := ScriptInfo{Name: sc.Name, Label: sc.Label, Unit: sc.Unit, Model: sc.Model, On: sc.On, Extends: sc.Extends, Runs: sc.Runs, Async: sc.Async, RunAs: sc.RunAs,
 		Schedule: sc.Schedule, Fields: sc.Fields, Button: sc.Button, Limits: sc.Limit(), Version: sc.Version, File: sc.Key, Stats: stats[sc.Name]}
 	if sc.On == meta.ScriptAPI {
 		in.Path = "/api/v1/m/" + sc.Name

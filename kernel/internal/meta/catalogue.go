@@ -33,6 +33,8 @@ type CatalogueApp struct {
 	Modules []string `json:"modules"`
 	Shares  []string `json:"shares"`
 	Adds    []string `json:"adds"`
+	// Extends lists what the app adds to other units' model events (contract 0156 §6)
+	Extends []CatalogueExtension `json:"extends,omitempty"`
 }
 
 // CatalogueModule is one module and the installed apps that bring it in.
@@ -41,6 +43,38 @@ type CatalogueModule struct {
 	Title       Label    `json:"title,omitempty"`
 	State       string   `json:"state"`
 	InstalledBy []string `json:"installed_by,omitempty"`
+	// Extends lists what the module adds to other units' model events (contract 0156 §6)
+	Extends []CatalogueExtension `json:"extends,omitempty"`
+}
+
+// CatalogueExtension is one extension a unit declares (contract 0156): a flow or a script on another unit's model
+// event, with its order keys.
+type CatalogueExtension struct {
+	Kind   string   `json:"kind"`
+	Name   string   `json:"name"`
+	Model  string   `json:"model"`
+	Event  string   `json:"event"`
+	After  []string `json:"after"`
+	Before []string `json:"before"`
+}
+
+// UnitExtensions lists the extensions unit declares, installed or not, by name.
+func (r *Registry) UnitExtensions(unit string) []CatalogueExtension {
+	var out []CatalogueExtension
+	for _, x := range r.declaredExtensions() {
+		if x.Unit != unit {
+			continue
+		}
+		e := CatalogueExtension{Kind: x.Kind, Name: x.Name, Model: x.Model, Event: x.Event, After: x.After, Before: x.Before}
+		if e.After == nil {
+			e.After = []string{}
+		}
+		if e.Before == nil {
+			e.Before = []string{}
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 // CatalogueConnect is one connector. Runs is ConnectorsRun.
@@ -142,9 +176,10 @@ func (r *Registry) Catalogue() Catalogue {
 			sort.Strings(app.Modules)
 			sort.Strings(app.Shares)
 			sort.Strings(app.Adds)
+			app.Extends = r.UnitExtensions(a.Name)
 			c.Apps = append(c.Apps, app)
 		case a.Kind == KindModule:
-			m := CatalogueModule{Name: a.Name, Title: a.Title, State: StateAvailable}
+			m := CatalogueModule{Name: a.Name, Title: a.Title, State: StateAvailable, Extends: r.UnitExtensions(a.Name)}
 			if installed[a.Name] {
 				m.State = StateInstalled
 				if by := r.InstalledBy(a.Name); len(by) > 0 {

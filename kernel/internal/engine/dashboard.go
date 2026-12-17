@@ -386,6 +386,9 @@ func (dc *dashCtx) widget(w *meta.Widget) (map[string]any, error) {
 func (dc *dashCtx) widgetBody(w *meta.Widget) (map[string]any, error) {
 	if w.If != "" { // before the model: a widget of an optional app is guarded by app_installed() (schema dashboard.json)
 		v, err := cel.Eval(w.If, &cel.Env{Today: dc.e.Today, Apps: dc.e.Reg().IsInstalled, Vars: func(n string) (any, bool) {
+			if n == "settings" { // contract 0112 §6, 0163 §1: the viewer's organisation's single records
+				return dc.e.newScope(dc.ctx, dc.e.DB, dc.a, nil, nil, dc.links).settingsVar(), true
+			}
 			return GlobalVar(dc.e.Reg(), dc.a, n)
 		}})
 		if err != nil || !cel.Truthy(v) {

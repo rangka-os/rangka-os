@@ -81,6 +81,9 @@ func (v *validator) screen(s *Screen, all map[string]vis, roles map[string]bool)
 			}
 		}
 	}
+	if cond, ok := raw["if"].(string); ok { // settings.<model>.<field> names a visible single model (contract 0163 §1)
+		settingsRefs(v.rep.extra, p, "if", cond, nil, visible)
+	}
 	if typ == "entry" {
 		if b := asMap(raw["entry"]); b != nil {
 			v.screenEntry(p, b, visible)

@@ -203,7 +203,7 @@
         },
         "if": {
           "$ref": "model.json#/$defs/cel",
-          "description": "Show the widget only when true, e.g. app_installed('sales')."
+          "description": "Show the widget only when true, e.g. app_installed('sales') or settings.<model>.<field> > 0 (the viewer's organisation's settings, contract 0163)."
         },
         "empty": {
           "$ref": "model.json#/$defs/label",

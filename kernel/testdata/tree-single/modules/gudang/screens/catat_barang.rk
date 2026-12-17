@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/screen.json
+# The screen is offered once the shop has a name in its settings (contract 0163 §1).
+name: catat_barang
+type: entry
+label: {id: Catat barang}
+roles: [staf_gudang]
+if: "settings.pengaturan_toko.nama_toko != ''"
+entry:
+  model: barang
+  fields: [nama, nilai_stok]
+  set: {diskon: settings.pengaturan_toko.diskon_standar}

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"sort"
 	"strconv"
 	"time"
@@ -16,15 +17,24 @@ type WorkItem struct {
 	Home   bool   `json:"home"`
 }
 
-// screenEnv is the CEL environment of a screen's if: and set: user, org, tax, today() and now(); extra adds the
-// record a screen was opened for (stop: the route stop, doc: the roll or handover parent, contract 0030 §2).
+// screenEnv is the CEL environment of a screen's if: and set: user, org, tax, settings, today() and now(); extra
+// adds the record a screen was opened for (stop: the route stop, doc: the roll or handover parent, contract 0030 §2).
+// settings.<model> is a's organisation's single record, its defaults while it is not saved (contract 0112 §6, 0163 §1),
+// built once per environment and read only when an expression uses it.
 func (e *Engine) screenEnv(a Actor, extra ...map[string]any) *cel.Env {
 	reg := e.Reg()
+	var set map[string]any
 	return &cel.Env{Today: e.Today, Now: e.Now, Apps: reg.IsInstalled, Vars: func(n string) (any, bool) {
 		for _, x := range extra {
 			if v, ok := x[n]; ok {
 				return v, true
 			}
+		}
+		if n == "settings" {
+			if set == nil {
+				set = e.newScope(context.Background(), e.DB, a, nil, nil, nil).settingsVar()
+			}
+			return set, true
 		}
 		return GlobalVar(reg, a, n)
 	}}

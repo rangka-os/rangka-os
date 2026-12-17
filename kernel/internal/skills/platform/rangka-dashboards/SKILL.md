@@ -177,6 +177,7 @@ Two complete, validated examples: [worked-dashboards.md](references/worked-dashb
 | `no_outlet_model`, `filter_unused` | the outlet filter needs the `outlet` model; a filter no widget follows does nothing |
 | `no_value_field` | a password or heading holds nothing to count, group, list or sort; pick another field |
 | `widget_single_model` | a single (settings) model has one record: show its value in a number widget, not a chart |
+| `unknown_settings` | a widget's `if:` reads `settings.<model>.<field>` of a single model of the app or its dependencies (contract 0163) |
 | `duplicate_widget` | widget names are unique in a dashboard |
 
 ## 8. Anti-patterns and the fix

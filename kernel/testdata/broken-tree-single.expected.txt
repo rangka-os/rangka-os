@@ -15,5 +15,10 @@
 ../modules/gudang/models/t_no_parent.rk:5:16  error  tree_parent  tree/parent  "atasan" is not a field of this model; the tree parent must be a link field to t_no_parent
 ../modules/gudang/models/t_wrong_link.rk:5:16  error  tree_parent  tree/parent  "induk" is not a link field to t_wrong_link; the tree parent links a record to another record of the same model
 ../modules/gudang/models/t_wrong_link.rk:5:35  error  tree_leaf_field  tree/leaf_field  "jenis" must be a check field of this model (true on a group, which takes no postings)
+toko/dashboards/ringkas_gudang.rk:7:83  error  unknown_settings  widgets/1/if  `settings.tidak_ada`: tidak_ada is not a single (settings) model in this app or its dependencies
+toko/dashboards/ringkas_gudang.rk:8:83  error  unknown_field  widgets/2/if  `settings.s_ok.batas_x`: s_ok has no field "batas_x"; did you mean "batas"?
+toko/dashboards/ringkas_gudang.rk:9:81  error  no_value_field  widgets/3/if  `settings.s_ok.pin` is a password field: it holds a hash nobody reads back (contract 0111)
+../modules/gudang/screens/catat_gudang.rk:7:5  error  unknown_settings  if  `settings.g_bad`: g_bad is not a single (settings) model in this app or its dependencies
+../modules/gudang/screens/catat_gudang.rk:7:5  error  no_value_field  if  `settings.s_ok.h_kunci` is a heading: it holds no value to read (contract 0111)
 
-17 error(s), 0 warning(s)
+22 error(s), 0 warning(s)

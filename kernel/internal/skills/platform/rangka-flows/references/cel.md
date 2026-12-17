@@ -62,7 +62,8 @@ computes. A records list filter (`?filter=`) refuses `split()`. Contract 0087. `
 
 Globals: `user` (`user.name`, `user.roles`, `user.outlets`), `org`, `tax`, `event`, `true`, `false`, `null`, and
 `settings.<model>.<field>`: the organisation's record of a single (settings) model, its defaults before the first save
-(contract 0112; `unknown_settings` when the model is not single).
+(contract 0112; `unknown_settings` when the model is not single). Also in a dashboard widget's and a work screen's `if:`
+and a screen's `set:` (contract 0163).
 
 ## Values
 

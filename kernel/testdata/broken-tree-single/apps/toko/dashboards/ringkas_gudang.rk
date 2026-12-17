@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/dashboard.json
+# Widgets' if: name settings that do not exist (contract 0163 §1).
+name: ringkas_gudang
+label: {id: Ringkas gudang}
+widgets:
+  - {name: ok, type: number, label: {id: Baik}, model: g_bad, if: "settings.s_ok.batas > 0"}
+  - {name: tanpa_model, type: number, label: {id: Tanpa model}, model: g_bad, if: "settings.tidak_ada.batas > 0"}
+  - {name: salah_field, type: number, label: {id: Salah field}, model: g_bad, if: "settings.s_ok.batas_x > 0"}
+  - {name: sumber, type: list, label: {id: Persetujuan}, source: approvals, if: "settings.s_ok.pin != ''"}

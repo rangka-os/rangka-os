@@ -988,6 +988,9 @@ func (v *validator) dashboard(d *Dashboard, visible map[string]vis, optional map
 			v.rep.add("error", p, at+"/name", "duplicate_widget", fmt.Sprintf(`widget "%s" appears twice`, wn))
 		}
 		seen[wn] = true
+		if wif, ok := w["if"].(string); ok { // settings.<model>.<field> names a visible single model (contract 0163 §1)
+			settingsRefs(v.rep.add, p, at+"/if", wif, nil, visible)
+		}
 		if src, _ := w["source"].(string); src != "" {
 			// a source widget reads the kernel's own queue, not a model (contract 0066 as built)
 			for _, k := range sourceWidgetBanned {

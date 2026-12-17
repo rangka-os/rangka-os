@@ -6,3 +6,7 @@ title: {id: Toko}
 rangka: '>=0.5'
 summary: {id: App uji pohon dan pengaturan yang rusak.}
 modules: {gudang: ^1.0}
+roles: [staf_gudang]
+dashboards: [ringkas_gudang]
+work:
+  - {screen: catat_gudang}

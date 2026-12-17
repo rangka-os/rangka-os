@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/dashboard.json
+# A widget's if: reads the shop's settings (contract 0163 §1).
+name: ringkas_gudang
+label: {id: Ringkas gudang}
+widgets:
+  - {name: barang, type: number, label: {id: Barang}, model: barang}
+  - {name: di_atas_batas, type: number, label: {id: Di atas batas}, model: barang, filter: "nilai_stok > settings.pengaturan_toko.batas_nilai", if: "settings.pengaturan_toko.batas_nilai > 0"}

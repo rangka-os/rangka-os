@@ -83,7 +83,7 @@
     },
     "if": {
       "type": "string",
-      "description": "CEL over user (and org, tax); false hides the screen"
+      "description": "CEL over user (and org, tax, settings.<model>.<field>); false hides the screen"
     },
     "entry": {
       "$ref": "#/$defs/entry"
@@ -114,7 +114,7 @@
     },
     "set": {
       "type": "object",
-      "description": "field: CEL over user, org, tax, today(), now() and the record the screen was opened for (stop, doc), evaluated by the kernel when the screen opens",
+      "description": "field: CEL over user, org, tax, settings, today(), now() and the record the screen was opened for (stop, doc), evaluated by the kernel when the screen opens",
       "propertyNames": {
         "$ref": "model.json#/$defs/name"
       },

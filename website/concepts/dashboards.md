@@ -27,6 +27,11 @@ widgets:
 | `list` | `columns`, `sort`, `limit` |
 | all | `model`, `filter` (CEL), `period` (follows the 7/30/90-day switch and compares with the period before), `span` of 12, `if` |
 
+A widget's `if:` hides it when false: `if: app_installed('sales')`, `if: "'owner' in user.roles"`, or a setting the
+owner chose, `if: settings.pengaturan_toko.batas_nilai > 0` (the viewer's organisation's single record, its defaults
+before the first save; [contract 0163](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0163-settings-in-dashboards-and-body-secrets.md)).
+`settings.<model>` must name a single model of the app or its dependencies (`unknown_settings`).
+
 `GET /api/v1/dashboards/sales_overview?period=30` returns every widget computed; with `cache:` it sets `X-Cache: hit|miss`.
 
 ## Chart types

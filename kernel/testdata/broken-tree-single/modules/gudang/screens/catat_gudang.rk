@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/screen.json
+# The screen's if: names a model that is not single (contract 0163 §1).
+name: catat_gudang
+type: entry
+label: {id: Catat gudang}
+roles: [staf_gudang]
+if: "settings.g_bad.batas > 0 || settings.s_ok.h_kunci"
+entry:
+  model: s_ok
+  fields: [batas]

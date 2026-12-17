@@ -43,7 +43,7 @@ func TestTreeSingleBroken(t *testing.T) {
 		seen[is.Code]++
 	}
 	for code, n := range map[string]int{"tree_child": 1, "tree_parent": 2, "tree_leaf_field": 1, "single_conflict": 3, "tree_allow_group": 2,
-		"unknown_settings": 2, "unknown_field": 1, "device_server_only": 3} {
+		"unknown_settings": 4, "unknown_field": 2, "no_value_field": 4, "device_server_only": 3} {
 		if seen[code] != n {
 			t.Errorf("%s raised %d times, want %d", code, seen[code], n)
 		}

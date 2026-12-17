@@ -1545,6 +1545,8 @@ def check_dashboard(rep, p, db, visible, optional, allmodels, app):
         if w.get("name") in seen:
             rep.add("error", p, f"{at}/name", "duplicate_widget", f'widget "{w.get("name")}" appears twice')
         seen.add(w.get("name"))
+        if isinstance(w.get("if"), str):  # settings.<model>.<field> names a visible single model (contract 0163 §1)
+            check_settings_refs(rep, p, f"{at}/if", w["if"], {}, visible)
         if w.get("source"):
             # a source widget reads the kernel's own queue, not a model (contract 0066 as built)
             for k in SOURCE_WIDGET_BANNED:
@@ -8266,6 +8268,8 @@ def check_screen(rep, V, apps, allmodels, roles, app, stem, p, d, prints=(), nam
     parens(rep, p, "if", raw.get("if"))
     units = set(closure(apps, [app]))
     visible = {m: v for m, v in allmodels.items() if v[0] in units}
+    if isinstance(raw.get("if"), str):  # settings.<model>.<field> names a visible single model (contract 0163 §1)
+        check_settings_refs(rep, p, "if", raw["if"], {}, visible)
     if typ == "entry" and isinstance(raw.get("entry"), dict):
         check_screen_entry(rep, p, raw["entry"], visible)
     if typ == "counter" and isinstance(raw.get("counter"), dict):

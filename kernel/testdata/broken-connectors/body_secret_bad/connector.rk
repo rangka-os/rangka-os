@@ -1,0 +1,47 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0163: every secret_in_body_invalid case, and the secrets an action does not name staying secret_misplaced
+name: body_secret_bad
+label: {id: Body secret bad}
+summary: {id: 'Secret di body yang salah tulis.'}
+version: 1.0.0
+hosts: [api.example.com]
+auth:
+  type: token
+  fields:
+    - {name: key, label: {id: Key}, secret: true}
+    - {name: other, label: {id: Other}, secret: true}
+    - {name: account, label: {id: Account}}
+actions:
+  - name: empty
+    secret_in_body: []
+    request: {method: POST, url: 'https://api.example.com/a', body: {key: '{auth.key}'}}
+  - name: not_list
+    secret_in_body: auth.key
+    request: {method: POST, url: 'https://api.example.com/a', body: {key: '{auth.key}'}}
+  - name: bad_refs
+    secret_in_body: [key, auth.account, auth.nope, auth.key, auth.key]
+    request: {method: POST, url: 'https://api.example.com/a', body: {key: '{auth.key}'}}
+  - name: raw_body
+    secret_in_body: [auth.key]
+    request: {method: POST, url: 'https://api.example.com/a', body: 'key={auth.key}'}
+  - name: xml_body
+    secret_in_body: [auth.key]
+    request: {method: POST, url: 'https://api.example.com/a', encoding: xml, body: {key: '{auth.key}'}}
+  - name: inside_text
+    secret_in_body: [auth.key]
+    request: {method: POST, url: 'https://api.example.com/a', body: {text: 'my key is {auth.key}'}}
+  - name: twice
+    secret_in_body: [auth.key]
+    request: {method: POST, url: 'https://api.example.com/a', body: {key: '{auth.key}', again: ['{auth.key}']}}
+  - name: absent
+    secret_in_body: [auth.key]
+    request: {method: POST, url: 'https://api.example.com/a', body: {other: '{auth.other}'}}
+  - name: other_host
+    secret_in_body: [auth.key]
+    request: {method: POST, url: 'https://api.elsewhere.example.com/a', body: {key: '{auth.key}'}}
+  - name: plain_http
+    secret_in_body: [auth.key]
+    request: {method: POST, url: 'http://api.example.com/a', body: {key: '{auth.key}'}}
+  - name: in_url_too
+    secret_in_body: [auth.key]
+    request: {method: POST, url: 'https://api.example.com/a?k={auth.key}', body: {key: '{auth.key}'}}

@@ -80,6 +80,9 @@ type Rendered struct {
 	// pathSecret is the escaped value of the secret the action sends in its URL path (secret_in_path, contract 0161);
 	// SafeURL redacts it from the path. "" for every other action.
 	pathSecret, pathField string
+	// bodySecrets maps the value of each secret the action names in secret_in_body (contract 0163) to its field, so
+	// Masked redacts it from the body whatever its length. nil for every other action.
+	bodySecrets map[string]string
 }
 
 // Resolver reads a connector's settings and auth values for an org.
@@ -324,6 +327,12 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 	carries := false
 	pathField := meta.PathSecretField(c, a) // contract 0161
 	pathSecret := ""
+	bodyFields := meta.BodySecretFields(c, a) // contract 0163
+	if len(bodyFields) > 0 {
+		if err := bodySecretRefusal(connector, action, c, req, bodyFields); err != nil {
+			return nil, err
+		}
+	}
 	var lookupErr error
 	lookup := func(name string, inURL, inQuery bool) (any, bool) {
 		head, rest, dotted := strings.Cut(name, ".")
@@ -462,6 +471,15 @@ func (r *Resolver) Render(ctx context.Context, org, connector, action string, in
 			return nil, err
 		}
 		out.Body = body.rendered
+		for _, f := range bodyFields { // contract 0163: scrubbed in every form, and masked as a whole value
+			if v, ok := authVals[f]; ok {
+				scrub.addValue(f, v)
+				if out.bodySecrets == nil {
+					out.bodySecrets = map[string]string{}
+				}
+				out.bodySecrets[v] = f
+			}
+		}
 	}
 	if g := meta.AsMap(req["graphql"]); g != nil {
 		// GraphQL (contract 0093 §4): the query as written, the variables rendered like a JSON body

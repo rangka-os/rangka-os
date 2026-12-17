@@ -39,6 +39,9 @@ section 5a: spec, docs, the owner's material); this skill is the drafting and wh
   `secret_host_undeclared`). A key in a URL query needs `allow_secret_in: [query]`. A vendor that takes its key only
   in the URL path (Telegram: `/bot{auth.bot_token}/sendMessage`) needs `secret_in_path: auth.bot_token` on that action:
   one secret field, once in the path, https and a fixed host in `hosts:` (`secret_in_path_invalid`, contract 0161).
+  A vendor that takes a credential only in the request body (Telegram setWebhook's `secret_token`, Kredivo's
+  `server_key`) needs `secret_in_body: [auth.<field>]` on that action: each named secret is the whole value of one key
+  of a JSON or form body, once, with `hosts:` declared (`secret_in_body_invalid`, contract 0163).
 - Signed requests (contract 0077): `auth.sign` with `alg: aws-sigv4` (`service`, `region`, `key_id`, `key`) for AWS
   APIs, or `alg: rsa-sha256` (a PEM private key, `header`, `lines`, `timestamp_offset: '+07:00'` for SNAP BI); a
   client certificate goes in `auth.tls {client_cert, client_key}`. The signing key and the client key are secret

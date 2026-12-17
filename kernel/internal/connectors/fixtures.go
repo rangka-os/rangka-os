@@ -111,9 +111,9 @@ func (r *Rendered) Masked() *Rendered {
 	for k, v := range r.Headers {
 		out.Headers[k] = r.scrub.String(v)
 	}
-	out.Body = r.scrub.Value(r.Body)
+	out.Body = r.scrub.Value(maskBodySecrets(r.Body, r.bodySecrets))
 	if r.BodyBytes != nil {
-		out.BodyBytes = []byte(r.scrub.String(string(r.BodyBytes)))
+		out.BodyBytes = []byte(r.scrub.String(string(maskBodyBytes(r.BodyBytes, r.ContentType, r.bodySecrets))))
 	}
 	return &out
 }

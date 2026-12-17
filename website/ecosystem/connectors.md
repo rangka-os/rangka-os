@@ -36,6 +36,30 @@ appear once, in the path (`secret_in_path_invalid` otherwise). Every other secre
 writes the URL as `/bot[redacted:bot_token]/sendMessage` wherever it records one: errors, the audit, the job queue,
 `rangka connector test`.
 
+## A secret in the request body
+
+A vendor that takes a credential only in the request body, such as Telegram's `setWebhook` (`secret_token`), names
+those secrets on the action
+([contract 0163](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0163-settings-in-dashboards-and-body-secrets.md)):
+
+```yaml
+hosts: [api.telegram.org]
+actions:
+  - name: set_webhook
+    secret_in_path: auth.bot_token
+    secret_in_body: [auth.webhook_secret]
+    request:
+      method: POST
+      url: https://api.telegram.org/bot{auth.bot_token}/setWebhook
+      body: {url: '{input.url}', secret_token: '{auth.webhook_secret}'}
+```
+
+Each named field must be `secret: true` and be the whole value of one key of a JSON or form body, once (never inside
+other text); the connector declares `hosts:` (`secret_in_body_invalid` otherwise). A secret the action does not name
+is still `secret_misplaced` in the body. The request carries a secret, so it goes only over https to a declared host;
+the kernel never stores the rendered body, scrubs the value from errors, outputs and the audit, and
+`rangka connector test` shows it as `[redacted:<field>]`.
+
 ## Request bodies
 
 An action sends JSON unless its `request.encoding` says otherwise ([contract 0083](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0083-connector-request-bodies.md)).

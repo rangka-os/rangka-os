@@ -244,6 +244,26 @@ crm/roles/viewer.rk:2:7  error  name_mismatch  name  role name "viewers" must ma
 ../broken-connectors/bodies_bad/connector.rk:103:79  error  file_input_misplaced  actions/12/request/body/mixed  action "file_nested" uses file input file in the body: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)
 ../broken-connectors/bodies_bad/connector.rk:110:13  error  file_input_misplaced  actions/13/request/body  action "raw_file_in_text" uses file input file in the body: a file goes only in a multipart body value or a whole raw body (contract 0083 §3)
 ../broken-connectors/bodies_bad/connector.rk:117:20  error  request_encoding  actions/14/request/json_fields  action "json_field_of_text": json_fields names "message", which sends input message of type data: make it type json, or leave it out of json_fields (contract 0083 §2)
+../broken-connectors/body_secret_bad/connector.rk:19:21  error  schema  actions/1/secret_in_body  'auth.key' is not of type 'array'
+../broken-connectors/body_secret_bad/connector.rk:17:69  error  secret_misplaced  actions/0/request/body  action "empty" puts secret key in the body: send it in a header (contract 0017 §5)
+../broken-connectors/body_secret_bad/connector.rk:20:69  error  secret_misplaced  actions/1/request/body  action "not_list" puts secret key in the body: send it in a header (contract 0017 §5)
+../broken-connectors/body_secret_bad/connector.rk:38:69  error  secret_misplaced  actions/7/request/body  action "absent" puts secret other in the body: send it in a header (contract 0017 §5)
+../broken-connectors/body_secret_bad/connector.rk:41:34  error  secret_host_undeclared  actions/8/request/url  action "other_host" sends a secret to api.elsewhere.example.com, which is not in hosts (api.example.com) (contract 0017 §5)
+../broken-connectors/body_secret_bad/connector.rk:44:34  error  secret_plain_http  actions/9/request/url  action "plain_http" sends a secret over plain http: use https (contract 0017 §5)
+../broken-connectors/body_secret_bad/connector.rk:47:34  error  secret_misplaced  actions/10/request/url  action "in_url_too" puts secret key in the query string: send it in a header, or allow it with allow_secret_in: [query] (contract 0017 §5)
+../broken-connectors/body_secret_bad/connector.rk:16:21  error  secret_in_body_invalid  actions/0/secret_in_body  action "empty": secret_in_body lists the secret auth fields the body sends, as [auth.<field>] (contract 0163)
+../broken-connectors/body_secret_bad/connector.rk:19:21  error  secret_in_body_invalid  actions/1/secret_in_body  action "not_list": secret_in_body lists the secret auth fields the body sends, as [auth.<field>] (contract 0163)
+../broken-connectors/body_secret_bad/connector.rk:22:22  error  secret_in_body_invalid  actions/2/secret_in_body/0  action "bad_refs": secret_in_body must name a secret auth field as auth.<field> (contract 0163)
+../broken-connectors/body_secret_bad/connector.rk:22:27  error  secret_in_body_invalid  actions/2/secret_in_body/1  action "bad_refs": secret_in_body must name a secret auth field as auth.<field> (contract 0163)
+../broken-connectors/body_secret_bad/connector.rk:22:41  error  secret_in_body_invalid  actions/2/secret_in_body/2  action "bad_refs": secret_in_body must name a secret auth field as auth.<field> (contract 0163)
+../broken-connectors/body_secret_bad/connector.rk:22:62  error  secret_in_body_invalid  actions/2/secret_in_body/4  action "bad_refs": secret_in_body names auth.key twice (contract 0163)
+../broken-connectors/body_secret_bad/connector.rk:25:21  error  secret_in_body_invalid  actions/3/secret_in_body  action "raw_body": secret_in_body needs a request.body map (contract 0163)
+../broken-connectors/body_secret_bad/connector.rk:29:73  error  secret_in_body_invalid  actions/4/request/encoding  action "xml_body": secret_in_body needs a json or form body, not xml (contract 0163)
+../broken-connectors/body_secret_bad/connector.rk:32:69  error  secret_in_body_invalid  actions/5/request/body  action "inside_text": secret_in_body needs {auth.key} exactly once in the body, as the whole value of a key; found 0 whole and 1 inside other text (contract 0163)
+../broken-connectors/body_secret_bad/connector.rk:35:69  error  secret_in_body_invalid  actions/6/request/body  action "twice": secret_in_body needs {auth.key} exactly once in the body, as the whole value of a key; found 2 whole and 0 inside other text (contract 0163)
+../broken-connectors/body_secret_bad/connector.rk:38:69  error  secret_in_body_invalid  actions/7/request/body  action "absent": secret_in_body needs {auth.key} exactly once in the body, as the whole value of a key; found 0 whole and 0 inside other text (contract 0163)
+../broken-connectors/body_secret_bad/connector.rk:29:84  error  request_encoding  actions/4/request/body  action "xml_body": a xml body is text: a template, or {input.<file input>} for raw (contract 0083 §4, §5)
+../broken-connectors/body_secret_nohosts/connector.rk:13:21  error  secret_in_body_invalid  actions/0/secret_in_body  action "create_checkout": secret_in_body needs hosts: listing the host it sends to (contract 0163)
 ../broken-connectors/bodysig_bad/connector.rk:42:51  error  schema  triggers/3/verify/signature/encoding  'base32' is not one of ['hex', 'base64']
 ../broken-connectors/bodysig_bad/connector.rk:49:55  error  schema  triggers/4/confirm/input/amount  5 is not of type 'string'
 ../broken-connectors/bodysig_bad/connector.rk:19:79  error  verify_concat_no_key  triggers/0/verify/signature/concat  verify.signature.concat must use {auth.server_key}: a hash without the secret can be computed by anyone (contract 0002)
@@ -604,4 +624,4 @@ crm/models/activity.rk:5:18  error  unknown_series  naming/series  series "activ
 ../broken-site/config.rk:22:12  warn   letterhead_missing  orgs/pt_beta  org "pt_beta" has no letterheads/pt_beta.rk; its documents print without address, bank or signatory
 ../broken-site/config.rk:24:13  warn   letterhead_missing  orgs/pt_delta  org "pt_delta" has no letterheads/pt_delta.rk; its documents print without address, bank or signatory
 
-568 error(s), 37 warning(s)
+588 error(s), 37 warning(s)

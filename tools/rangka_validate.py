@@ -2420,8 +2420,10 @@ def check_secret_hosts(rep, p, c):
             rep.add("warn", p, f"actions/{i}/allow_secret_in", "secret_in_query", f'action "{name}" sends secret {", ".join(inq)} in the query string (allow_secret_in); proxies and logs may keep it (contract 0017 §5)')
         elif inq:
             rep.add("error", p, f"actions/{i}/request/query" if used(req.get("query")) else f"actions/{i}/request/url", "secret_misplaced", f'action "{name}" puts secret {", ".join(inq)} in the query string: send it in a header, or allow it with allow_secret_in: [query] (contract 0017 §5)')
-        if used(req.get("body")):
-            rep.add("error", p, f"actions/{i}/request/body", "secret_misplaced", f'action "{name}" puts secret {", ".join(used(req.get("body")))} in the body: send it in a header (contract 0017 §5)')
+        named = body_secret_fields(c, a)  # contract 0163: the secrets the action names for its body
+        in_body = [n for n in used(req.get("body")) if n not in named]
+        if in_body:
+            rep.add("error", p, f"actions/{i}/request/body", "secret_misplaced", f'action "{name}" puts secret {", ".join(in_body)} in the body: send it in a header (contract 0017 §5)')
         if url.lower().startswith("http://"):
             rep.add("error", p, f"actions/{i}/request/url", "secret_plain_http", f'action "{name}" sends a secret over plain http: use https (contract 0017 §5)')
         if hosts is None:
@@ -2496,6 +2498,90 @@ def check_path_secrets(rep, p, c):
         if n != 1:
             rep.add("error", p, where, "secret_in_path_invalid", f'action "{name}": secret_in_path needs {{auth.{field}}} exactly once in the URL path, found {n} (contract 0161)')
 
+
+
+def secret_auth_ref(c, x):
+    """kernel meta.secretAuthRef: the field of an auth.<field> reference to a secret auth field of c, else ""."""
+    m = PATH_SECRET_REF.fullmatch(x) if isinstance(x, str) else None
+    if not m:
+        return ""
+    fields = (c.get("auth") or {}).get("fields") if isinstance(c.get("auth"), dict) else None
+    for f in fields if isinstance(fields, list) else []:
+        if isinstance(f, dict) and f.get("name") == m.group(1) and f.get("secret") is True:
+            return m.group(1)
+    return ""
+
+
+def body_secret_fields(c, a):
+    """kernel meta.BodySecretFields: the secret auth fields an action's secret_in_body names, in order, without repeats."""
+    lst = a.get("secret_in_body") if isinstance(a, dict) else None
+    out = []
+    for x in lst if isinstance(lst, list) else []:
+        f = secret_auth_ref(c, x)
+        if f and f not in out:
+            out.append(f)
+    return out
+
+
+def body_placeholder_uses(x, field):
+    """kernel meta.BodyPlaceholderUses: (whole, partial) counts of the strings of a body holding {auth.<field>}."""
+    if isinstance(x, str):
+        ph = "{auth." + field + "}"
+        if x == ph:
+            return 1, 0
+        return 0, x.count(ph)
+    whole = partial = 0
+    for e in x.values() if isinstance(x, dict) else x if isinstance(x, list) else []:
+        w, q = body_placeholder_uses(e, field)
+        whole, partial = whole + w, partial + q
+    return whole, partial
+
+
+def check_body_secrets(rep, p, c):
+    """Contract 0163 §2: an action sends the secret auth fields its secret_in_body names in a JSON or form body map, each
+    as the whole value of one key, exactly once, and the connector declares hosts: (validate_body_secret.go)."""
+    declared = isinstance(c.get("hosts"), list)
+    for i, a in enumerate(c.get("actions") if isinstance(c.get("actions"), list) else []):
+        if not isinstance(a, dict) or "secret_in_body" not in a:
+            continue
+        name = a.get("name")
+        at = f"actions/{i}/secret_in_body"
+        lst = a["secret_in_body"]
+        if not isinstance(lst, list) or not lst:
+            rep.add("error", p, at, "secret_in_body_invalid", f'action "{name}": secret_in_body lists the secret auth fields the body sends, as [auth.<field>] (contract 0163)')
+            continue
+        fields, bad = [], False
+        for j, e in enumerate(lst):
+            f = secret_auth_ref(c, e)
+            if not f:
+                rep.add("error", p, f"{at}/{j}", "secret_in_body_invalid", f'action "{name}": secret_in_body must name a secret auth field as auth.<field> (contract 0163)')
+                bad = True
+            elif f in fields:
+                rep.add("error", p, f"{at}/{j}", "secret_in_body_invalid", f'action "{name}": secret_in_body names auth.{f} twice (contract 0163)')
+                bad = True
+            else:
+                fields.append(f)
+        if bad:
+            continue
+        req = a.get("request") if isinstance(a.get("request"), dict) else {}
+        if not isinstance(req.get("url"), str):
+            rep.add("error", p, at, "secret_in_body_invalid", f'action "{name}": secret_in_body needs a request.url (contract 0163)')
+            continue
+        body = req.get("body")
+        if not isinstance(body, dict):
+            rep.add("error", p, at, "secret_in_body_invalid", f'action "{name}": secret_in_body needs a request.body map (contract 0163)')
+            continue
+        enc = req.get("encoding") if isinstance(req.get("encoding"), str) and req.get("encoding") else "json"
+        if enc not in ("json", "form"):
+            rep.add("error", p, f"actions/{i}/request/encoding", "secret_in_body_invalid", f'action "{name}": secret_in_body needs a json or form body, not {enc} (contract 0163)')
+            continue
+        if not declared:
+            rep.add("error", p, at, "secret_in_body_invalid", f'action "{name}": secret_in_body needs hosts: listing the host it sends to (contract 0163)')
+            continue
+        for f in fields:
+            whole, partial = body_placeholder_uses(body, f)
+            if whole != 1 or partial != 0:
+                rep.add("error", p, f"actions/{i}/request/body", "secret_in_body_invalid", f'action "{name}": secret_in_body needs {{auth.{f}}} exactly once in the body, as the whole value of a key; found {whole} whole and {partial} inside other text (contract 0163)')
 
 # Account hosts (contract 0082); twin of kernel meta/accounthost.go
 HOST_PATTERN_RE = re.compile(r"\{auth\.([a-z_][a-z0-9_]*)\}([a-z0-9-]*)((?:\.[a-z0-9-]+)*)")
@@ -4197,6 +4283,7 @@ def validate_more(rep, V, root, apps, allmodels, only, site, connectors):
             check_environments(rep, p, c)
             check_secret_hosts(rep, p, c)
             check_path_secrets(rep, p, c)  # contract 0161
+            check_body_secrets(rep, p, c)  # contract 0163
             check_oauth_grants(rep, p, c)
             check_account_hosts(rep, p, cn, c)
             check_consent(rep, p, cn, c)

@@ -135,7 +135,11 @@ func (v *validator) secretHosts(d *rk.Doc, c map[string]any) {
 			}
 			v.rep.extra("error", d.Path, at, "secret_misplaced", fmt.Sprintf(`action "%s" puts secret %s in the query string: send it in a header, or allow it with allow_secret_in: [query] (contract 0017 §5)`, name, strings.Join(inq, ", ")))
 		}
-		if u := used(req["body"]); len(u) > 0 {
+		inBody := used(req["body"])
+		if named := BodySecretFields(c, asMap(x)); len(named) > 0 { // contract 0163: the secrets the action names for its body
+			inBody = slices.DeleteFunc(inBody, func(n string) bool { return contains(named, n) })
+		}
+		if u := inBody; len(u) > 0 {
 			v.rep.extra("error", d.Path, fmt.Sprintf("actions/%d/request/body", i), "secret_misplaced", fmt.Sprintf(`action "%s" puts secret %s in the body: send it in a header (contract 0017 §5)`, name, strings.Join(u, ", ")))
 		}
 		if strings.HasPrefix(strings.ToLower(raw), "http://") {

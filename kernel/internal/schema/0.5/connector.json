@@ -1061,6 +1061,13 @@
             "type": "string",
             "description": "auth.<field>: the one secret auth field this action sends in its URL path, for a vendor that takes its key nowhere else (Telegram Bot API: /bot{auth.bot_token}/sendMessage). The URL must be https:// with a fixed host listed in hosts:, and the placeholder appears exactly once, in the path; the kernel redacts it from every URL it records (contract 0161)"
           },
+          "secret_in_body": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "auth.<field> entries: the secret auth fields this action sends in its request body, for a vendor that takes a credential nowhere else (Telegram setWebhook's secret_token). The body is a JSON or form map, each placeholder is the whole value of one key, exactly once, and the connector declares hosts:; the kernel sends it only over https to a declared host and scrubs it like any secret (contract 0163)"
+          },
           "allow_secret_in": {
             "type": "array",
             "items": {

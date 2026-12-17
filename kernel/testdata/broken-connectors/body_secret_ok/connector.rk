@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=https://rangka-os.github.io/rangka-os/schema/0.5/connector.json
+# contract 0163: named secrets as whole values of a JSON or form body, to a declared https host (Telegram setWebhook,
+# a vendor taking two keys in a form); nothing to report
+name: body_secret_ok
+label: {id: Body secret ok}
+summary: {id: 'Secret di body permintaan, seperti setWebhook Telegram.'}
+version: 1.0.0
+hosts: [api.telegram.example.com, sms.example.com]
+auth:
+  type: token
+  fields:
+    - {name: bot_token, label: {id: Bot token}, secret: true}
+    - {name: webhook_secret, label: {id: Webhook secret}, secret: true}
+    - {name: userkey, label: {id: User key}, secret: true}
+    - {name: passkey, label: {id: Pass key}, secret: true}
+actions:
+  - name: set_webhook
+    secret_in_path: auth.bot_token
+    secret_in_body: [auth.webhook_secret]
+    request:
+      method: POST
+      url: https://api.telegram.example.com/bot{auth.bot_token}/setWebhook
+      body: {url: '{input.url}', secret_token: '{auth.webhook_secret}', options: {drop: '{input.drop}'}}
+    input:
+      - {name: url, type: data, required: true}
+      - {name: drop, type: check}
+  - name: send_sms
+    secret_in_body: [auth.userkey, auth.passkey]
+    request:
+      method: POST
+      url: https://sms.example.com/api/send
+      encoding: form
+      body: {userkey: '{auth.userkey}', passkey: '{auth.passkey}', to: '{input.to}', message: '{input.text}'}
+    input:
+      - {name: to, type: data, required: true}
+      - {name: text, type: data, required: true}

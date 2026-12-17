@@ -109,6 +109,9 @@ connector_auth:
   reports a warning, so it stays visible in review.
 - An API that takes its key only in the URL path (Telegram Bot API) can name that one secret per action with
   `secret_in_path: auth.<field>`, on a fixed https host listed in `hosts:` (contract 0161).
+- An API that takes a credential only in the request body (Telegram `setWebhook`'s `secret_token`) can name those
+  secrets per action with `secret_in_body: [auth.<field>]`, each the whole value of one key of a JSON or form body
+  (contract 0163).
 - New connector key `hosts:` lists the hosts the connector talks to, for example `[graph.facebook.com]`.
   - Validator error `secret_host_undeclared`: an action that carries a secret has a URL whose host, after templating
     with settings, is not in `hosts`.

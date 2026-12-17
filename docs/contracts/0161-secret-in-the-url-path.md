@@ -108,6 +108,7 @@ every active secret value is scrubbed. Where this applies:
 - One secret per action in the path. A vendor that needs two path secrets, or a secret in the host, is not covered.
 - A secret in a request body (Telegram `setWebhook`'s `secret_token`, Kredivo, WatZap, Zenziva) stays refused; it is
   still on 0087's follow-up list. `telegram.set_webhook` stays experimental: the owner registers the webhook once.
+  (Lifted by contract 0163 §2, `secret_in_body`, 17 Dec 2026.)
 
 ## Consequences
 

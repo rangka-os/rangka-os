@@ -207,7 +207,7 @@ Both validators (Go and `tools/rangka_validate.py`), same codes and messages:
   (SAP S/4HANA), login calls that store a token (Jubelio, Accurate sessions, Brick's per-request token).
 - `confirm:` with a POST status action (Duitku, Espay, Faspay, NICEPAY, Winpay, OY, DANA, ShopeePay).
 - A secret in a JSON request body (`allow_secret_in: [body]`: Kredivo, WatZap, Zenziva) and in the URL path
-  (Telegram; the path is done by contract 0161, `secret_in_path`).
+  (Telegram; the path is done by contract 0161, `secret_in_path`; the body by contract 0163, `secret_in_body`).
 - Binary answers stored as attachments (DocuSign, VIDA, Mekari Sign, Azure Blob), a file as base64 text (Document AI,
   Azure Document Intelligence).
 - A non-2xx answer read as an answer (VIDA `440`), answer headers on a failed call.

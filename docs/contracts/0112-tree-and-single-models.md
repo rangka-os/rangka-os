@@ -120,6 +120,8 @@ fields:
 - **In a flow** (fixed 16 Dec 2026: the validator accepted `settings` in flow expressions but the flow runtime did not
   provide it, so a step failed with "undeclared reference to 'settings'"): every flow expression (`if:`, `set:`,
   `where:`, `with:`, ...) reads `settings.<model>` as above, for the run's organisation, in the run's transaction.
+- **In a dashboard widget's `if:` and a work screen's `if:` and `set:`** (contract 0163 §1, 17 Dec 2026: the same gap;
+  the widget and the screen were always hidden): the viewer's organisation's record, checked by both validators.
 - **Validator:** `unknown_settings` when `settings.<model>` names no visible single model; `unknown_field` when the
   field is not one of its fields.
 - **Devices.** A paired device computes `naming_on: device` models (and the rows of their tables) offline with engine.js

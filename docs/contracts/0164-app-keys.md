@@ -73,6 +73,9 @@ applying need a signed-in person, as for every token.
 - Each app in `/meta` lists the sensitive models this key does not get in `no_access: [{name, label}]`.
 - A filter or search does not look past a link to any model the key may not read, sensitive or not.
 - `rangka_catalogue` gives an app `sensitive`, and `sensitive_closed` when this key lacks the right.
+- `sensitive_marked: true` in `module.rk` says the module's private staff data is marked, or that it has none. `/meta` and
+  `rangka_catalogue` give it per app, true only when every module behind the app's menu says so, so a program can keep an
+  app closed that nobody checked. It closes nothing in Rangka itself.
 - Roles, people and keys with model scopes are not affected.
 
 ### 7. A figure kept in another model

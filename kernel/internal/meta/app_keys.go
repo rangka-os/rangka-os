@@ -62,6 +62,28 @@ func (r *Registry) AppSensitive(app string) bool {
 	return false
 }
 
+// SensitiveMarked reports whether every module with a model in app's menu, or in a table of one, says its private data is
+// marked (sensitive_marked, contract 0164 §6). False means nobody said so, not that something is wrong.
+func (r *Registry) SensitiveMarked(app string) bool {
+	a := r.App[app]
+	if a == nil {
+		return false
+	}
+	said := func(m *Model) bool { u := r.App[m.App]; return u != nil && u.Raw["sensitive_marked"] == true }
+	for _, n := range r.menu(a, func(n string) *Model { return r.Models[n] }) {
+		m := r.Models[n]
+		if !said(m) {
+			return false
+		}
+		for _, f := range m.Fields {
+			if cm := r.Models[f.Of]; f.Type == "table" && cm != nil && !said(cm) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // OrdinaryRoles are the site's roles without owner and without a row scope, sorted. A role with a row scope is left
 // out because holding one narrows what the other roles may see (engine.RowScope).
 func (r *Registry) OrdinaryRoles() []string {

@@ -53,6 +53,10 @@
         "pattern": "^[a-z_]+\\.[a-z_]+$"
       }
     },
+    "sensitive_marked": {
+      "type": "boolean",
+      "description": "The pay, identity and bank data of staff in this module's models is marked sensitive, or there is none. Until every module behind an app says so, a program with an app key can tell that the app was not checked (contract 0164 §6)."
+    },
     "notices": {
       "type": "array",
       "description": "Notices this module raises (contract 0066 §1.1): kind app.<module>.<name>. A notify step names one with notice:.",

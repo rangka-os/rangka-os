@@ -128,6 +128,7 @@ func appKeyMeta(reg *meta.Registry, p *auth.Principal, full map[string]any) map[
 			if len(held) > 0 {
 				meta.AsMap(x)["no_access"] = held // section 6: named, never described or read
 			}
+			meta.AsMap(x)["sensitive_marked"] = reg.SensitiveMarked(name) // section 6: whether its modules were checked
 			apps = append(apps, x)
 		}
 	}

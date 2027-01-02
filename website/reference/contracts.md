@@ -119,6 +119,7 @@ in `docs/contracts/` ([how contracts change](https://github.com/rangka-os/rangka
 | [0161](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0161-secret-in-the-url-path.md) | A secret in the URL path: an action names the one secret auth field it sends in its path (`secret_in_path: auth.<field>`, Telegram Bot API), on a fixed https host listed in `hosts:`; the kernel redacts it from every URL it records | implemented |
 | [0162](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0162-printer-status-and-fresh-locks.md) | Printers' real-time status from rangka-edge (paper, cover, online) kept, shown and a paper-out notice once per transition; find-or-create behind a lock is race-safe in database isolation mode (a start snapshot and a retry that takes the lock first) | implemented |
 | [0163](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0163-settings-in-dashboards-and-body-secrets.md) | `settings.<model>` in a dashboard widget's `if:` and a work screen's `if:` and `set:`, checked by both validators; a secret in the request body: an action names the secret auth fields it sends there (`secret_in_body: [auth.<field>]`, Telegram `setWebhook`), each the whole value of one key of a JSON or form body | implemented |
+| [0164](https://github.com/rangka-os/rangka-os/blob/main/docs/contracts/0164-app-keys.md) | App keys: an integration key limited per installed app (read, write, submit), which may also propose a change of the installed apps | proposed |
 
 The base contract (v0) follows.
 

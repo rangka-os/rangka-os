@@ -36,7 +36,12 @@ type Actor struct {
 	System bool
 	// Device is the paired device the request came from (contract 0058 §2); nil otherwise. CEL reads it as device.
 	Device *DeviceRef
+	// Key narrows an app key (contract 0164); nil for every other actor.
+	Key *KeyReach
 }
+
+// KeyReach is what an app key may read beyond what its roles allow: models, and models whose sensitive fields it gets.
+type KeyReach struct{ Reads, Sensitive map[string]bool }
 
 // DeviceRef is a paired device as the engine sees it: the CEL device object {id, code, outlet} (contract 0030 §4,
 // 0058 §2).

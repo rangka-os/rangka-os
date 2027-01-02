@@ -25,6 +25,9 @@ func (s *Server) getMeta(w http.ResponseWriter, r *http.Request, c *caller) {
 		s.metaTheme(r.Context(), s.Engine.Reg(), th, c.p.User.ID)
 	}
 	s.metaLocale(r.Context(), m, s.Engine.Reg(), c.p.User.ID) // contract 0125 §2, §4
+	if c.p.IsAppKey() {
+		m = appKeyMeta(s.Engine.Reg(), c.p, m) // contract 0164 §4
+	}
 	writeJSON(w, 200, m)
 }
 
@@ -112,6 +115,9 @@ func (s *Server) metaFor(ctx context.Context, e *engine.Engine, a engine.Actor, 
 			for _, x := range fl {
 				f := m.Field(meta.Str(meta.AsMap(x), "name"))
 				if f != nil && e.FieldHidden(a, m, f) {
+					if stub := e.KeyFieldStub(a, m, f); stub != nil { // contract 0164 §6: named to an app key, never its value
+						kept = append(kept, stub)
+					}
 					continue
 				}
 				// read_only_for: the field is shown read-only to the caller, so a form does not offer what is dropped;

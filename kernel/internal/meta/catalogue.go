@@ -33,6 +33,10 @@ type CatalogueApp struct {
 	Modules []string `json:"modules"`
 	Shares  []string `json:"shares"`
 	Adds    []string `json:"adds"`
+	// Sensitive: the app holds data an app key needs its own right for (contract 0164 §6). SensitiveClosed is set in an
+	// app key's own answer when it lacks that right.
+	Sensitive       bool `json:"sensitive,omitempty"`
+	SensitiveClosed bool `json:"sensitive_closed,omitempty"`
 	// Extends lists what the app adds to other units' model events (contract 0156 §6)
 	Extends []CatalogueExtension `json:"extends,omitempty"`
 }
@@ -156,7 +160,7 @@ func (r *Registry) Catalogue() Catalogue {
 		switch {
 		case a.IsApp():
 			app := CatalogueApp{Name: a.Name, Title: a.Title, Summary: label(a.Raw["summary"]), State: StateAvailable,
-				Modules: []string{}, Shares: []string{}, Adds: []string{}}
+				Sensitive: r.AppSensitive(a.Name), Modules: []string{}, Shares: []string{}, Adds: []string{}}
 			if installed[a.Name] {
 				app.State = StateInstalled
 			} else if allowed != nil && !allowed[a.Name] {

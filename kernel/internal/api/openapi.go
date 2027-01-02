@@ -484,6 +484,13 @@ func (b *oaBuilder) fieldSchema(m *meta.Model, f *meta.Field, input bool) map[st
 	if input {
 		checks(f, p)
 	}
+	if f.IsSensitive() { // contract 0164 §6
+		p["x-rangka-sensitive"] = true
+	}
+	if in := f.KeptIn(); in != "" { // contract 0164 §7
+		p["x-rangka-kept-in"] = in
+		p["description"] = joinDesc(p["description"], "Not kept here: read it from "+in+".")
+	}
 	if f.IsPersonal() { // contract 0128, also when an overlay turns it on (0126)
 		p["x-rangka-personal"] = true
 		p["description"] = joinDesc(p["description"], "Personal data: a personal data request copies, corrects and erases it (contract 0128).")

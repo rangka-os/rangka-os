@@ -108,6 +108,8 @@ type Principal struct {
 	// Impersonation is set while the session views the app as User (contract 0152): User is the member viewed as, and
 	// Impersonation says who is behind it. Every guard reads User; the API refuses writes unless Impersonation.Writes.
 	Impersonation *Impersonation
+	// Reach is what an app key reaches (contract 0164), set where the kernel resolves the caller; nil for others.
+	Reach *KeyReach
 }
 
 // Kind names the principal for a client that must know what it was given (MCP _meta "rangka/principal"): chat
@@ -458,8 +460,10 @@ const ScopeWebhooksWrite = "webhooks:write"
 var TokenScopes = map[string]bool{ScopeSecretsWrite: true, ScopeSecretsHost: true, ScopeMembersWrite: true, ScopeAssistant: true, ScopeWebhooksWrite: true}
 
 // ValidTokenScope reports whether scope is one an API token may carry: a fixed scope of TokenScopes, or an
-// integration-key scope (api:read:<model>, api:write:<model>, api:read:*; contract 0106 §3).
-func ValidTokenScope(scope string) bool { return TokenScopes[scope] || IsAPIScope(scope) }
+// integration-key scope (api:read:<model>, api:write:<model>, api:read:*; contract 0106 §3; an app key's, 0164 §2).
+func ValidTokenScope(scope string) bool {
+	return TokenScopes[scope] || IsAPIScope(scope) || IsAppScope(scope)
+}
 
 // RevokeMember deletes a person's sessions and API tokens in one organisation (contract 0043 §4); their sessions and
 // tokens for other organisations stay. q may be the transaction that changes the membership.

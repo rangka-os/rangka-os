@@ -54,7 +54,7 @@
     "sensitive": {
       "type": "boolean",
       "default": false,
-      "description": "Record every read of this model's data in the audit log: opening a record, lists, exports, prints and reports, with who, when, how and from where (contract 0123). For pay, personal identity, health, bank details and customer lists a business guards. Not on a child model: its rows are read with their document."
+      "description": "An app key reaches these records only with the separate right api:sensitive:app:<app> (contract 0164 §6). Also records every read of this model's data in the audit log: opening a record, lists, exports, prints and reports, with who, when, how and from where (contract 0123). For pay, personal identity, health, bank details and customer lists a business guards. Not on a child model: its rows are read with their document."
     },
     "trash": {
       "type": "boolean",
@@ -1172,6 +1172,15 @@
           "type": "boolean",
           "default": false,
           "description": "The field holds data about a person (a name, phone, e-mail, address, NIK, a KTP photo): a personal data request copies it, corrects it or replaces it on erasure (UU PDP, contract 0128). On data, text, phone, npwp, email, url, date, datetime, daterange, select, multiselect, attach, image, signature, geo, json, richtext, markdown, barcode and password fields (a password is cleared); a required one must be data, text, email, markdown or richtext; never a naming token."
+        },
+        "sensitive": {
+          "type": "boolean",
+          "default": false,
+          "description": "Pay, identity or bank details of a person: an app key never gets this field without the separate right api:sensitive:app:<app> (contract 0164 §6). Roles are not affected; hide it from a role with hidden_for."
+        },
+        "kept_in": {
+          "$ref": "#/$defs/name",
+          "description": "The model that keeps the real figure, when this field does not (an item's stock is in the balance per outlet): an app key gets no value here and is pointed to that model, or told it has no access (contract 0164 §7)."
         },
         "money": {
           "type": "boolean",

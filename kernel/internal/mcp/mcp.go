@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/rangka-os/rangka-os/kernel/internal/auth"
@@ -41,6 +42,10 @@ type Caller struct {
 	// Impersonation is set while the caller views the app as a member (contract 0152 §4.2): only the read-only tools
 	// are listed and callable, and every audit entry names who is behind it.
 	Impersonation *store.Impersonation
+	// AppKey is set for an app key (contract 0164): only appKeyTools are listed and callable, on its own change sets.
+	AppKey bool
+	// SensitiveApps are the apps whose sensitive data the app key gets (contract 0164 §6).
+	SensitiveApps map[string]bool
 }
 
 // Handler serves /mcp.
@@ -202,6 +207,9 @@ func (h *Handler) handle(ctx context.Context, c *Caller, req request) *response 
 		if c.Impersonation != nil {
 			list = readOnlyTools(list)
 		}
+		if c.AppKey {
+			list = slices.DeleteFunc(list, func(t any) bool { return !appKeyTools[t.(map[string]any)["name"].(string)] })
+		}
 		if c.Change.Assistant {
 			kept := []any{}
 			for _, t := range list {
@@ -233,6 +241,12 @@ func (h *Handler) handle(ctx context.Context, c *Caller, req request) *response 
 		if c.Impersonation != nil && !readOnlyTool(p.Name) {
 			res.Error = &rpcError{-32001, ImpersonationReadOnlyMessage, map[string]any{"code": "impersonation_read_only", "tool": p.Name}}
 			break
+		}
+		if c.AppKey {
+			if err := h.appKeyCall(ctx, c, p.Name, p.Arguments); err != nil {
+				res.Result = toolResult(nil, err)
+				break
+			}
 		}
 		out, err := h.call(ctx, c, p.Name, p.Arguments)
 		if errors.Is(err, errUnknownTool) {
@@ -666,7 +680,11 @@ func (h *Handler) call(ctx context.Context, c *Caller, name string, args map[str
 		if h.Catalogue == nil {
 			return nil, errors.New("no catalogue on this server")
 		}
-		return h.Catalogue(), nil
+		out := h.Catalogue()
+		if c.AppKey {
+			out = appKeyCatalogue(c, out)
+		}
+		return out, nil
 	case "rangka_packages":
 		if h.Packages == nil {
 			return nil, errors.New("no packages on this server")

@@ -137,6 +137,12 @@ func Actor(p *auth.Principal) engine.Actor {
 	if d := p.Device; d != nil {
 		a.Device = &engine.DeviceRef{ID: d.ID, Code: d.Code, Outlet: d.Outlet}
 	}
+	if p.IsAppKey() { // contract 0164; without a reach every sensitive field stays closed
+		a.Key = &engine.KeyReach{}
+		if p.Reach != nil {
+			a.Key = &engine.KeyReach{Reads: p.Reach.Reads, Sensitive: p.Reach.Sensitive}
+		}
+	}
 	return a
 }
 
@@ -189,7 +195,12 @@ func (s *Server) principal(r *http.Request) (*auth.Principal, error) {
 	}
 	// an integration key reaches the routes its scopes name and nothing else (contract 0106 §4)
 	if p != nil && p.IsIntegrationKey() {
-		if err := keyGuard(p, r); err != nil {
+		if p.IsAppKey() { // contract 0164
+			if err := appKeyGuard(s.Engine.Reg(), p, r); err != nil {
+				return nil, err
+			}
+			p.User, p.Reach = appKeyUser(s.Engine.Reg(), p.User), appKeyReach(s.Engine.Reg(), p)
+		} else if err := keyGuard(p, r); err != nil {
 			return nil, err
 		}
 		s.verified.noteKey(credential(r))
@@ -717,7 +728,10 @@ func (s *Server) Handler() http.Handler {
 			}
 			src := Source(p, "mcp")
 			src.IP = s.ClientIP(r) // the access log's address (contract 0123 §2)
-			mc := &mcp.Caller{Actor: Actor(p), Change: ChangeActor(p), Principal: p.Kind(), UserID: inboxUser(p), Source: src}
+			mc := &mcp.Caller{Actor: Actor(p), Change: ChangeActor(p), Principal: p.Kind(), UserID: inboxUser(p), Source: src, AppKey: p.IsAppKey()}
+			if p.Reach != nil {
+				mc.SensitiveApps = p.Reach.Apps
+			}
 			if im := p.Impersonation; im != nil { // contract 0152 §4.2: read tools only, audited under the impersonation
 				tag := im.Tag()
 				mc.Impersonation = &tag

@@ -10,6 +10,9 @@ import (
 
 // FieldHidden reports whether field f of m is hidden from a.
 func (e *Engine) FieldHidden(a Actor, m *meta.Model, f *meta.Field) bool {
+	if a.Key != nil && m != nil && f != nil && f.MoneyOf() == "" && keyHides(a, m, f) {
+		return true
+	}
 	if unrestricted(a) || len(a.Roles) == 0 || m == nil || f == nil {
 		return false
 	}
@@ -32,6 +35,29 @@ func (e *Engine) FieldHidden(a Actor, m *meta.Model, f *meta.Field) bool {
 		}
 	}
 	return true
+}
+
+// keyHides reports whether f is closed to an app key whatever its roles see (contract 0164 §6, §7): a sensitive field
+// without that right, and a field whose figure is kept in another model.
+func keyHides(a Actor, m *meta.Model, f *meta.Field) bool {
+	return f.IsSensitive() && !a.Key.Sensitive[m.Name] || f.KeptIn() != ""
+}
+
+// KeyFieldStub describes a field closed to an app key, so its program can say "no access" instead of knowing nothing;
+// nil when f is not closed by the key itself.
+func (e *Engine) KeyFieldStub(a Actor, m *meta.Model, f *meta.Field) map[string]any {
+	if a.Key == nil || !keyHides(a, m, f) {
+		return nil
+	}
+	out := map[string]any{"name": f.Name, "label": f.Raw["label"], "type": f.Type, "in_list": f.Raw["in_list"] == true, "read_only": true}
+	in := f.KeptIn()
+	if in != "" {
+		out["kept_in"] = in
+	}
+	if in == "" || !a.Key.Reads[in] {
+		out["no_access"] = true
+	}
+	return out
 }
 
 // FieldReadOnlyFor reports whether field f of m is read-only for a by f's read_only_for: [roles], with the rule of

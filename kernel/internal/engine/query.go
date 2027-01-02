@@ -285,6 +285,9 @@ func (e *Engine) readableLink(ctx context.Context, a Actor, rs *RowScope, to, na
 // must fail on it instead of reading the record as missing (a predicate like grand_total == 0 would match).
 func (e *Engine) readableLinkErr(ctx context.Context, a Actor, rs *RowScope, to, name string, links map[string]map[string]any) (store.Record, bool, error) {
 	tm := e.Reg().Models[to]
+	if a.Key != nil && !a.Key.Reads[to] { // contract 0164 §6: a filter or search cannot look past a link the key does not reach
+		return nil, false, nil
+	}
 	if tm == nil || name == "" || tm.IsVirtual() { // contract 0157 §5: a link into a virtual model is a plain value
 		return nil, false, nil
 	}

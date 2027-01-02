@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -132,14 +133,33 @@ func (s *Server) createIntegrationKey(w http.ResponseWriter, r *http.Request, c 
 		writeError(w, http.StatusUnprocessableEntity, "bad_request", "Nama kunci wajib diisi.")
 		return
 	}
-	if err := s.checkRole(body.Role); err != nil {
+	reg := s.Engine.Reg()
+	appKey := slices.ContainsFunc(body.Scopes, auth.IsAppScope)
+	if appKey { // contract 0164 §2: limited by its scopes alone
+		if body.Role != "" || len(body.Outlets) > 0 {
+			writeError(w, http.StatusUnprocessableEntity, "bad_request", "Kunci per aplikasi tidak memakai peran atau outlet.")
+			return
+		}
+		body.Role = auth.AppKeyRole
+	} else if err := s.checkRole(body.Role); err != nil {
 		memberFail(w, err)
 		return
 	}
-	reg := s.Engine.Reg()
 	seen := map[string]bool{}
 	scopes := []string{}
 	for _, sc := range body.Scopes {
+		if appKey {
+			_, app, named := auth.SplitAppScope(sc)
+			if !auth.IsAppScope(sc) || (named && app != "*" && (reg.App[app] == nil || !reg.App[app].IsApp() || !reg.IsInstalled(app))) {
+				writeError(w, http.StatusUnprocessableEntity, "unknown_scope", fmt.Sprintf(`Scope "%s" tidak dikenal untuk kunci per aplikasi. Pakai api:read:app:<app>, api:write:app:<app>, api:submit:app:<app> (atau * untuk semua aplikasi terpasang), api:sensitive:app:<app> untuk data gaji dan data pribadi (selalu per aplikasi) atau api:changes:propose.`, sc))
+				return
+			}
+			if !seen[sc] {
+				seen[sc] = true
+				scopes = append(scopes, sc)
+			}
+			continue
+		}
 		_, model, ok := auth.SplitAPIScope(sc)
 		if !ok || (model != "*" && reg.Model(model) == nil) {
 			writeError(w, http.StatusUnprocessableEntity, "unknown_scope", fmt.Sprintf(`Scope "%s" tidak dikenal. Pakai api:read:<model>, api:write:<model> atau api:read:*.`, sc))
@@ -189,7 +209,7 @@ func (s *Server) createIntegrationKey(w http.ResponseWriter, r *http.Request, c 
 		memberFail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "name": body.Name, "role": body.Role, "outlets": nonNil(body.Outlets), "scopes": scopes,
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "name": body.Name, "role": keyRole(body.Role), "outlets": nonNil(body.Outlets), "scopes": scopes,
 		"token": tok, "note": "shown once; send as Authorization: Bearer " + tok[:6] + "…"})
 }
 
@@ -209,7 +229,7 @@ func (s *Server) listIntegrationKeys(w http.ResponseWriter, r *http.Request, c *
 	}
 	rows := []map[string]any{}
 	for _, row := range res.Rows {
-		rows = append(rows, map[string]any{"id": row[0], "name": row[1], "role": row[2], "outlets": textList(row[3]), "scopes": textList(row[4]),
+		rows = append(rows, map[string]any{"id": row[0], "name": row[1], "role": keyRole(row[2]), "outlets": textList(row[3]), "scopes": textList(row[4]),
 			"created_at": isoTime(row[5]), "last_used_at": isoTime(row[6]), "requests_today": row[7]})
 	}
 	var limit any
@@ -249,6 +269,14 @@ func (s *Server) deleteIntegrationKey(w http.ResponseWriter, r *http.Request, c 
 		store.Audit(ctx, s.DB, c.actor.Org, c.p.User.Email, "auth.integration_key_revoked", "integration-key/"+fmt.Sprint(res.Rows[0][0]), "Integration key revoked", nil)
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// keyRole is a key's role as the key routes answer it: null for an app key, which has none.
+func keyRole(role any) any {
+	if role == auth.AppKeyRole {
+		return nil
+	}
+	return role
 }
 
 func isoTime(v any) any {
